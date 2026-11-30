@@ -16,7 +16,8 @@
    - ห้ามแก้ branch ฐานโดยตรง
    - เลื่อน branch ฐานได้หลัง deploy สำเร็จแล้วเท่านั้น
    - ก่อนปล่อย ให้เช็ค deployment ล่าสุดบน Railway ก่อนทุกครั้ง
-5. **ระวัง auto-deploy:** branch `codex/สำหรับรวมระบบ` ผูก auto-deploy ของ Cashflow (service `general-cashflow`) บน Railway ไว้ push เข้า branch นี้ = deploy Cashflow ขึ้น Production ทันที
-   - ห้าม push เข้า branch นี้ เว้นแต่ตั้งใจ deploy และผ่านข้อ 1–3 แล้ว
-   - service อื่นใน repo นี้ deploy ด้วย `railway up` จากไฟล์ ไม่ได้ deploy อัตโนมัติจาก GitHub
+5. **ไม่มี auto-deploy:** ทุก service ใน repo นี้ deploy ด้วย `railway up` จากไฟล์ เมื่อผ่านข้อ 1–3 แล้วเท่านั้น
+   - เจ้าของสั่งปิด auto-deploy ของ Cashflow (`general-cashflow`) ที่เคยผูกกับ branch `codex/สำหรับรวมระบบ` เมื่อ 30 พ.ย. 2569
+   - ห้ามเปิด auto-deploy จาก GitHub ใหม่โดยไม่ได้รับอนุมัติ
+   - Cashflow ยังเชื่อมกับ repo อยู่ ถ้าแก้ตัวแปรบน Railway ให้ใส่ `--skip-deploys` ไม่งั้นอาจ build โค้ดเก่าขึ้นไป
 6. **repo นี้เป็น public:** ห้าม commit `.env`, token, รหัสผ่าน, ไฟล์ฐานข้อมูล หรือข้อมูลลูกค้า/พนักงาน/บิล
