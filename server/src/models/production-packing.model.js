@@ -453,8 +453,9 @@ export const scanStickerForBranch = async ({
     }
 
     const overQuantity = overAdded(packed, after, line.ordered);
+    let inserted;
     try {
-      await conn.query(
+      [inserted] = await conn.query(
         `INSERT INTO production_packing_scans
            (pack_date, branch_id, product_id, quantity, source, sticker_code, transaction_id, created_by, over_quantity)
          VALUES (?, ?, ?, ?, 'scan', ?, ?, ?, ?)`,
@@ -466,6 +467,8 @@ export const scanStickerForBranch = async ({
     }
     return {
       status: 'ok',
+      // รายการที่เพิ่งบันทึก: หน้าจัดของใช้ปุ่ม "ยกเลิก" ลบรายการนี้ (DELETE .../entries/:id)
+      entry_id: Number(inserted?.insertId) || null,
       sticker,
       quantity,
       over_quantity: overQuantity,
@@ -514,13 +517,13 @@ export const adjustPackedManually = async ({
       return { status: 'over', over_by: round(after - line.ordered), requested: change, line: { ...line, packed } };
     }
     const overQuantity = overAdded(packed, after, line.ordered);
-    await conn.query(
+    const [inserted] = await conn.query(
       `INSERT INTO production_packing_scans
          (pack_date, branch_id, product_id, quantity, source, created_by, over_quantity)
        VALUES (?, ?, ?, ?, 'manual', ?, ?)`,
       [date, branch.branch_id, line.product_id, change, userId || null, overQuantity]
     );
-    return { status: 'ok', change, over_quantity: overQuantity, line: { ...line, packed: after } };
+    return { status: 'ok', entry_id: Number(inserted?.insertId) || null, change, over_quantity: overQuantity, line: { ...line, packed: after } };
   });
 };
 
@@ -573,18 +576,22 @@ export const removePackingEntry = async ({
 };
 
 // "จัดเสร็จ" / เปิดแก้อีกครั้ง (packed=false) — ระหว่างจัดเสร็จ สแกน/กด/ลบ ได้ status branch_packed
+// ใช้ล็อกสาขาเดียวกับสแกน/กดเอง/ลบ (withPackingLocks): ปิดสาขารอให้รายการที่กำลังบันทึกจบก่อน
+// ไม่งั้นดวงที่ตรวจ "ยังไม่ปิด" ไปแล้วจะถูกบันทึกหลังปิดสาขา
 export const setBranchPacked = async ({ date, branchId, packed, userId, db }) => {
   db = db || await defaultDb();
   await ensureProductionPackingTables(db);
-  if (packed) {
-    await db.query(
-      `INSERT INTO production_packing_status (pack_date, branch_id, packed_by)
-       VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE packed_by = VALUES(packed_by), packed_at = CURRENT_TIMESTAMP`,
-      [date, Number(branchId), userId || null]
-    );
-  } else {
-    await db.query('DELETE FROM production_packing_status WHERE pack_date = ? AND branch_id = ?', [date, Number(branchId)]);
-  }
-  return true;
+  return withPackingLocks(db, { branchIds: [Number(branchId)] }, async (conn) => {
+    if (packed) {
+      await conn.query(
+        `INSERT INTO production_packing_status (pack_date, branch_id, packed_by)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE packed_by = VALUES(packed_by), packed_at = CURRENT_TIMESTAMP`,
+        [date, Number(branchId), userId || null]
+      );
+    } else {
+      await conn.query('DELETE FROM production_packing_status WHERE pack_date = ? AND branch_id = ?', [date, Number(branchId)]);
+    }
+    return true;
+  });
 };

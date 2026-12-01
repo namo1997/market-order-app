@@ -1,652 +1,994 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Layout } from '../../components/layout/Layout';
 import { productionPackingAPI } from '../../api/productionPacking';
 import { bangkokDate } from '../../utils/salesReportDates';
 import { CameraScanner } from '../../components/scan/CameraScanner';
-import { ScanToast } from '../../components/scan/ScanResult';
 import { playScanFeedback, unlockScanAudio } from '../../components/scan/scanFeedback';
 import { useWedgeScanner } from '../../components/scan/useWedgeScanner';
 import { normalizeScanCode } from '../../components/scan/scanCode';
+import '../../components/scan/scan.css';
+import {
+  KEYPAD_KEYS,
+  adjustOutcome,
+  applyKey,
+  branchColor,
+  branchProgress,
+  closedBranchOutcome,
+  dateLabel,
+  doneOutcome,
+  fmtQty,
+  formatCode,
+  isBranchComplete,
+  isLineDone,
+  isLineOver,
+  loadFailedOutcome,
+  misreadOutcome,
+  missingAmount,
+  nextOpenBranch,
+  parseTyped,
+  pickStartBranch,
+  requestFailedOutcome,
+  scanOutcome,
+  shortBranchName,
+  splitLines,
+  undoFailedOutcome
+} from './packingFlow';
 
-// จัดของส่งสาขา: เลือกวัน → เลือกสาขา → สแกนสติกเกอร์เทียบใบส่งสินค้า
-// รุ่นแรกตรวจหยิบถูก/ครบและเก็บว่าดวงไหนไปสาขาไหน ยังไม่เปลี่ยนการตัดสต็อก
+// จัดของส่งสาขา (มือถือ): เปิดหน้าแล้วอยู่ในสาขาแรกที่ยังไม่ครบ ยิงได้ทันที
+// - หัวจอสีประจำสาขา ชื่อตัวใหญ่ แท็บเปลี่ยนสาขา
+// - แถบผลล่าสุด + ยกเลิกแตะเดียว, กล้องเป็นแถบในหน้า (จำว่าเปิด/ปิดไว้)
+// - ผิดอะไรเป็นจอค้างเต็มจอ ยิงระหว่างนั้นไม่นับ (บอกจำนวน) ต้องกดปิดเอง; นับแล้วเฉพาะเมื่อ server ตอบ ok
+// - แตะแถว → ชีต "ครบ N" / ปุ่มตัวเลข (ทศนิยมได้); ครบทุกแถว = ปิดสาขาเอง แล้วแตะเดียวไปสาขาถัดไป
+// การตัดสินใจทั้งหมดอยู่ใน packingFlow.js (มีเทสต์)
 
-const fmt = (value) => {
-  const number = Number(value || 0);
-  return Number.isInteger(number) ? String(number) : String(Number(number.toFixed(3)));
-};
-const formatCode = (code) => String(code || '').replace(/(\d{4})(?=\d)/g, '$1 ');
-
-const ProgressBar = ({ value, total, className = '' }) => {
-  const percent = total > 0 ? Math.min(100, Math.round((value / total) * 100)) : 0;
-  return (
-    <div className={`h-2.5 w-full overflow-hidden rounded-full bg-slate-200 ${className}`}>
-      <div
-        className={`h-full rounded-full transition-all duration-300 ${percent >= 100 ? 'bg-emerald-500' : 'bg-blue-600'}`}
-        style={{ width: `${percent}%` }}
-      />
-    </div>
-  );
-};
-
-const BranchList = ({ branches, onOpen }) => {
-  if (branches.length === 0) {
-    return <p className="rounded-xl bg-white p-6 text-center text-gray-500">ไม่มีใบสั่งวันนี้</p>;
+const CAMERA_PREF_KEY = 'solao.packing.camera';
+const readCameraPref = () => {
+  try {
+    return window.localStorage.getItem(CAMERA_PREF_KEY) === '1';
+  } catch {
+    return false;
   }
+};
+const writeCameraPref = (on) => {
+  try {
+    window.localStorage.setItem(CAMERA_PREF_KEY, on ? '1' : '0');
+  } catch {
+    // ไม่มีที่เก็บก็ใช้ได้
+  }
+};
+
+// ส่วนที่มองเห็นจริง (คีย์บอร์ดมือถือเปิด = เตี้ยลง): หน้าสูงเท่านี้ ชีต/ปุ่มล่างจึงอยู่เหนือคีย์บอร์ดเสมอ
+const readViewport = () => {
+  if (typeof window === 'undefined') return { height: 800, top: 0 };
+  const vv = window.visualViewport;
+  return vv ? { height: Math.round(vv.height), top: Math.round(vv.offsetTop) } : { height: window.innerHeight, top: 0 };
+};
+const useVisualViewport = () => {
+  const [viewport, setViewport] = useState(readViewport);
+  useEffect(() => {
+    const update = () => setViewport(readViewport());
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', update);
+    vv?.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    return () => {
+      vv?.removeEventListener('resize', update);
+      vv?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+  return viewport;
+};
+
+const ICON_PATHS = {
+  back: <path d="M15 5l-7 7 7 7" />,
+  camera: (
+    <>
+      <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+      <path d="M7 12h10" />
+    </>
+  ),
+  keyboard: (
+    <>
+      <rect x="3" y="6" width="18" height="12" rx="2" />
+      <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
+    </>
+  ),
+  barcode: <path d="M4 6v12M8 6v12M11 6v12M15 6v12M18 6v12M20.5 6v12" />,
+  calendar: (
+    <>
+      <rect x="4" y="5" width="16" height="15" rx="2" />
+      <path d="M8 3v4M16 3v4M4 10h16" />
+    </>
+  )
+};
+
+const Icon = ({ name, className = 'h-6 w-6' }) => (
+  <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {ICON_PATHS[name]}
+  </svg>
+);
+
+// ---------- หัวจอ: สีประจำสาขา ----------
+const PackingHeader = ({ color, title, progress, dateInfo, date, onDate, onBack, onTypeCode, tabs, activeId, onTab }) => {
+  const percent = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   return (
-    <div className="space-y-3">
-      {branches.map((branch) => {
-        const done = branch.line_count > 0 && branch.complete_lines >= branch.line_count;
-        return (
-          <button
-            key={branch.branch_id}
-            type="button"
-            onClick={() => onOpen(branch.branch_id)}
-            className="w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm active:scale-[0.99]"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-lg font-bold text-gray-900">{branch.branch_name}</span>
-              {branch.packed_at && branch.needs_more ? (
-                <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800">มีของเพิ่ม</span>
-              ) : branch.packed_at ? (
-                <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800">จัดเสร็จ</span>
-              ) : (
-                <span className={`text-base font-bold tabular-nums ${done ? 'text-emerald-700' : 'text-gray-700'}`}>
-                  {branch.complete_lines}/{branch.line_count}
-                </span>
-              )}
-            </div>
-            <ProgressBar value={branch.complete_lines} total={branch.line_count} className="mt-3" />
-          </button>
-        );
-      })}
+    <header className="shrink-0 px-3 pb-3 pt-[max(0.25rem,env(safe-area-inset-top))] text-white transition-colors" style={{ backgroundColor: color }}>
+      <div className="flex items-center gap-1">
+        <button type="button" onClick={onBack} className="-ml-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl active:bg-white/20" aria-label="กลับ">
+          <Icon name="back" />
+        </button>
+        <label
+          className={`relative flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl text-sm font-semibold ${
+            dateInfo.isToday ? 'px-1 text-white/90' : 'bg-amber-300 px-3 text-amber-950'
+          }`}
+        >
+          <Icon name="calendar" className="h-4 w-4 shrink-0" />
+          <span className="truncate">{dateInfo.isToday ? dateInfo.text : `ไม่ใช่วันนี้ · ${dateInfo.text}`}</span>
+          <input
+            type="date"
+            value={date}
+            onChange={(event) => {
+              const value = event.target.value;
+              event.target.blur();
+              if (value) onDate(value);
+            }}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            aria-label="วันที่ใบสั่ง"
+          />
+        </label>
+        <button type="button" onClick={onTypeCode} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl active:bg-white/20" aria-label="พิมพ์รหัส">
+          <Icon name="keyboard" />
+        </button>
+      </div>
+      <div className="mt-0.5 flex items-baseline justify-between gap-3">
+        <h1 className="min-w-0 truncate py-0.5 text-[30px] font-bold leading-tight [@media(max-height:600px)]:text-2xl">{title}</h1>
+        {progress.total > 0 && (
+          <span className="shrink-0 text-[22px] font-bold tabular-nums">{progress.done}/{progress.total}</span>
+        )}
+      </div>
+      <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/30 [@media(max-height:600px)]:hidden">
+        <div className="h-full rounded-full bg-white transition-all duration-300" style={{ width: `${percent}%` }} />
+      </div>
+      {tabs.length > 1 && (
+        <div className="-mx-3 mt-2.5 flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none] [@media(max-height:600px)]:mt-1.5">
+          {tabs.map((tab) => {
+            const on = tab.id === activeId;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onTab(tab.id)}
+                aria-current={on ? 'true' : undefined}
+                className={`min-h-[44px] min-w-[6.5rem] flex-1 shrink-0 whitespace-nowrap rounded-xl px-3 text-sm font-semibold tabular-nums ${
+                  on ? 'bg-white' : 'bg-white/20 text-white'
+                }`}
+                style={on ? { color } : undefined}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </header>
+  );
+};
+
+// ---------- แถบผลล่าสุด ----------
+const PANEL_BOX = {
+  idle: 'border-slate-200 bg-white',
+  pending: 'border-slate-300 bg-white',
+  ok: 'border-emerald-600 bg-emerald-50',
+  warn: 'border-amber-500 bg-amber-50',
+  soft: 'border-slate-300 bg-white'
+};
+const PANEL_RING = {
+  idle: 'bg-slate-200 text-slate-500',
+  pending: 'bg-slate-100',
+  ok: 'bg-emerald-600 text-white',
+  warn: 'bg-amber-500 text-white',
+  soft: 'bg-slate-200 text-slate-600'
+};
+
+const LastPanel = ({ last, pending, camera, closed, onCamera, onUndo }) => {
+  let tone = 'idle';
+  let icon = <Icon name="barcode" />;
+  let title = closed ? 'สาขานี้ปิดแล้ว' : 'ยิงสติกเกอร์ได้เลย';
+  let text = closed ? 'เปิดแก้ก่อนยิง' : camera ? 'กล้องเปิดอยู่' : 'เครื่องยิงพร้อม';
+  if (pending) {
+    tone = 'pending';
+    icon = <span className="h-5 w-5 animate-spin rounded-full border-[3px] border-slate-300 border-t-slate-700" />;
+    title = 'กำลังบันทึก…';
+    text = formatCode(pending);
+  } else if (last?.tone === 'ok' || last?.tone === 'warn') {
+    tone = last.tone;
+    icon = '✓';
+    title = last.name;
+    text = [last.toOther ? `ใส่ ${shortBranchName(last.branchName)}` : '', last.text, last.note].filter(Boolean).join(' · ');
+  } else if (last?.tone === 'soft') {
+    tone = 'soft';
+    icon = '↺';
+    title = last.name || 'ดวงเดิม';
+    text = last.text;
+  }
+  const canUndo = (tone === 'ok' || tone === 'warn') && Boolean(last?.entryId);
+  return (
+    <div className={`mx-3 mt-3 flex min-h-[76px] shrink-0 items-center gap-3 rounded-2xl border-2 px-3.5 py-2.5 [@media(max-height:600px)]:mt-2 [@media(max-height:600px)]:min-h-[64px] ${PANEL_BOX[tone]}`} aria-live="polite">
+      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[22px] font-bold ${PANEL_RING[tone]}`} aria-hidden="true">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <b className="block truncate py-0.5 text-lg font-bold leading-tight text-slate-900">{title}</b>
+        <span className="line-clamp-2 block text-[15px] font-semibold leading-snug tabular-nums text-slate-500">{text}</span>
+      </span>
+      {canUndo && (
+        <button type="button" onClick={onUndo} className="min-h-[44px] shrink-0 rounded-xl border-[1.5px] border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900">
+          ยกเลิก
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onCamera}
+        className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border-[1.5px] px-2.5 text-sm font-semibold ${camera ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-200 bg-white text-slate-900'}`}
+        aria-label={camera ? 'ปิดกล้อง' : 'เปิดกล้อง'}
+        aria-pressed={camera}
+      >
+        <Icon name="camera" className="h-5 w-5" />
+        กล้อง
+      </button>
     </div>
   );
 };
 
-const LineRow = ({ line, highlighted, onAdjust, rowRef }) => {
-  const done = line.ordered > 0 && line.packed >= line.ordered;
-  const over = line.packed > line.ordered;
+// ---------- แถว: ไม่มีปุ่ม −/+ แตะแถวเปิดชีต ----------
+const LineRow = ({ line, flash, onTap }) => {
+  const done = isLineDone(line);
+  const over = isLineOver(line);
+  const packs = line.pack_size > 0
+    ? `${fmtQty(Math.floor(line.packed / line.pack_size + 1e-9))}/${fmtQty(Math.ceil(line.ordered / line.pack_size - 1e-9))} ${line.pack_unit_label || 'ถุง'}`
+    : '';
+  const sub = line.removed ? 'ไม่อยู่ในใบสั่งแล้ว' : packs;
+  const Tag = line.removed ? 'div' : 'button';
   return (
-    <li
-      ref={rowRef}
-      className={`flex items-center gap-3 px-3 py-3 ${done ? 'bg-emerald-50' : ''} ${highlighted ? 'scan-row-new' : ''}`}
+    <Tag
+      {...(line.removed ? {} : { type: 'button', onClick: () => onTap(line) })}
+      className={`flex min-h-[62px] w-full shrink-0 items-center gap-3 rounded-2xl border px-3.5 py-3 text-left ${
+        over ? 'border-amber-300 bg-amber-50' : done ? 'border-transparent bg-emerald-50' : 'border-slate-200 bg-white'
+      } ${flash ? 'packing-row-new' : ''}`}
     >
-      <span
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
-          done ? 'bg-emerald-600 text-white' : 'border-2 border-slate-300 text-transparent'
-        }`}
-        aria-hidden="true"
-      >
-        ✓
+      <span className="min-w-0 flex-1">
+        <b className="block text-base font-semibold leading-snug text-slate-900">{line.product_name}</b>
+        {sub && <span className="block text-[13px] text-slate-500">{sub}</span>}
       </span>
-      <div className="min-w-0 flex-1">
-        <p className={`text-base font-semibold leading-snug ${done ? 'text-emerald-900' : 'text-gray-900'}`}>
-          {line.product_name}
-        </p>
-        <p className={`text-sm tabular-nums ${over ? 'font-bold text-amber-700' : 'text-gray-600'}`}>
-          {fmt(line.packed)} / {fmt(line.ordered)} {line.unit}
-          {line.pack_size > 0 && (
-            <span className="ml-1 text-gray-500">
-              · {fmt(Math.floor(line.packed / line.pack_size + 1e-9))}/{fmt(Math.ceil(line.ordered / line.pack_size - 1e-9))} {line.pack_unit_label || 'ถุง'}
-            </span>
-          )}
-        </p>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => onAdjust(line, -1)}
-          disabled={line.packed <= 0}
-          className="h-11 w-11 touch-manipulation select-none rounded-full bg-slate-100 text-xl font-bold text-gray-700 transition-transform active:scale-90 active:bg-slate-200 disabled:opacity-30"
-          aria-label={`ลด ${line.product_name}`}
-        >
-          −
-        </button>
-        <button
-          type="button"
-          onClick={() => onAdjust(line, 1)}
-          className="h-11 w-11 touch-manipulation select-none rounded-full bg-blue-50 text-xl font-bold text-blue-700 transition-transform active:scale-90 active:bg-blue-100"
-          aria-label={`เพิ่ม ${line.product_name}`}
-        >
-          +
-        </button>
-      </div>
-    </li>
+      <span className="shrink-0 text-right">
+        <b className={`block text-[22px] font-bold leading-none tabular-nums ${over ? 'text-amber-700' : done ? 'text-emerald-700' : 'text-slate-900'}`}>
+          {fmtQty(line.packed)}/{fmtQty(line.ordered)}
+        </b>
+        <span className={`mt-1 block text-xs ${over ? 'font-bold text-amber-700' : 'text-slate-500'}`}>{over ? `เกิน · ${line.unit}` : line.unit}</span>
+      </span>
+    </Tag>
   );
 };
+
+// ---------- จอค้างเต็มจอ ----------
+const TONE_BG = { ok: 'bg-emerald-600', warn: 'bg-amber-600', bad: 'bg-red-600' };
+
+const Blocker = ({ outcome, dropped, shake, onAction }) => (
+  <div
+    role="alertdialog"
+    aria-modal="true"
+    aria-labelledby="packing-blocker-title"
+    className={`packing-pop absolute inset-0 z-50 flex flex-col overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] text-white ${TONE_BG[outcome.tone] || TONE_BG.bad}`}
+  >
+    <div key={shake} className={`flex flex-1 flex-col items-center justify-center gap-3 py-4 text-center ${shake ? 'packing-shake' : ''}`}>
+      <div className="flex h-[104px] w-[104px] shrink-0 items-center justify-center rounded-full bg-white/20 text-[56px] font-bold leading-none [@media(max-height:600px)]:h-16 [@media(max-height:600px)]:w-16 [@media(max-height:600px)]:text-4xl" aria-hidden="true">
+        {outcome.sym}
+      </div>
+      <h2 id="packing-blocker-title" className="text-[30px] font-bold leading-snug">{outcome.title}</h2>
+      {outcome.detail && <p className="text-xl font-semibold leading-snug opacity-95">{outcome.detail}</p>}
+      {dropped > 0 && (
+        <p className="rounded-full bg-black/25 px-4 py-1.5 text-base font-bold">ยิงระหว่างนี้ {dropped} ดวง ไม่นับ</p>
+      )}
+    </div>
+    <div className="flex shrink-0 flex-col gap-2.5">
+      {outcome.actions.map((action, index) => (
+        <button
+          key={`${action.id}-${action.branchId ?? index}`}
+          type="button"
+          onClick={() => onAction(action)}
+          className={`min-h-[54px] w-full rounded-2xl px-4 text-[17px] font-bold ${
+            index === 0 ? 'bg-white text-slate-900' : 'border-2 border-white/60 bg-white/15 text-white'
+          }`}
+        >
+          {action.label}
+        </button>
+      ))}
+    </div>
+  </div>
+);
+
+// ---------- ชีตล่าง ----------
+const Sheet = ({ label, onClose, shake, children }) => (
+  <div className="absolute inset-0 z-40 flex flex-col justify-end bg-slate-900/50" onClick={onClose}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={label}
+      onClick={(event) => event.stopPropagation()}
+      className="packing-sheet-up max-h-full overflow-y-auto rounded-t-[22px] bg-white px-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 [@media(max-height:600px)]:pb-3 [@media(max-height:600px)]:pt-3"
+    >
+      <div key={shake} className={`flex flex-col gap-3 [@media(max-height:600px)]:gap-2 ${shake ? 'packing-shake' : ''}`}>{children}</div>
+    </div>
+  </div>
+);
+
+const QtySheet = ({ line, typed, onKey, onFull, onSave, onClose, shake }) => {
+  const done = isLineDone(line);
+  const value = parseTyped(typed);
+  return (
+    <Sheet label="ใส่จำนวน" onClose={onClose} shake={shake}>
+      <div>
+        <h3 className="text-[19px] font-bold leading-snug text-slate-900">{line.product_name}</h3>
+        <span className="text-sm font-semibold tabular-nums text-slate-500">
+          สั่ง {fmtQty(line.ordered)} {line.unit} · จัดแล้ว {fmtQty(line.packed)}
+        </span>
+      </div>
+      <button
+        type="button"
+        onClick={onFull}
+        disabled={done}
+        className="min-h-[54px] rounded-2xl bg-emerald-600 text-[17px] font-bold text-white disabled:bg-slate-200 disabled:text-slate-500 [@media(max-height:600px)]:min-h-[48px]"
+      >
+        {done ? 'ครบแล้ว' : `ครบ ${fmtQty(line.ordered)} ${line.unit}`}
+      </button>
+      <div className="min-h-[50px] border-b-2 border-slate-200 pb-1.5 text-center text-[34px] font-bold leading-tight tabular-nums [@media(max-height:600px)]:min-h-[40px] [@media(max-height:600px)]:pb-0.5 [@media(max-height:600px)]:text-[28px]">
+        {typed || <span className="text-slate-300">ใส่เอง</span>}
+      </div>
+      <div className="grid grid-cols-3 gap-1.5 [@media(max-height:600px)]:gap-1">
+        {KEYPAD_KEYS.map((key) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => onKey(key)}
+            className="min-h-[46px] rounded-xl bg-slate-100 text-xl font-semibold text-slate-900 active:bg-slate-200 [@media(max-height:600px)]:min-h-[44px]"
+            aria-label={key === 'del' ? 'ลบ' : key === '.' ? 'จุด' : key}
+          >
+            {key === 'del' ? '⌫' : key}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={onClose} className="min-h-[54px] rounded-2xl border-2 border-slate-200 bg-white text-[17px] font-bold text-slate-900 [@media(max-height:600px)]:min-h-[48px]">
+          ปิด
+        </button>
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={value === null}
+          className="min-h-[54px] rounded-2xl bg-slate-900 text-[17px] font-bold text-white disabled:opacity-40 [@media(max-height:600px)]:min-h-[48px]"
+        >
+          บันทึก
+        </button>
+      </div>
+    </Sheet>
+  );
+};
+
+const ShortSheet = ({ missing, onBack, onConfirm, shake }) => (
+  <Sheet label="ส่งแบบขาด" onClose={onBack} shake={shake}>
+    <h3 className="text-[19px] font-bold text-slate-900">ยังขาด {missing.length} รายการ</h3>
+    <div className="flex max-h-[230px] flex-col gap-1.5 overflow-y-auto">
+      {missing.map((line) => (
+        <div key={line.product_id} className="flex justify-between gap-3 rounded-xl bg-slate-100 px-3 py-2.5 font-semibold text-slate-900">
+          <span className="min-w-0">{line.product_name}</span>
+          <span className="shrink-0 whitespace-nowrap tabular-nums text-red-600">ขาด {fmtQty(missingAmount(line))} {line.unit}</span>
+        </div>
+      ))}
+    </div>
+    <div className="grid grid-cols-2 gap-2">
+      <button type="button" onClick={onBack} className="min-h-[54px] rounded-2xl border-2 border-slate-200 bg-white text-[17px] font-bold text-slate-900">
+        กลับไปจัด
+      </button>
+      <button type="button" onClick={onConfirm} className="min-h-[54px] rounded-2xl bg-slate-900 text-[17px] font-bold text-white">
+        ส่งแบบขาด
+      </button>
+    </div>
+  </Sheet>
+);
+
+const CodeSheet = ({ inputRef, value, onChange, onSubmit, onClose }) => (
+  <Sheet label="พิมพ์รหัส" onClose={onClose}>
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      <h3 className="text-[19px] font-bold text-slate-900">พิมพ์รหัส</h3>
+      <input
+        ref={inputRef}
+        autoFocus
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        inputMode="numeric"
+        autoComplete="off"
+        placeholder="12 หลัก"
+        className="min-h-[54px] rounded-2xl border-2 border-slate-300 px-4 text-center text-2xl font-bold tracking-wider focus:border-slate-900 focus:outline-none"
+        aria-label="รหัสสติกเกอร์"
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={onClose} className="min-h-[54px] rounded-2xl border-2 border-slate-200 bg-white text-[17px] font-bold text-slate-900">
+          ปิด
+        </button>
+        <button type="submit" disabled={!normalizeScanCode(value)} className="min-h-[54px] rounded-2xl bg-slate-900 text-[17px] font-bold text-white disabled:opacity-40">
+          ยิง
+        </button>
+      </div>
+    </form>
+  </Sheet>
+);
 
 export const ProductionPacking = () => {
   const navigate = useNavigate();
-  const [date, setDate] = useState(() => bangkokDate());
-  // { date, branches } — กำลังโหลดเมื่อ date ยังไม่ตรงกับที่โหลดมา
-  const [overview, setOverview] = useState(null);
-  const [branchId, setBranchId] = useState(null);
-  const [branch, setBranch] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [scanCode, setScanCode] = useState('');
-  const [scanResult, setScanResult] = useState(null);
-  const [lastProductId, setLastProductId] = useState(null);
-  const [isCameraOpen, setIsCameraOpen] = useState(false);
-  const [showEntries, setShowEntries] = useState(false);
-  const scanInputRef = useRef(null);
-  const resultSeqRef = useRef(0);
-  const pendingRef = useRef(new Set());
-  const rowRefs = useRef(new Map());
-  // กด +/− รัว ๆ: เปลี่ยนตัวเลขทันที รวมยอดต่อสินค้าแล้วส่งทีเดียวหลังหยุดแตะ
-  const pendingDeltaRef = useRef(new Map());
-  const flushTimersRef = useRef(new Map());
-  const inFlightRef = useRef(new Set());
+  const viewport = useVisualViewport();
+  const today = useMemo(() => bangkokDate(), []);
+  const [date, setDate] = useState(today);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [overview, setOverview] = useState(null); // { date, branches }
+  const [activeId, setActiveId] = useState(null);
+  const [branch, setBranchState] = useState(null);
+  const [branchReload, setBranchReload] = useState(0);
+  const [last, setLast] = useState(null);
+  const [pending, setPending] = useState(null);
+  const [blocker, setBlockerState] = useState(null);
+  const [sheet, setSheetState] = useState(null);
+  const [dropped, setDropped] = useState(0);
+  const [shake, setShake] = useState(0);
+  const [camera, setCamera] = useState(readCameraPref);
+  const [showDone, setShowDone] = useState(false);
+  const [flash, setFlash] = useState(null); // { productId, seq }
+  const codeInputRef = useRef(null);
+
+  // ค่าปัจจุบันสำหรับงานในคิว (ไม่ต้องรอ render)
+  const ctxRef = useRef({ date, activeId: null, branches: [] });
+  const branchRef = useRef(null);
+  const modalRef = useRef({ blocker: false, sheet: false });
+  const queueRef = useRef([]);
+  const runningRef = useRef(false);
+  const pendingCodeRef = useRef(null);
   const refreshTimerRef = useRef(null);
-  const localEntrySeqRef = useRef(0);
-  const ctxRef = useRef({ date, branchId: null });
-  const [scrollTarget, setScrollTarget] = useState(null);
-
-  const loadBranch = useCallback(async (targetDate, targetBranchId) => {
-    const response = await productionPackingAPI.getBranch(targetDate, targetBranchId);
-    setBranch(response?.data || null);
-    return response?.data || null;
-  }, []);
-
-  const showResult = (tone, title, detail = '') => {
-    resultSeqRef.current += 1;
-    setScanResult({ id: resultSeqRef.current, tone, title, detail });
-    playScanFeedback(tone);
-  };
+  const flashSeqRef = useRef(0);
 
   useEffect(() => {
-    ctxRef.current = { date, branchId };
+    ctxRef.current.date = date;
+    ctxRef.current.activeId = activeId;
   });
 
-  const bumpLine = (productId, delta) => setBranch((prev) => (prev ? {
-    ...prev,
-    lines: prev.lines.map((row) => (row.product_id === productId
-      ? { ...row, packed: Math.round((Number(row.packed || 0) + delta) * 1000) / 1000 }
-      : row))
-  } : prev));
+  const dateInfo = dateLabel(date, today);
+  const branches = useMemo(() => overview?.branches || [], [overview]);
+  const activeIndex = branches.findIndex((row) => row.branch_id === activeId);
+  const activeRow = activeIndex >= 0 ? branches[activeIndex] : null;
+  const color = activeIndex >= 0 ? branchColor(activeIndex) : '#334155';
 
-  const setLinePacked = (productId, packed) => setBranch((prev) => (prev ? {
-    ...prev,
-    lines: prev.lines.map((row) => (row.product_id === productId ? { ...row, packed } : row))
-  } : prev));
-
-  const hasPendingWork = () => pendingDeltaRef.current.size > 0 || inFlightRef.current.size > 0;
-
-  // โหลดรายการที่จัด (ประวัติ) ตามหลังเมื่อหยุดใช้งานสักครู่ ไม่โหลดทั้งหน้าทุกครั้งที่กด
-  const scheduleRefresh = () => {
-    clearTimeout(refreshTimerRef.current);
-    refreshTimerRef.current = setTimeout(async () => {
-      if (hasPendingWork()) {
-        scheduleRefresh();
-        return;
-      }
-      const { date: d, branchId: b } = ctxRef.current;
-      if (!b) return;
-      try {
-        const response = await productionPackingAPI.getBranch(d, b);
-        if (!hasPendingWork() && ctxRef.current.branchId === b && ctxRef.current.date === d) {
-          setBranch(response?.data || null);
-        }
-      } catch {
-        // ลองใหม่รอบหน้า
-      }
-    }, 1500);
+  const putBranch = (next) => {
+    branchRef.current = next;
+    setBranchState(next);
   };
 
-  const flushProduct = (productId) => {
-    clearTimeout(flushTimersRef.current.get(productId));
-    flushTimersRef.current.delete(productId);
-    const delta = pendingDeltaRef.current.get(productId) || 0;
-    pendingDeltaRef.current.delete(productId);
-    if (!delta) return Promise.resolve();
-    const { date: d, branchId: b } = ctxRef.current;
-    const task = (async () => {
-      try {
-        let response = await productionPackingAPI.adjust(d, b, productId, delta);
-        let result = response?.data;
-        // เกินที่สั่ง: ต้องยืนยันก่อนจึงบันทึก
-        if (result?.status === 'over' && window.confirm(
-          `เกินที่สั่ง: ${result.line?.product_name || ''}\nสั่ง ${fmt(result.line?.ordered)} ${result.line?.unit || ''} · จะเป็น ${fmt(Number(result.line?.packed || 0) + delta)}\nส่งเกิน?`
-        )) {
-          response = await productionPackingAPI.adjust(d, b, productId, delta, { allow_over: true });
-          result = response?.data;
-        }
-        if (result?.status !== 'ok') {
-          const title = result?.status === 'branch_packed'
-            ? 'สาขานี้จัดเสร็จแล้ว'
-            : result?.status === 'over' ? 'ไม่ได้ส่งเกิน' : 'แก้จำนวนไม่ได้';
-          showResult(result?.status === 'over' ? 'warn' : 'error', title, result?.line?.product_name || '');
-          const reload = await productionPackingAPI.getBranch(d, b);
-          if (ctxRef.current.branchId === b) setBranch(reload?.data || null);
-        } else if (!pendingDeltaRef.current.has(productId) && inFlightRef.current.size === 1) {
-          setLinePacked(productId, result.line.packed);
-        }
-      } catch (error) {
-        showResult('error', error?.response?.data?.message || 'บันทึกไม่สำเร็จ', 'ลองกดใหม่');
-        try {
-          const reload = await productionPackingAPI.getBranch(d, b);
-          if (ctxRef.current.branchId === b) setBranch(reload?.data || null);
-        } catch {
-          // ignore
-        }
-      }
-    })();
-    inFlightRef.current.add(task);
-    task.finally(() => {
-      inFlightRef.current.delete(task);
-      scheduleRefresh();
-    });
-    return task;
-  };
+  const isModalOpen = () => modalRef.current.blocker || modalRef.current.sheet;
 
-  const flushAll = async () => {
-    const productIds = [...pendingDeltaRef.current.keys()];
-    await Promise.allSettled([...productIds.map((id) => flushProduct(id)), ...inFlightRef.current]);
-  };
-
-  // ออกจากหน้า: ส่งที่ค้างให้หมด
-  useEffect(() => () => {
-    clearTimeout(refreshTimerRef.current);
-    for (const id of [...pendingDeltaRef.current.keys()]) flushProduct(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const setBlocker = useCallback((outcome) => {
+    modalRef.current.blocker = Boolean(outcome);
+    setBlockerState(outcome);
+    if (outcome) {
+      // ไม่ให้ Enter จากเครื่องยิงไปกดปุ่มที่โฟกัสค้าง
+      document.activeElement?.blur?.();
+      if (outcome.sound) playScanFeedback(outcome.sound);
+    } else {
+      setDropped(0);
+      setShake(0);
+    }
   }, []);
 
-  const [overviewReload, setOverviewReload] = useState(0);
-  useEffect(() => {
-    if (branchId) return undefined;
-    let cancelled = false;
-    productionPackingAPI.getOverview(date)
-      .then((response) => {
-        if (!cancelled) setOverview({ date, branches: Array.isArray(response?.data) ? response.data : [] });
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setOverview({ date, branches: [] });
-        alert(error?.response?.data?.message || 'โหลดใบสั่งไม่สำเร็จ');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [date, branchId, overviewReload]);
-
-  useEffect(() => {
-    if (!branchId) return undefined;
-    let cancelled = false;
-    productionPackingAPI.getBranch(date, branchId)
-      .then((response) => {
-        if (!cancelled) setBranch(response?.data || null);
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        alert(error?.response?.data?.message || 'โหลดใบสั่งสาขาไม่สำเร็จ');
-        setBranchId(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [date, branchId]);
-
-  const backToBranches = async () => {
-    await flushAll();
-    clearTimeout(refreshTimerRef.current);
-    setBranchId(null);
-    setBranch(null);
-    setScanResult(null);
-    setOverviewReload((value) => value + 1);
+  const setSheet = (next) => {
+    modalRef.current.sheet = Boolean(next);
+    setSheetState(next);
+    if (!next) {
+      setDropped(0);
+      setShake(0);
+    }
   };
+  const updateSheet = (patch) => setSheetState((prev) => (prev ? { ...prev, ...patch(prev) } : prev));
 
-  const handleScan = async (rawCode) => {
-    const code = normalizeScanCode(rawCode);
-    if (!code || !branchId) return;
-    if (pendingRef.current.has(code)) return;
-    pendingRef.current.add(code);
+  // ---------- โหลด ----------
+  const loadOverview = useCallback(async (targetDate) => {
+    const response = await productionPackingAPI.getOverview(targetDate);
+    const list = Array.isArray(response?.data) ? response.data : [];
+    if (ctxRef.current.date === targetDate) {
+      ctxRef.current.branches = list;
+      setOverview({ date: targetDate, branches: list });
+    }
+    return list;
+  }, []);
+
+  const safeLoadOverview = async () => {
     try {
-      let options = {};
-      let response = await productionPackingAPI.scan(date, branchId, code, options);
-      let result = response?.data || {};
-      // ล็อตเก่า / เกินที่สั่ง: ถามยืนยันแล้วยิงซ้ำ (ดวงเดิม)
-      for (let round = 0; round < 2; round += 1) {
-        const itemName = result.line?.product_name || result.sticker?.product_name || '';
-        if (result.status === 'old_lot' && !options.allow_old
-          && window.confirm(`ล็อตเก่า ${result.age_days} วัน: ${itemName}\nส่งต่อ?`)) {
-          options = { ...options, allow_old: true };
-        } else if (result.status === 'over' && !options.allow_over
-          && window.confirm(`เกินที่สั่ง: ${itemName}\nสั่ง ${fmt(result.line?.ordered)} · เกิน ${fmt(result.over_by)}\nส่งเกิน?`)) {
-          options = { ...options, allow_over: true };
-        } else {
-          break;
-        }
-        response = await productionPackingAPI.scan(date, branchId, code, options);
-        result = response?.data || {};
-      }
-      const name = result.line?.product_name || result.sticker?.product_name || '';
-      const unit = result.line?.unit || result.sticker?.unit_abbr || '';
-      switch (result.status) {
-        case 'ok': {
-          const complete = result.line.packed >= result.line.ordered;
-          const over = result.line.packed > result.line.ordered;
-          showResult(
-            over ? 'warn' : 'ok',
-            name,
-            `${fmt(result.line.packed)} / ${fmt(result.line.ordered)} ${unit}${over ? ' · เกิน' : complete ? ' · ครบ' : ''}`
-          );
-          bumpLine(result.line.product_id, Number(result.quantity) || 0);
-          localEntrySeqRef.current += 1;
-          setBranch((prev) => (prev ? {
-            ...prev,
-            entries: [{
-              id: `local-${localEntrySeqRef.current}`,
-              product_id: result.line.product_id,
-              product_name: result.line.product_name,
-              unit: result.line.unit,
-              quantity: Number(result.quantity) || 0,
-              source: 'scan',
-              sticker_code: result.sticker?.code || code,
-              created_at: new Date().toISOString()
-            }, ...(prev.entries || [])]
-          } : prev));
-          setLastProductId(result.line.product_id);
-          setScrollTarget({ productId: result.line.product_id, seq: resultSeqRef.current });
-          break;
-        }
-        case 'over':
-          showResult('warn', 'เกินที่สั่ง', `${name} สั่ง ${fmt(result.line?.ordered)} ${unit}`);
-          setLastProductId(result.line?.product_id ?? null);
-          if (result.line?.product_id) setScrollTarget({ productId: result.line.product_id, seq: resultSeqRef.current });
-          break;
-        case 'duplicate':
-          showResult('warn', 'สแกนดวงนี้แล้ว', result.packed_to ? `อยู่ใน${result.packed_to}` : name);
-          break;
-        case 'not_in_order':
-          showResult('error', 'ไม่มีในใบสั่ง', name);
-          break;
-        case 'old_lot':
-          showResult('warn', 'ล็อตเก่า', `${name} ${result.age_days} วัน`);
-          break;
-        case 'beyond_batch':
-          showResult('error', 'ดวงเกินจำนวนของล็อต', name);
-          break;
-        case 'withdrawn':
-          showResult('error', 'ดวงนี้เบิกไปแล้ว', result.withdrawal?.withdrawal_number || name);
-          break;
-        case 'branch_packed':
-          showResult('warn', 'สาขานี้จัดเสร็จแล้ว', 'กดแก้ไขก่อน');
-          break;
-        case 'not_found':
-          showResult('error', 'ไม่พบสติกเกอร์', formatCode(code));
-          break;
-        default:
-          showResult('error', 'ไม่ใช่สติกเกอร์แปรรูป', formatCode(code));
-      }
-      scheduleRefresh();
-    } catch (error) {
-      showResult('error', error?.response?.data?.message || 'สแกนไม่สำเร็จ', formatCode(code));
-    } finally {
-      pendingRef.current.delete(code);
+      return await loadOverview(ctxRef.current.date);
+    } catch {
+      return ctxRef.current.branches;
     }
   };
 
-  const handleScanRef = useRef(handleScan);
   useEffect(() => {
-    handleScanRef.current = handleScan;
+    let cancelled = false;
+    ctxRef.current.date = date;
+    loadOverview(date)
+      .then((list) => {
+        if (!cancelled) setActiveId(pickStartBranch(list));
+      })
+      .catch(() => {
+        if (!cancelled) setBlocker(loadFailedOutcome());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [date, reloadKey, loadOverview, setBlocker]);
+
+  useEffect(() => {
+    if (!activeId) return undefined;
+    let cancelled = false;
+    productionPackingAPI.getBranch(date, activeId)
+      .then((response) => {
+        if (cancelled) return;
+        branchRef.current = response?.data || null;
+        setBranchState(branchRef.current);
+      })
+      .catch(() => {
+        if (!cancelled) setBlocker(loadFailedOutcome());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [date, activeId, branchReload, setBlocker]);
+
+  // หลังบันทึก: โหลดสาขา/หน้ารวมตามหลังเมื่อว่าง ไม่ทับตัวเลขระหว่างที่ยังมีงานค้าง
+  const refreshSoon = () => {
+    clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = setTimeout(async () => {
+      if (runningRef.current || queueRef.current.length) {
+        refreshSoon();
+        return;
+      }
+      const { date: d, activeId: b } = ctxRef.current;
+      try {
+        const [response] = await Promise.all([b ? productionPackingAPI.getBranch(d, b) : null, loadOverview(d)]);
+        if (b && !runningRef.current && ctxRef.current.activeId === b && ctxRef.current.date === d && response?.data) {
+          putBranch(response.data);
+        }
+      } catch {
+        // ลองรอบหน้า
+      }
+    }, 1200);
+  };
+  useEffect(() => () => clearTimeout(refreshTimerRef.current), []);
+
+  const updateLine = (line) => {
+    const current = branchRef.current;
+    if (!current || !line) return current?.lines || [];
+    const lines = current.lines.map((row) => (row.product_id === line.product_id ? { ...row, packed: Number(line.packed) } : row));
+    putBranch({ ...current, lines });
+    flashSeqRef.current += 1;
+    setFlash({ productId: line.product_id, seq: flashSeqRef.current });
+    return lines;
+  };
+
+  // ---------- ปิดสาขา ----------
+  const closeBranch = async (job, { silent = false } = {}) => {
+    try {
+      await productionPackingAPI.setPacked(job.date, job.branchId, true);
+    } catch {
+      setBlocker({ ...requestFailedOutcome(), job: { ...job, type: 'close' } });
+      return;
+    }
+    if (branchRef.current?.branch_id === job.branchId) {
+      putBranch({ ...branchRef.current, packed_at: new Date().toISOString(), needs_more: false });
+    }
+    const list = await safeLoadOverview();
+    if (silent) return;
+    const next = nextOpenBranch(list, job.branchId);
+    setBlocker(doneOutcome({ branchName: job.branchName, short: job.short || 0, next, date: dateLabel(job.date, today).text }));
+  };
+
+  // ---------- ผล ----------
+  const applyOutcome = async (outcome, job) => {
+    if (outcome.kind === 'ok') {
+      const toOther = job.branchId !== ctxRef.current.activeId;
+      setLast({ ...outcome, branchId: job.branchId, branchName: job.branchName, toOther });
+      playScanFeedback(outcome.sound);
+      if (!toOther && branchRef.current?.branch_id === job.branchId) {
+        const lines = updateLine(outcome.line);
+        if (isBranchComplete(lines) && !branchRef.current.packed_at) {
+          await closeBranch({ date: job.date, branchId: job.branchId, branchName: job.branchName, short: 0 });
+        }
+      } else {
+        // ใส่สาขาอื่น: ครบแล้วปิดให้เงียบ ๆ ไม่พาออกจากสาขาที่ทำอยู่
+        const list = await safeLoadOverview();
+        const row = list.find((item) => item.branch_id === job.branchId);
+        if (row && !row.packed_at && row.line_count > 0 && row.complete_lines >= row.line_count) {
+          await closeBranch({ date: job.date, branchId: row.branch_id, branchName: row.branch_name, short: 0 }, { silent: true });
+        }
+      }
+      refreshSoon();
+      return;
+    }
+    if (outcome.kind === 'soft') {
+      setLast({ tone: 'soft', name: outcome.name, text: outcome.text });
+      playScanFeedback(outcome.sound);
+      return;
+    }
+    setBlocker({ ...outcome, job });
+  };
+
+  // ---------- คิวงาน: ทำทีละงานตามลำดับที่ยิง ----------
+  const runJob = async (job) => {
+    if (job.type === 'scan' || job.type === 'move') {
+      pendingCodeRef.current = job.code;
+      setPending(job.code);
+      try {
+        const call = job.type === 'move' ? productionPackingAPI.moveSticker : productionPackingAPI.scan;
+        const response = await call(job.date, job.branchId, job.code, job.options || {});
+        await applyOutcome(scanOutcome(response?.data || {}, { code: job.code, targetName: job.branchName }), job);
+      } catch {
+        setBlocker({ ...requestFailedOutcome(), job });
+      } finally {
+        pendingCodeRef.current = null;
+        setPending(null);
+      }
+      return;
+    }
+    if (job.type === 'adjust') {
+      try {
+        const response = await productionPackingAPI.adjust(job.date, job.branchId, job.productId, { quantity: job.quantity }, job.options || {});
+        await applyOutcome(adjustOutcome(response?.data || {}, { targetName: job.branchName }), job);
+      } catch {
+        setBlocker({ ...requestFailedOutcome(), job });
+      }
+      return;
+    }
+    if (job.type === 'undo') {
+      try {
+        await productionPackingAPI.removeEntry(job.date, job.branchId, job.entryId);
+        setLast(null);
+        playScanFeedback('warn');
+        setBranchReload((value) => value + 1);
+        await safeLoadOverview();
+      } catch (error) {
+        const outcome = undoFailedOutcome(error, { branchId: job.branchId, branchName: job.branchName });
+        if (outcome.kind === 'gone') {
+          setLast(null);
+          setBranchReload((value) => value + 1);
+        } else {
+          setBlocker({ ...outcome, job });
+        }
+      }
+      return;
+    }
+    if (job.type === 'close') {
+      await closeBranch(job);
+      return;
+    }
+    if (job.type === 'reopen') {
+      try {
+        await productionPackingAPI.setPacked(job.date, job.branchId, false);
+      } catch {
+        setBlocker({ ...requestFailedOutcome(), job });
+        return;
+      }
+      if (branchRef.current?.branch_id === job.branchId) {
+        putBranch({ ...branchRef.current, packed_at: null, needs_more: false });
+      }
+      await safeLoadOverview();
+      if (job.then) await runJob(job.then);
+    }
+  };
+
+  const pump = async () => {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    try {
+      while (queueRef.current.length) {
+        if (isModalOpen()) {
+          // จอค้าง: ดวงที่ยิงรอคิวไว้ไม่นับ และบอกจำนวน
+          const skipped = queueRef.current.filter((job) => job.fromScanner).length;
+          queueRef.current = [];
+          if (skipped) setDropped((value) => value + skipped);
+          break;
+        }
+        await runJob(queueRef.current.shift());
+      }
+    } finally {
+      runningRef.current = false;
+    }
+  };
+
+  const enqueue = (job, { front = false } = {}) => {
+    const full = { date: ctxRef.current.date, ...job };
+    if (front) queueRef.current.unshift(full);
+    else queueRef.current.push(full);
+    pump();
+  };
+
+  const handleCode = (raw) => {
+    unlockScanAudio();
+    const code = normalizeScanCode(raw);
+    if (!code) return;
+    if (isModalOpen()) {
+      // จอค้าง/ชีตเปิด: ไม่นับ เสียงผิด + สั่นจอ
+      setDropped((value) => value + 1);
+      setShake((value) => value + 1);
+      playScanFeedback('error');
+      return;
+    }
+    if (code.length !== 12) {
+      setBlocker(misreadOutcome());
+      return;
+    }
+    const { activeId: target, branches: list } = ctxRef.current;
+    if (!target) return;
+    if (pendingCodeRef.current === code || queueRef.current.some((job) => job.code === code)) return;
+    const row = list.find((item) => item.branch_id === target);
+    enqueue({ type: 'scan', code, branchId: target, branchName: row?.branch_name || '', fromScanner: true });
+  };
+
+  const handleCodeRef = useRef(handleCode);
+  useEffect(() => {
+    handleCodeRef.current = handleCode;
   });
 
   useWedgeScanner({
-    enabled: Boolean(branchId) && !isCameraOpen,
-    onCode: (code) => handleScanRef.current(code),
-    ownInputRef: scanInputRef
+    enabled: true,
+    onCode: (code) => handleCodeRef.current(code),
+    onMisread: (code) => handleCodeRef.current(code),
+    ownInputRef: codeInputRef
   });
 
-  // เลื่อนไปบรรทัดที่เพิ่งสแกน ให้เห็นว่าบวกตรงไหน
-  // (เลื่อนเฉพาะตอนสแกน ไม่เลื่อนตอนกด +/− เพราะนิ้วอยู่ที่บรรทัดนั้นแล้ว)
-  useEffect(() => {
-    if (!scrollTarget) return;
-    rowRefs.current.get(scrollTarget.productId)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, [scrollTarget]);
-
-  const handleAdjust = (line, delta) => {
-    if (Number(line.packed || 0) + delta < 0) return;
-    bumpLine(line.product_id, delta);
-    setLastProductId(line.product_id);
-    const productId = line.product_id;
-    pendingDeltaRef.current.set(productId, (pendingDeltaRef.current.get(productId) || 0) + delta);
-    clearTimeout(flushTimersRef.current.get(productId));
-    flushTimersRef.current.set(productId, setTimeout(() => flushProduct(productId), 350));
-  };
-
-  const handleRemoveEntry = async (entry) => {
-    if (String(entry.id).startsWith('local-')) return;
-    try {
-      setBusy(true);
-      await flushAll();
-      await productionPackingAPI.removeEntry(date, branchId, entry.id);
-      await loadBranch(date, branchId);
-    } catch (error) {
-      alert(error?.response?.data?.message || 'ลบไม่สำเร็จ');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSetPacked = async (packed) => {
-    if (packed) {
-      const missing = (branch?.lines || []).filter((line) => line.ordered > 0 && line.packed < line.ordered).length;
-      if (missing > 0 && !window.confirm(`ยังขาด ${missing} รายการ จัดเสร็จเลยไหม?`)) return;
-    }
-    try {
-      setBusy(true);
-      await flushAll();
-      await productionPackingAPI.setPacked(date, branchId, packed);
-      if (packed) {
-        await backToBranches();
-      } else {
-        await loadBranch(date, branchId);
+  // ---------- ปุ่มบนจอค้าง ----------
+  const onBlockerAction = (action) => {
+    const job = blocker?.job;
+    setBlocker(null);
+    switch (action.id) {
+      case 'put':
+        enqueue({ type: 'scan', code: job.code, branchId: action.branchId, branchName: action.branchName, date: job.date }, { front: true });
+        break;
+      case 'move':
+        enqueue({ type: 'move', code: job.code, branchId: job.branchId, branchName: job.branchName, date: job.date }, { front: true });
+        break;
+      case 'allow_over':
+        enqueue({ ...job, fromScanner: false, options: { ...job.options, allow_over: true } }, { front: true });
+        break;
+      case 'allow_old':
+        enqueue({ ...job, fromScanner: false, options: { ...job.options, allow_old: true } }, { front: true });
+        break;
+      case 'retry':
+        enqueue({ ...job, fromScanner: false }, { front: true });
+        break;
+      case 'reopen': {
+        const branchId = action.branchId ?? job?.branchId ?? ctxRef.current.activeId;
+        const then = job && ['scan', 'move', 'adjust', 'undo'].includes(job.type) ? { ...job, fromScanner: false } : null;
+        enqueue({ type: 'reopen', branchId, date: job?.date || ctxRef.current.date, then }, { front: true });
+        break;
       }
-    } catch (error) {
-      alert(error?.response?.data?.message || 'บันทึกไม่สำเร็จ');
-    } finally {
-      setBusy(false);
+      case 'next':
+        setLast(null);
+        setFlash(null);
+        setShowDone(false);
+        putBranch(null);
+        setActiveId(action.branchId);
+        break;
+      case 'reload':
+        setReloadKey((value) => value + 1);
+        if (ctxRef.current.activeId) setBranchReload((value) => value + 1);
+        break;
+      default:
+        break;
     }
   };
 
-  const handleScanSubmit = async (event) => {
-    event.preventDefault();
-    const code = scanCode;
-    setScanCode('');
-    await handleScan(code);
+  // ---------- การกดบนหน้า ----------
+  const switchBranch = (id) => {
+    if (id === activeId) return;
+    setLast(null);
+    setFlash(null);
+    setShowDone(false);
+    putBranch(null);
+    setActiveId(id);
   };
 
-  // เรียงคงที่ตามใบส่งสินค้า (เรียงตามชื่อจาก server) ไม่ย้ายบรรทัดที่ครบ ให้เห็นว่าบวกตรงไหน
-  const sortedLines = branch?.lines || [];
+  const changeDate = (value) => {
+    if (value === date) return;
+    setShowDone(false);
+    setLast(null);
+    setFlash(null);
+    setOverview(null);
+    setActiveId(null);
+    putBranch(null);
+    setDate(value);
+  };
 
-  const scanEvents = useMemo(() => (branch?.entries || [])
-    .filter((entry) => entry.source === 'scan')
-    .map((entry) => ({
-      code: entry.sticker_code,
-      product_id: entry.product_id,
-      name: entry.product_name,
-      unit: entry.unit,
-      quantity: entry.quantity,
-      at: new Date(entry.created_at).getTime() || entry.id
-    })), [branch]);
+  const toggleCamera = () => {
+    unlockScanAudio();
+    setCamera((on) => {
+      writeCameraPref(!on);
+      return !on;
+    });
+  };
 
-  if (!branchId) {
-    return (
-      <Layout>
-        <div className="mx-auto max-w-lg space-y-4">
-          <button type="button" onClick={() => navigate('/')} className="text-sm text-gray-600">
-            ← กลับ
-          </button>
-          <div className="flex items-end justify-between gap-3">
-            <h1 className="text-2xl font-bold text-gray-900">จัดของส่งสาขา</h1>
-            <input
-              type="date"
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
-              className="rounded-lg border border-gray-300 px-3 py-2 text-base"
-              aria-label="วันที่ใบสั่ง"
-            />
-          </div>
-          {overview?.date !== date ? (
-            <p className="py-10 text-center text-gray-500">กำลังโหลด…</p>
-          ) : (
-            <BranchList
-              branches={overview.branches}
-              onOpen={(id) => {
-                unlockScanAudio();
-                setBranchId(id);
-              }}
-            />
-          )}
-        </div>
-      </Layout>
-    );
+  const openRow = (line) => {
+    unlockScanAudio();
+    if (branch?.packed_at) {
+      setBlocker(closedBranchOutcome(branch));
+      return;
+    }
+    setSheet({ type: 'qty', productId: line.product_id, typed: '' });
+  };
+
+  const sheetLine = sheet?.type === 'qty' ? branch?.lines.find((line) => line.product_id === sheet.productId) : null;
+
+  const saveQty = (quantity) => {
+    if (!sheetLine || quantity === null) return;
+    setSheet(null);
+    enqueue({ type: 'adjust', branchId: branch.branch_id, branchName: branch.branch_name, productId: sheetLine.product_id, quantity });
+  };
+
+  const undoLast = () => {
+    if (!last?.entryId) return;
+    enqueue({ type: 'undo', branchId: last.branchId, branchName: last.branchName, entryId: last.entryId });
+  };
+
+  const lines = useMemo(() => branch?.lines || [], [branch]);
+  const { rest, done } = splitLines(lines);
+  const progress = branchProgress(lines);
+  const loading = !overview || Boolean(activeId && !branch);
+  const closed = Boolean(branch?.packed_at);
+
+  const tabs = branches.map((row) => {
+    const name = shortBranchName(row.branch_name);
+    const isActive = row.branch_id === activeId && branch?.branch_id === row.branch_id;
+    const p = isActive ? progress : { done: row.complete_lines, total: row.line_count };
+    const packedAt = isActive ? branch.packed_at : row.packed_at;
+    const needsMore = isActive ? closed && rest.length > 0 : row.needs_more;
+    const mark = needsMore ? '!' : packedAt ? '✓' : `${p.done}/${p.total}`;
+    return { id: row.branch_id, label: `${name} ${mark}` };
+  });
+
+  const title = activeRow ? shortBranchName(activeRow.branch_name) : 'จัดของส่งสาขา';
+  const rowKey = (line) => (flash?.productId === line.product_id ? `${line.product_id}-${flash.seq}` : String(line.product_id));
+
+  let foot = null;
+  if (branch && !loading) {
+    if (closed) {
+      foot = (
+        <button type="button" onClick={() => setBlocker(closedBranchOutcome(branch))} className="min-h-[54px] w-full rounded-2xl border-2 border-slate-200 bg-white text-[17px] font-bold text-slate-900">
+          {rest.length > 0 ? `มีของเพิ่ม ${rest.length} · เปิดแก้` : 'ปิดแล้ว · เปิดแก้'}
+        </button>
+      );
+    } else if (rest.length > 0) {
+      foot = (
+        <button type="button" onClick={() => setSheet({ type: 'short' })} className="min-h-[54px] w-full rounded-2xl border-2 border-slate-200 bg-white text-[17px] font-bold text-slate-900">
+          ส่งแบบขาด {rest.length}
+        </button>
+      );
+    } else if (isBranchComplete(lines)) {
+      foot = (
+        <button
+          type="button"
+          onClick={() => enqueue({ type: 'close', branchId: branch.branch_id, branchName: branch.branch_name, short: 0 })}
+          className="min-h-[54px] w-full rounded-2xl text-[17px] font-bold text-white"
+          style={{ backgroundColor: color }}
+        >
+          ปิด {shortBranchName(branch.branch_name)} ✓
+        </button>
+      );
+    }
   }
 
-  const countedLines = (branch?.lines || []).filter((line) => line.ordered > 0);
-  const lineCount = countedLines.length;
-  const completeLines = countedLines.filter((line) => line.packed >= line.ordered).length;
-  const entries = branch?.entries || [];
-
   return (
-    <Layout>
-      <div className="mx-auto max-w-lg pb-28">
-        <div className="sticky top-0 z-20 -mx-4 border-b border-slate-200 bg-white/95 px-4 pb-3 pt-2 backdrop-blur">
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={backToBranches}
-              className="text-base font-semibold text-blue-700"
-            >
-              ← สาขา
-            </button>
-            <span className="text-sm text-gray-500">{date}</span>
-          </div>
-          <div className="mt-1 flex items-end justify-between gap-3">
-            <h1 className="truncate text-xl font-bold text-gray-900">{branch?.branch_name || '…'}</h1>
-            <span className={`text-lg font-bold tabular-nums ${lineCount > 0 && completeLines >= lineCount ? 'text-emerald-700' : 'text-gray-800'}`}>
-              {completeLines}/{lineCount}
-            </span>
-          </div>
-          <ProgressBar value={completeLines} total={lineCount} className="mt-2" />
-          <form className="mt-3 flex gap-2" onSubmit={handleScanSubmit}>
-            <input
-              ref={scanInputRef}
-              className="min-w-0 flex-1 rounded-lg border-2 border-blue-400 px-3 py-3 text-lg tracking-wider focus:border-blue-600 focus:outline-none"
-              placeholder="สแกนสติกเกอร์"
-              inputMode="numeric"
-              autoComplete="off"
-              value={scanCode}
-              onChange={(event) => setScanCode(event.target.value)}
-              onFocus={unlockScanAudio}
-              aria-label="สแกนสติกเกอร์"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                unlockScanAudio();
-                setIsCameraOpen(true);
-              }}
-              className="flex shrink-0 items-center gap-2 rounded-lg bg-blue-600 px-4 font-semibold text-white"
-              aria-label="สแกนด้วยกล้อง"
-            >
-              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" strokeLinecap="round" />
-                <path d="M7 12h10" strokeLinecap="round" />
-              </svg>
-              กล้อง
-            </button>
-          </form>
+    <div
+      className="fixed inset-x-0 z-10 flex justify-center bg-slate-100"
+      style={{ top: viewport.top, height: viewport.height }}
+      onPointerDown={unlockScanAudio}
+    >
+      <div className="relative flex h-full w-full max-w-lg flex-col overflow-hidden bg-slate-100">
+        <PackingHeader
+          color={color}
+          title={title}
+          progress={progress}
+          dateInfo={dateInfo}
+          date={date}
+          onDate={changeDate}
+          onBack={() => navigate('/')}
+          onTypeCode={() => setSheet({ type: 'code', value: '' })}
+          tabs={tabs}
+          activeId={activeId}
+          onTab={switchBranch}
+        />
+
+        {activeRow && <LastPanel last={last} pending={pending} camera={camera} closed={closed} onCamera={toggleCamera} onUndo={undoLast} />}
+        {activeRow && camera && (
+          <CameraScanner
+            variant="inline"
+            className="mx-3 mt-2.5 h-24 shrink-0"
+            paused={Boolean(blocker || sheet)}
+            onDetected={(code) => handleCodeRef.current(code)}
+          />
+        )}
+
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3 pt-3">
+          {loading && <p className="py-10 text-center text-slate-500">กำลังโหลด…</p>}
+          {!loading && !activeRow && <p className="py-10 text-center text-lg font-semibold text-slate-500">ไม่มีใบสั่ง</p>}
+          {!loading && branch && (
+            <>
+              {rest.length > 0 && <span className="px-1 text-[13px] font-semibold text-slate-500">เหลือ {rest.length}</span>}
+              {rest.map((line) => (
+                <LineRow key={rowKey(line)} line={line} flash={flash?.productId === line.product_id} onTap={openRow} />
+              ))}
+              {done.length > 0 && rest.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowDone((value) => !value)}
+                  className="min-h-[44px] shrink-0 px-1 text-left text-[13px] font-semibold text-slate-500"
+                  aria-expanded={showDone}
+                >
+                  {showDone ? '▾' : '▸'} ครบแล้ว {done.length}
+                </button>
+              )}
+              {done.length > 0 && rest.length === 0 && <span className="px-1 text-[13px] font-semibold text-slate-500">ครบแล้ว {done.length}</span>}
+              {(showDone || rest.length === 0) && done.map((line) => (
+                <LineRow key={rowKey(line)} line={line} flash={flash?.productId === line.product_id} onTap={openRow} />
+              ))}
+            </>
+          )}
         </div>
 
-        {branch?.packed_at && (
-          <div className="mt-3 flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3">
-            <span className="font-semibold text-emerald-800">จัดเสร็จแล้ว</span>
-            <button type="button" onClick={() => handleSetPacked(false)} disabled={busy} className="text-sm font-semibold text-emerald-700 underline">
-              แก้ไข
-            </button>
-          </div>
-        )}
+        {foot && <div className="shrink-0 border-t border-slate-200 bg-white px-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-2.5">{foot}</div>}
 
-        <ul className="mt-3 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-          {sortedLines.map((line) => (
-            <LineRow
-              key={line.product_id}
-              line={line}
-              highlighted={line.product_id === lastProductId}
-              onAdjust={handleAdjust}
-              rowRef={(node) => {
-                if (node) rowRefs.current.set(line.product_id, node);
-                else rowRefs.current.delete(line.product_id);
-              }}
-            />
-          ))}
-        </ul>
-
-        {entries.length > 0 && (
-          <div className="mt-4">
-            <button
-              type="button"
-              onClick={() => setShowEntries((value) => !value)}
-              className="text-sm font-semibold text-gray-600"
-            >
-              {showEntries ? '▾' : '▸'} ที่จัดไปแล้ว {entries.length} ครั้ง
-            </button>
-            {showEntries && (
-              <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-                {entries.map((entry) => (
-                  <li key={entry.id} className="flex items-center gap-3 px-3 py-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-gray-900">{entry.product_name}</p>
-                      <p className="text-xs text-gray-500 tabular-nums">
-                        {entry.quantity > 0 ? '+' : ''}{fmt(entry.quantity)} {entry.unit}
-                        {entry.sticker_code ? ` · ${formatCode(entry.sticker_code)}` : ' · กดเอง'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveEntry(entry)}
-                      disabled={busy}
-                      className="h-9 rounded-lg px-3 text-sm font-semibold text-red-700 disabled:opacity-30"
-                    >
-                      ลบ
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+        {sheet?.type === 'qty' && sheetLine && (
+          <QtySheet
+            line={sheetLine}
+            typed={sheet.typed}
+            shake={shake}
+            onKey={(key) => updateSheet((prev) => ({ typed: applyKey(prev.typed, key) }))}
+            onFull={() => saveQty(Number(sheetLine.ordered))}
+            onSave={() => saveQty(parseTyped(sheet.typed))}
+            onClose={() => setSheet(null)}
+          />
         )}
-
-        {!branch?.packed_at && (
-          <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur">
-            <button
-              type="button"
-              onClick={() => handleSetPacked(true)}
-              disabled={busy || !branch}
-              className={`mx-auto block w-full max-w-lg rounded-xl py-3.5 text-lg font-bold text-white ${
-                lineCount > 0 && completeLines >= lineCount ? 'bg-emerald-600' : 'bg-slate-700'
-              } disabled:opacity-50`}
-            >
-              จัดเสร็จ
-            </button>
-          </div>
+        {sheet?.type === 'short' && (
+          <ShortSheet
+            missing={rest}
+            shake={shake}
+            onBack={() => setSheet(null)}
+            onConfirm={() => {
+              setSheet(null);
+              enqueue({ type: 'close', branchId: branch.branch_id, branchName: branch.branch_name, short: rest.length });
+            }}
+          />
         )}
+        {sheet?.type === 'code' && (
+          <CodeSheet
+            inputRef={codeInputRef}
+            value={sheet.value}
+            onChange={(value) => updateSheet(() => ({ value }))}
+            onClose={() => setSheet(null)}
+            onSubmit={() => {
+              const value = sheet.value;
+              setSheet(null);
+              handleCode(value);
+            }}
+          />
+        )}
+        {blocker && <Blocker outcome={blocker} dropped={dropped} shake={shake} onAction={onBlockerAction} />}
       </div>
-
-      {!isCameraOpen && <ScanToast result={scanResult} />}
-      {isCameraOpen && (
-        <CameraScanner
-          onClose={() => {
-            setIsCameraOpen(false);
-            setScanResult(null);
-          }}
-          onDetected={(code) => handleScanRef.current(code)}
-          result={scanResult}
-          events={scanEvents}
-        />
-      )}
-    </Layout>
+    </div>
   );
 };

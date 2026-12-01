@@ -379,3 +379,49 @@ test('[fix 6] overview flags a packed branch whose order still has missing lines
   assert.equal(kk.needs_more, true);
   assert.equal(overview.find((b) => b.branch_id === 3).needs_more, false);
 });
+
+// ---------- ปิดสาขาต้องรอรายการที่กำลังบันทึก (ล็อกสาขาเดียวกับสแกน) ----------
+test('closing a branch waits for a scan in flight: no sticker lands after the branch is closed', async () => {
+  const db = fresh();
+  let closing = null;
+  // จังหวะร้าย: สแกนตรวจแล้วว่าสาขายังไม่ปิด → อีกเครื่องกดปิดสาขาตรงนั้นพอดี → สแกนบันทึกต่อ
+  const getConnection = db.getConnection;
+  db.getConnection = async () => {
+    const conn = await getConnection();
+    const query = conn.query;
+    conn.query = async (sql, params) => {
+      const result = await query(sql, params);
+      if (!closing && /FROM production_packing_status WHERE pack_date = \? AND branch_id = \?/.test(sql)) {
+        closing = setBranchPacked({ date: DATE, branchId: 1, packed: true, db });
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return result;
+    };
+    return conn;
+  };
+  const scan = await scanStickerForBranch({ ...base, db, code: '014629100001', findSticker: fakeSticker() });
+  await closing;
+  assert.equal(scan.status, 'ok');
+  const statusAt = db.state.sql.findIndex((sql) => /INSERT INTO production_packing_status/.test(sql));
+  const scanAt = db.state.sql.findIndex((sql) => /INSERT INTO production_packing_scans/.test(sql));
+  assert.ok(scanAt >= 0 && statusAt > scanAt, `branch closed (sql #${statusAt}) before the scan was saved (sql #${scanAt})`);
+  // ปิดแล้ว: ดวงต่อไปไม่เข้า
+  assert.equal((await scanStickerForBranch({ ...base, db, code: '014629100002', findSticker: fakeSticker() })).status, 'branch_packed');
+  assert.equal(total(db, 1), 1);
+  // เปิดแก้ก็ใช้ล็อกเดียวกัน
+  db.getConnection = getConnection;
+  await setBranchPacked({ date: DATE, branchId: 1, packed: false, db });
+  assert.ok(db.state.sql.filter((sql) => /FROM branches WHERE id = \? FOR UPDATE/.test(sql)).length >= 3);
+});
+
+test('scan and manual adjust return the saved entry id so the page can undo exactly that entry', async () => {
+  const db = fresh();
+  const scanned = await scanStickerForBranch({ ...base, db, code: '014629100001', findSticker: fakeSticker() });
+  assert.equal(scanned.status, 'ok');
+  assert.equal(scanned.entry_id, db.scans[0].id);
+  const adjusted = await adjustPackedManually({ ...base, db, branchId: 3, productId: 300, quantity: 2.5 });
+  assert.equal(adjusted.entry_id, db.scans[1].id);
+  const undo = await removePackingEntry({ ...base, db, id: scanned.entry_id });
+  assert.equal(undo.status, 'ok');
+  assert.equal(total(db, 1), 0);
+});

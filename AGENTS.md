@@ -34,6 +34,9 @@
 - อายุล็อต: `DEFAULT_TRANSFORM_STICKER_MAX_AGE_DAYS = 7` (`transform-sticker.model.js`) ทับได้ด้วย env `TRANSFORM_STICKER_MAX_AGE_DAYS` — **เจ้าของยังไม่ได้กำหนดตัวเลข**
 - `GET /api/withdraw/sticker/:code` 409 `code` = `beyond_batch` / `withdrawn` / `packed`; ok มี `age_days`, `old_lot` (แสดงเท่านั้น); `POST /api/withdraw` รับ `sticker_codes[]`
 - ยังไม่เปลี่ยนการตัดสต็อก (สาขารับ/รับอัตโนมัติยังใช้ยอดสั่ง) และยังไม่มียกเลิกรายการแปรรูป — รอเจ้าของตัดสิน
+- หน้า `/production/packing` รุ่นใหม่ (ไม่ใช้ `Layout`, เต็มจอมือถือ สูงเท่า `visualViewport`): ตรรกะ "ผลจาก server → จอไหน/ปุ่มอะไร" อยู่ใน `client/src/pages/production/packingFlow.js` (`scanOutcome`/`adjustOutcome`/`pickStartBranch`/`nextOpenBranch`/`applyKey`) แก้ที่นั่นพร้อมเทสต์ `client/tests/production-packing-flow.test.mjs`; คำขอทำทีละงานตามคิว จอค้าง/ชีตเปิด = ดวงที่ยิงไม่ส่ง (นับให้เห็น); นับแล้วเฉพาะเมื่อ server ตอบ `ok`; ครบทุกบรรทัด = client เรียก `PUT .../packed` เอง; ห้ามใช้ `alert`/`confirm` ในหน้านี้
+- ผล `ok` ของ scan / move-sticker / adjust มี `entry_id` (แถวที่เพิ่งบันทึก) ให้ปุ่ม "ยกเลิก" ลบด้วย `DELETE .../entries/:id`; `setBranchPacked` (ปิด/เปิดแก้) ใช้ `withPackingLocks` ล็อกสาขาเดียวกับสแกน/กดเอง/ลบ
+- `CameraScanner` มี `variant="inline"` (แถบในหน้า ไม่ portal) + `paused`; ค่าเริ่มยังเป็นเต็มจอสำหรับหน้าเบิก; `useWedgeScanner` มี `onMisread` (เลขรัวแล้ว Enter แต่ไม่ครบ 12 หลัก) และ `preventDefault` Enter ที่ตามตัวเลขรัวเสมอ; `SCAN_TONES.alert` = เสียงจอค้าง
 
 อ่านกติกา `/Users/surachart/.solao-tools/SSD_POLICY.md` ก่อนสำรอง ทดสอบ build หรือจำลองข้อมูล ตามคำสั่งผู้ใช้ 4 ต.ค. 2026 ทุกระบบย่อยใช้ SSD เท่านั้นสำหรับข้อมูลที่สร้างใหม่
 

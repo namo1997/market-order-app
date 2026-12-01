@@ -1,5 +1,5 @@
 // เสียง + สั่น ตอนสแกน: ให้รู้ว่าสแกนแล้วโดยไม่ต้องมองจอ
-// ok = ติ๊ด-ติ๊ด เสียงสูง, warn (ซ้ำ) = ตึ๊ด เสียงกลาง, error = ตื๊ด เสียงต่ำยาว
+// ok = ติ๊ด-ติ๊ด เสียงสูง, warn (ซ้ำ) = ตึ๊ด เสียงกลาง, error = ตื๊ด เสียงต่ำยาว, alert = ตื๊ด-ตื๊ด (จอค้าง)
 // iOS ต้องปลดล็อกเสียงจากการแตะของผู้ใช้ก่อน (unlockScanAudio ตอนกดปุ่มกล้อง/ช่องสแกน)
 let audioContext = null;
 
@@ -36,13 +36,16 @@ export const unlockScanAudio = () => {
 export const SCAN_TONES = {
   ok: [{ freq: 1320, ms: 70 }, { gap: 45 }, { freq: 1760, ms: 90 }],
   warn: [{ freq: 660, ms: 160 }],
-  error: [{ freq: 220, ms: 380, type: 'square' }]
+  error: [{ freq: 220, ms: 380, type: 'square' }],
+  // จอค้าง (ต้องแก้ก่อนยิงต่อ): ตื๊ด-ตื๊ด เสียงต่ำสองครั้ง ต่างจาก "ซ้ำ" ที่เป็นเสียงกลางครั้งเดียว
+  alert: [{ freq: 440, ms: 170, type: 'square' }, { gap: 70 }, { freq: 330, ms: 220, type: 'square' }]
 };
 
 export const SCAN_VIBRATION = {
   ok: [40],
   warn: [80, 60, 80],
-  error: [250, 80, 250]
+  error: [250, 80, 250],
+  alert: [200, 80, 200, 80, 200]
 };
 
 const playTone = (tone) => {

@@ -93,10 +93,12 @@
 | PKG-07 | สูง | `adjustPackedManually` | กด + เกินที่สั่งได้ไม่จำกัด | fixed local: `over` ต้อง `allow_over`, บันทึก `over_quantity` |
 | PKG-08 | กลาง | `scanStickerForBranch` | ถุงสุดท้ายเกินที่สั่ง ยิงไม่ได้ | fixed local: `over` + `allow_over` บันทึกดวงได้ |
 | PKG-09 | กลาง | สแกน/กด | สองเครื่องพร้อมกัน ยอดเกิน/ติดลบ | fixed local: transaction + ล็อกแถวล็อต → สาขา |
-| PKG-10 | กลาง | สถานะจัดเสร็จ | จัดเสร็จแล้วยังยิง/ลบได้, ใบสั่งเพิ่มทีหลังป้ายไม่เปลี่ยน | fixed local: `branch_packed` (เปิดแก้ = PUT packed false), `needs_more` ในหน้ารวม |
+| PKG-10 | กลาง | สถานะจัดเสร็จ | จัดเสร็จแล้วยังยิง/ลบได้, ใบสั่งเพิ่มทีหลังป้ายไม่เปลี่ยน | fixed local: `branch_packed` (เปิดแก้ = PUT packed false), `needs_more` ในหน้ารวม; `setBranchPacked` ใช้ล็อกสาขาเดียวกับสแกน (ดวงที่กำลังบันทึกไม่ตกหลังปิดสาขา) |
 | PKG-11 | กลาง | `removePackingEntry` | ลบไม่เหลือประวัติ ไม่ตรวจกลุ่มสินค้า | fixed local: ตรวจกลุ่ม + `production_packing_removed` |
 | PKG-12 | สูง | เบิก | ดวงเดียวเบิกซ้ำได้ / ดวงที่จัดส่งแล้วยังเบิกได้ | fixed local: `withdraw_sticker_uses`, lookup 409, `POST /withdraw` ตรวจ `sticker_codes` |
 | PKG-13 | สูง | สาขารับ / รับอัตโนมัติ | สต็อกตัดตามยอดสั่ง ไม่ใช่ยอดที่จัดจริง | open (เปลี่ยนการตัดสต็อก รอเจ้าของ) |
+
+หน้าจัดของรุ่นใหม่ (`ProductionPacking.jsx` + ตรรกะล้วน `packingFlow.js`, เทสต์ `client/tests/production-packing-flow.test.mjs`) ตามแบบ SSD `previews/packing-ux-20261201/packing-ux.html` ("จุดน่ากังวล" 10 ข้อ): เปิดแล้วอยู่ในสาขาแรกที่ยังไม่จบ, หัวสีประจำสาขา, แถบผลล่าสุด + ยกเลิก (`entry_id` จาก scan/adjust), กล้องแถบในหน้า, แตะแถว → ชีต "ครบ N"/ปุ่มตัวเลข, ผิดทุกกรณี = จอค้างเต็มจอ ดวงที่ยิงระหว่างค้างไม่ส่ง, ครบ = ปิดสาขาเองแล้วแตะเดียวไปสาขาถัดไป, ส่งแบบขาดแสดงรายการที่ขาด; ไม่มี `alert`/`confirm`; ภาพจริง SSD `previews/packing-ux-20261201/real/`
 
 ## จุดเชื่อมระบบอื่น
 - `ordering`/`receiving`, `store-po`, `withdraw`: เขียน ledger ผ่าน `createTransaction` หรือ SQL ของตัวเอง (ณ เวลาปัจจุบัน)

@@ -147,24 +147,26 @@ test('scan feedback: sound + vibration, toast above page, running summary', asyn
   assert.match(page, /'ไม่พบสติกเกอร์'/);
 });
 
-test('packing page: per-branch list, scan feedback per outcome, stable line order, menu + route', () => {
+test('packing page: menu + route, three scan inputs, decisions from packingFlow', () => {
   const page = readFileSync(new URL('../src/pages/production/ProductionPacking.jsx', import.meta.url), 'utf8');
-  for (const text of ['เกินที่สั่ง', 'สแกนดวงนี้แล้ว', 'ไม่มีในใบสั่ง', 'ไม่พบสติกเกอร์', 'จัดเสร็จ']) {
-    assert.ok(page.includes(text), text);
-  }
-  assert.match(page, /case 'over':/);
-  assert.match(page, /case 'not_in_order':/);
   assert.match(page, /useWedgeScanner\(/);
-  assert.match(page, /<CameraScanner/);
-  // บรรทัดไม่กระโดดเมื่อครบ: ใช้ลำดับจาก server ตรง ๆ
-  assert.match(page, /const sortedLines = branch\?\.lines \|\| \[\];/);
-  assert.match(page, /scrollIntoView\(\{ block: 'center'/);
+  assert.match(page, /onMisread:/);
+  assert.match(page, /<CameraScanner\s+variant="inline"/);
+  assert.match(page, /normalizeScanCode\(raw\)/);
+  assert.match(page, /aria-label="รหัสสติกเกอร์"/);
+  for (const name of ['scanOutcome', 'adjustOutcome', 'pickStartBranch', 'nextOpenBranch', 'splitLines', 'applyKey']) {
+    assert.match(page, new RegExp(`\\b${name}\\b`), name);
+  }
+  // ไม่มี alert / confirm ในหน้า และไม่มีปุ่ม −/+ ต่อแถว
+  assert.doesNotMatch(page, /\balert\(|window\.confirm|\bconfirm\(/);
+  assert.doesNotMatch(page, /aria-label=\{`(ลด|เพิ่ม) /);
   const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
   assert.match(app, /path="\/production\/packing"[\s\S]{0,120}requireSupplierOrders/);
   const menu = readFileSync(new URL('../src/pages/user/FunctionSelect.jsx', import.meta.url), 'utf8');
   assert.match(menu, /title: 'จัดของส่งสาขา'/);
   const api = readFileSync(new URL('../src/api/productionPacking.js', import.meta.url), 'utf8');
-  assert.match(api, /\/production\/packing\/branches\/\$\{branchId\}\/scan/);
+  assert.match(api, /branchUrl\(branchId, 'scan', date\)/);
+  assert.match(api, /branchUrl\(branchId, 'move-sticker', date\)/);
 });
 
 test('camera gate: stickers still in view are not re-sent, two stickers do not ping-pong', async () => {
@@ -202,15 +204,18 @@ test('camera gate: stickers still in view are not re-sent, two stickers do not p
   assert.doesNotMatch(camera, /results\.forEach\(/);
 });
 
-test('packing taps are instant and batched: no button lock, one request per burst', () => {
+test('packing page: one request at a time, scans while a blocking screen is up are not sent', () => {
   const page = readFileSync(new URL('../src/pages/production/ProductionPacking.jsx', import.meta.url), 'utf8');
-  assert.match(page, /bumpLine\(line\.product_id, delta\)/);
-  assert.match(page, /setTimeout\(\(\) => flushProduct\(productId\), 350\)/);
-  assert.match(page, /touch-manipulation/);
-  assert.doesNotMatch(page, /disabled=\{busy \|\| line\.packed <= 0\}/);
-  // ก่อนจัดเสร็จ/ออกจากสาขา ต้องส่งที่ค้างให้หมด
-  assert.match(page, /await flushAll\(\);\s*await productionPackingAPI\.setPacked/);
-  assert.match(page, /const backToBranches = async \(\) => \{\s*await flushAll\(\);/);
+  // คิวเดียว ทำทีละงาน; จอค้างหรือชีตเปิด = ดวงที่รอคิว/ยิงเข้ามาไม่ถูกส่ง และนับจำนวนให้เห็น
+  assert.match(page, /if \(runningRef\.current\) return;/);
+  assert.match(page, /if \(isModalOpen\(\)\) \{\s*\/\/ จอค้าง: ดวงที่ยิงรอคิวไว้ไม่นับ/);
+  assert.match(page, /if \(isModalOpen\(\)\) \{\s*\/\/ จอค้าง\/ชีตเปิด: ไม่นับ/);
+  assert.match(page, /ยิงระหว่างนี้ \{dropped\} ดวง ไม่นับ/);
+  // ผลล่าสุดแสดงเฉพาะเมื่อ server ตอบ ok; เน็ตหลุด = จอค้าง "ยังไม่ได้บันทึก"
+  assert.match(page, /catch \{\s*setBlocker\(\{ \.\.\.requestFailedOutcome\(\), job \}\);/);
+  // ชีต/ปุ่มล่างอยู่เหนือคีย์บอร์ด: หน้าสูงเท่า visualViewport
+  assert.match(page, /window\.visualViewport/);
+  assert.match(page, /style=\{\{ top: viewport\.top, height: viewport\.height \}\}/);
 });
 
 test('pack size: stickers per pack with the remainder on the last, same formula as the server', async () => {
@@ -374,16 +379,16 @@ test('scanner on a Thai keyboard layout: Kedmanee number-row characters become t
   assert.equal(keyEventToDigit({ code: 'KeyA', key: 'ฟ' }), '');
 });
 
-test('packing page handles the new server statuses; withdraw sends scanned sticker codes', () => {
+test('packing page uses the move / allow_over / allow_old / reopen paths; withdraw sends scanned sticker codes', () => {
   const page = readFileSync(new URL('../src/pages/production/ProductionPacking.jsx', import.meta.url), 'utf8');
-  for (const status of ['old_lot', 'beyond_batch', 'withdrawn', 'branch_packed']) {
-    assert.match(page, new RegExp(`case '${status}'`), status);
+  for (const id of ['put', 'move', 'allow_over', 'allow_old', 'retry', 'reopen', 'next']) {
+    assert.match(page, new RegExp(`case '${id}'`), id);
   }
-  // เกินที่สั่ง/ล็อตเก่า: ยืนยันแล้วยิงซ้ำด้วย allow_over / allow_old; กดเองเกินก็ต้องยืนยัน
-  assert.match(page, /allow_old: true/);
-  assert.match(page, /allow_over: true/);
-  assert.match(page, /productionPackingAPI\.adjust\(d, b, productId, delta, \{ allow_over: true \}\)/);
-  assert.match(page, /branch\.needs_more/);
+  assert.match(page, /options: \{ \.\.\.job\.options, allow_over: true \}/);
+  assert.match(page, /options: \{ \.\.\.job\.options, allow_old: true \}/);
+  assert.match(page, /productionPackingAPI\.moveSticker/);
+  assert.match(page, /productionPackingAPI\.adjust\(job\.date, job\.branchId, job\.productId, \{ quantity: job\.quantity \}/);
+  assert.match(page, /productionPackingAPI\.removeEntry\(job\.date, job\.branchId, job\.entryId\)/);
   const api = readFileSync(new URL('../src/api/productionPacking.js', import.meta.url), 'utf8');
   assert.match(api, /\{ code, \.\.\.options \}/);
   const withdraw = readFileSync(new URL('../src/pages/user/WithdrawStock.jsx', import.meta.url), 'utf8');

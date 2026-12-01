@@ -41,9 +41,12 @@ const cameraErrorText = (error) => {
 };
 
 // แสดงเมื่อ parent render เท่านั้น (เปิดกล้องตอน mount, ปิดกล้องตอน unmount)
-export const CameraScanner = ({ onClose, onDetected, result, events = [] }) => {
+// variant="overlay" (ค่าเริ่ม) = เต็มจอ portal; variant="inline" = แถบกล้องในหน้า (หน้าจัดของ) เห็นรายการไปพร้อมกัน
+// paused = ไม่ส่งผล (เช่น หน้ากำลังค้างจอเตือน) แต่กล้องยังเปิดอยู่
+export const CameraScanner = ({ onClose, onDetected, result, events = [], variant = 'overlay', paused = false, className = '' }) => {
   const videoRef = useRef(null);
   const onDetectedRef = useRef(onDetected);
+  const pausedRef = useRef(paused);
   const [status, setStatus] = useState('starting');
   const [errorText, setErrorText] = useState('');
   const [flash, setFlash] = useState(false);
@@ -51,6 +54,10 @@ export const CameraScanner = ({ onClose, onDetected, result, events = [] }) => {
   useEffect(() => {
     onDetectedRef.current = onDetected;
   }, [onDetected]);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -64,7 +71,7 @@ export const CameraScanner = ({ onClose, onDetected, result, events = [] }) => {
 
     const emit = (rawValue) => {
       const code = String(rawValue || '').trim();
-      if (!code || stopped) return;
+      if (!code || stopped || pausedRef.current) return;
       if (!gate(code)) return;
       setFlash(true);
       clearTimeout(flashTimer);
@@ -145,6 +152,28 @@ export const CameraScanner = ({ onClose, onDetected, result, events = [] }) => {
       if (video) video.srcObject = null;
     };
   }, []);
+
+  if (variant === 'inline') {
+    return (
+      <div className={`relative overflow-hidden rounded-2xl bg-slate-900 ${className}`} aria-label="กล้อง">
+        <video
+          ref={videoRef}
+          className="absolute inset-0 h-full w-full object-cover"
+          playsInline
+          muted
+          autoPlay
+        />
+        <div
+          className={`pointer-events-none absolute inset-x-[18%] inset-y-3 rounded-xl border-2 ${flash ? 'border-emerald-400' : 'border-white/85'} transition-colors`}
+        />
+        {status !== 'scanning' && (
+          <p className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm font-semibold text-white">
+            {status === 'error' ? errorText : 'กำลังเปิดกล้อง…'}
+          </p>
+        )}
+      </div>
+    );
+  }
 
   return createPortal(
     <div className="fixed inset-0 z-[70] bg-black" role="dialog" aria-modal="true" aria-label="สแกนด้วยกล้อง">
