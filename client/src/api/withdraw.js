@@ -33,11 +33,12 @@ export const withdrawAPI = {
     return response.data;
   },
 
-  createWithdrawal: async ({ target_department_id, notes, items }) => {
+  createWithdrawal: async ({ target_department_id, notes, items, sticker_codes }) => {
     const response = await apiClient.post('/withdraw', {
       target_department_id,
       notes,
-      items
+      items,
+      ...(Array.isArray(sticker_codes) && sticker_codes.length > 0 ? { sticker_codes } : {})
     });
     return response.data;
   },

@@ -9,6 +9,7 @@ import {
   scanStickerForBranch
 } from '../src/models/production-packing.model.js';
 import { scopedGroupIds } from '../src/controllers/production-packing.controller.js';
+import { createPackingFakeDb } from './helpers/packing-fake-db.mjs';
 
 const ORDER_ITEMS = [
   { branch_id: 1, branch_name: 'สาขาคันคลอง', department_name: 'ครัวร้อน', product_id: 176, product_name: 'น้ำส้มตำลาว', unit_abbr: 'ก.ล.', quantity: '1.00' },
@@ -18,40 +19,8 @@ const ORDER_ITEMS = [
   { branch_id: 9, branch_name: 'สาขาส่วนกลาง', department_name: 'ออฟฟิศ', product_id: 176, product_name: 'น้ำส้มตำลาว', unit_abbr: 'ก.ล.', quantity: '4' }
 ];
 
-// DB ปลอม: เก็บแถว production_packing_scans ใน memory ตาม SQL ที่ model ใช้
-const fakeDb = () => {
-  const scans = [];
-  let nextId = 1;
-  return {
-    scans,
-    query: async (sql, params = []) => {
-      if (/CREATE TABLE/.test(sql)) return [[]];
-      if (/FROM product_pack_sizes/.test(sql)) return [[{ product_id: 146, pack_size: '5.000', pack_unit_label: 'ถุง' }]];
-      if (/FROM production_packing_status/.test(sql)) return [[]];
-      if (/WHERE s\.sticker_code = \?/.test(sql)) {
-        const row = scans.find((scan) => scan.sticker_code === params[0]);
-        return [row ? [{ pack_date: row.pack_date, branch_id: row.branch_id, branch_name: `สาขา#${row.branch_id}` }] : []];
-      }
-      if (/FROM production_packing_scans/.test(sql) && /SELECT/.test(sql)) {
-        const [date, branchId] = params;
-        return [scans.filter((scan) => scan.pack_date === date && (branchId === undefined || scan.branch_id === branchId))];
-      }
-      if (/INSERT INTO production_packing_scans/.test(sql)) {
-        const manual = /'manual'/.test(sql);
-        const [packDate, branchId, productId, quantity] = params;
-        if (!manual && scans.some((scan) => scan.sticker_code === params[4])) {
-          throw Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY' });
-        }
-        scans.push({
-          id: nextId++, pack_date: packDate, branch_id: branchId, product_id: productId, quantity,
-          source: manual ? 'manual' : 'scan', sticker_code: manual ? null : params[4], created_at: new Date()
-        });
-        return [{ insertId: nextId - 1 }];
-      }
-      throw new Error(`unexpected SQL: ${sql}`);
-    }
-  };
-};
+// DB ปลอม (มี transaction + ล็อก): helpers/packing-fake-db.mjs
+const fakeDb = () => createPackingFakeDb({ packs: [{ product_id: 146, pack_size: '5.000', pack_unit_label: 'ถุง' }] });
 
 const getOrderItems = async (date, statuses, groupIds) => {
   assert.equal(date, '2026-11-10');
@@ -107,18 +76,28 @@ test('scan outcomes: product not on this branch order, unknown and invalid codes
   assert.equal(db.scans.length, 0);
 });
 
-test('manual +/- may exceed the order but never goes below zero', async () => {
+test('manual +/- over the order needs allow_over (recorded as over), never goes below zero', async () => {
   const db = fakeDb();
-  assert.equal((await adjustPackedManually({ ...base, db, branchId: 1, productId: 146, delta: 12 })).line.packed, 12);
+  const over = await adjustPackedManually({ ...base, db, branchId: 1, productId: 146, delta: 12 });
+  assert.equal(over.status, 'over');
+  assert.equal(over.over_by, 2);
+  assert.equal(db.scans.length, 0, 'over without confirmation is not recorded');
+  const confirmed = await adjustPackedManually({ ...base, db, branchId: 1, productId: 146, delta: 12, allowOver: true });
+  assert.equal(confirmed.status, 'ok');
+  assert.equal(confirmed.line.packed, 12);
+  assert.equal(confirmed.over_quantity, 2);
   assert.equal((await adjustPackedManually({ ...base, db, branchId: 1, productId: 146, delta: -20 })).status, 'below_zero');
   assert.equal((await adjustPackedManually({ ...base, db, branchId: 1, productId: 999, delta: 1 })).status, 'not_in_order');
   const branch = await getBranchPacking({ ...base, db, branchId: 1 });
   const line = branch.lines.find((l) => l.product_id === 146);
   assert.equal(line.packed, 12);
+  assert.equal(line.over, 2);
+  assert.equal(branch.over_lines, 1);
   // ครบบรรทัดนับเฉพาะที่ไม่เกินที่สั่งในยอดรวม
   assert.equal(branch.packed_total, 10);
   assert.equal(branch.complete_lines, 1);
   assert.equal(branch.entries[0].source, 'manual');
+  assert.equal(branch.entries[0].over_quantity, 2);
   // แพ็คติดมากับบรรทัด ให้หน้าจอบอกจำนวนถุง
   assert.equal(line.pack_size, 5);
   assert.equal(line.pack_unit_label, 'ถุง');

@@ -45,6 +45,7 @@ const fakeDb = (rows, packs = []) => {
   return {
     calls,
     query: async (sql, params) => {
+      if (/CREATE TABLE/.test(sql)) return [[]];
       if (/product_pack_sizes/.test(sql)) {
         if (/CREATE TABLE/.test(sql)) return [[]];
         return [packs.filter((pack) => pack.product_id === params?.[0])];

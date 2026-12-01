@@ -65,7 +65,7 @@
 3. `node scripts/reset-stock-balances-to-zero.mjs` (dry-run ดูจำนวนคู่/ยอดรวม) → `--apply --at "<เวลา UTC ที่ dry-run แสดง หรือเวลาที่ตกลง>"` → ผลต้องได้ `nonzero_without_later_rows: 0`
 4. หลังจากนี้ยอดเริ่มจาก 0: รับของบวก ขาย/แปรรูป/โอนออกลบ; นับสต็อกเมื่อพร้อมเพื่อให้ยอดตรงของจริง (สโตร์จะติดลบอีกจนกว่าจะมีขั้นตอนรับของเข้าสโตร์)
 
-ยังเปิด (จากรายงาน): B1 แก้ใบเบิกย้อนหลังลงเวลาปัจจุบัน, B2 ยกเลิกเอกสารรับแล้ว cron รับอัตโนมัติ, B4 ปัด 0.01, B5 รับ PO ไม่เช็ค is_countable, B6 ปัดแบ่งสัดส่วน, B7 ยกเลิกบิลขายหลังซิงค์, B8 realtime ไม่แปลงหน่วย, B9 สติกเกอร์ลำดับเกินจำนวนพิมพ์/แพ็คเปลี่ยนหลังพิมพ์, B10 deadlock, B11 bulk receive
+ยังเปิด (จากรายงาน): B1 แก้ใบเบิกย้อนหลังลงเวลาปัจจุบัน, B2 ยกเลิกเอกสารรับแล้ว cron รับอัตโนมัติ, B4 ปัด 0.01, B5 รับ PO ไม่เช็ค is_countable, B6 ปัดแบ่งสัดส่วน, B7 ยกเลิกบิลขายหลังซิงค์, B8 realtime ไม่แปลงหน่วย, B9 สติกเกอร์ลำดับเกินจำนวนพิมพ์/แพ็คเปลี่ยนหลังพิมพ์ (fixed local 1 ธ.ค. 2026 = PKG-02/03), B10 deadlock, B11 bulk receive
 
 ### หน้าแปรรูป `/production/transform` (ตรวจ 2026-11-13, branch `market/transform-print-fix-20261113` ยังไม่ deploy)
 | รหัส | ระดับ | ตำแหน่ง | อาการ | สถานะ |
@@ -78,6 +78,25 @@
 | PRD-08 | กลาง | `transformStickerPrint.js` | บาร์โค้ดยืดเต็มความกว้าง (แท่ง ~1.7 จุดที่ 203 dpi ไม่เป็นจุดเต็ม) + รหัสยาว 19 ตัว + QR ข้อความยาวช่องเล็ก → สแกนยาก | fixed local: รหัส 12 หลักเดียวกันทั้งสองแบบ, แท่ง 4 จุด, QR 21×21 ช่องละ 7 จุด |
 | PRD-05 | ต่ำ | `ProductionTransform.jsx` | การ์ดสินค้าแสดงแค่ 120 รายการแรก ไม่มีข้อความบอกว่ามีอีก (ต้องค้นหา) | open |
 | PRD-06 | ต่ำ | `transformStickerPrint.js` `getStickerCopies` | จำนวนดวง = จำนวนเต็มที่ผลิต ไม่ดูหน่วย (10 กก. = 10 ดวง, 2.5 กก. = 1 ดวง) ทุกดวงใช้ล็อตเดียวกัน | open (รอเจ้าของยืนยันว่าตั้งใจ) |
+
+### สติกเกอร์แปรรูป → จัดของส่งสาขา → เบิก (ตรวจ 2026-12-01, branch `claude/packing-integrity-20261201` ยังไม่ deploy)
+ที่มา: รายงาน SSD `previews/packing-ux-20261201/packing-ux.html` ("บั๊กข้อมูล") + ทดลอง `tmp/packing-bughunt-20261201/verify.mjs`; เทสต์ `server/tests/packing-integrity.test.mjs`
+
+| รหัส | ระดับ | ตำแหน่ง | อาการ | สถานะ |
+|---|---|---|---|---|
+| PKG-01 | สูง | `createProductionTransform` | เน็ตหลุดแล้วกดบันทึกซ้ำ รับเข้า/ตัดวัตถุดิบซ้ำ; ยกเลิกรายการแปรรูปไม่ได้ | fixed local: `request_key` ต่อรายการ (`production_transform_requests`) — ยกเลิกรายการ open (รอเจ้าของ) |
+| PKG-02 | สูง | `updateProductionTransform` · สแกน | แก้ล็อต 10 → 6 แล้วดวง 7–10 ยังยิงได้ | fixed local: `beyond_batch` ทั้งจัดของ/เบิก; แก้ต่ำกว่าดวงที่ใช้แล้ว 409 |
+| PKG-03 | สูง | `findTransformSticker` | แก้ "บรรจุแพ็คละ" หลังพิมพ์ ดวงเก่านับค่าใหม่ | fixed local: snapshot `transform_sticker_batches` (แถวเก่าไม่มี snapshot = เดิม) |
+| PKG-04 | กลาง | สแกนจัดของ | ไม่เช็คอายุล็อต | fixed local: `old_lot` ต้องยืนยัน; ค่าเริ่ม 7 วัน **เจ้าของยังไม่กำหนด** |
+| PKG-05 | กลาง | `getStickerCopies` | ของชั่งทศนิยมได้ดวงเดียวทั้งล็อต | open (นอกขอบเขต); กดเองตั้งยอดทศนิยมได้แล้ว (`quantity`) |
+| PKG-06 | ต่ำ | รหัสสติกเกอร์ | ไม่มีเลขตรวจ | open (สติกเกอร์พิมพ์ไปแล้ว) |
+| PKG-07 | สูง | `adjustPackedManually` | กด + เกินที่สั่งได้ไม่จำกัด | fixed local: `over` ต้อง `allow_over`, บันทึก `over_quantity` |
+| PKG-08 | กลาง | `scanStickerForBranch` | ถุงสุดท้ายเกินที่สั่ง ยิงไม่ได้ | fixed local: `over` + `allow_over` บันทึกดวงได้ |
+| PKG-09 | กลาง | สแกน/กด | สองเครื่องพร้อมกัน ยอดเกิน/ติดลบ | fixed local: transaction + ล็อกแถวล็อต → สาขา |
+| PKG-10 | กลาง | สถานะจัดเสร็จ | จัดเสร็จแล้วยังยิง/ลบได้, ใบสั่งเพิ่มทีหลังป้ายไม่เปลี่ยน | fixed local: `branch_packed` (เปิดแก้ = PUT packed false), `needs_more` ในหน้ารวม |
+| PKG-11 | กลาง | `removePackingEntry` | ลบไม่เหลือประวัติ ไม่ตรวจกลุ่มสินค้า | fixed local: ตรวจกลุ่ม + `production_packing_removed` |
+| PKG-12 | สูง | เบิก | ดวงเดียวเบิกซ้ำได้ / ดวงที่จัดส่งแล้วยังเบิกได้ | fixed local: `withdraw_sticker_uses`, lookup 409, `POST /withdraw` ตรวจ `sticker_codes` |
+| PKG-13 | สูง | สาขารับ / รับอัตโนมัติ | สต็อกตัดตามยอดสั่ง ไม่ใช่ยอดที่จัดจริง | open (เปลี่ยนการตัดสต็อก รอเจ้าของ) |
 
 ## จุดเชื่อมระบบอื่น
 - `ordering`/`receiving`, `store-po`, `withdraw`: เขียน ledger ผ่าน `createTransaction` หรือ SQL ของตัวเอง (ณ เวลาปัจจุบัน)

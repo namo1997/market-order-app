@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Layout } from '../../components/layout/Layout';
 import { Input } from '../../components/common/Input';
@@ -74,6 +74,8 @@ export const ProductionTransform = () => {
   const [historyLoading, setHistoryLoading] = useState(false);
   // บรรจุแพ็คละ (product_id → { pack_size, pack_unit_label }) ใช้ตอนพิมพ์สติกเกอร์ 1 ดวงต่อแพ็ค
   const [packSizes, setPackSizes] = useState(() => new Map());
+  // รหัสกันซ้ำต่อรายการที่กดบันทึก: กดซ้ำหลังเน็ตหลุด (รายการเดิม) ใช้รหัสเดิม → server คืนผลเดิม ไม่รับเข้าซ้ำ
+  const requestKeysRef = useRef(new Map());
   const [editingRow, setEditingRow] = useState(null);
   const [editQuantity, setEditQuantity] = useState('');
   const [editNotes, setEditNotes] = useState('');
@@ -214,9 +216,26 @@ export const ProductionTransform = () => {
     });
   };
 
-  const packFieldsFor = (productId) => {
+  // snapshot = แพ็คที่จำไว้ตอนบันทึกแปรรูป (ตรงกับที่ server ใช้นับสติกเกอร์); ไม่มีค่อยใช้ค่าปัจจุบัน
+  const packFieldsFor = (productId, snapshot = null) => {
+    if (snapshot) {
+      return Number(snapshot.pack_size) > 0
+        ? { packSize: Number(snapshot.pack_size), packUnitLabel: snapshot.pack_unit_label }
+        : {};
+    }
     const pack = packSizes.get(Number(productId));
     return pack ? { packSize: Number(pack.pack_size), packUnitLabel: pack.pack_unit_label } : {};
+  };
+
+  const newRequestKey = () => (
+    typeof window !== 'undefined' && window.crypto?.randomUUID
+      ? window.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+  );
+  const requestKeyFor = (payload) => {
+    const fingerprint = JSON.stringify(payload);
+    if (!requestKeysRef.current.has(fingerprint)) requestKeysRef.current.set(fingerprint, newRequestKey());
+    return { fingerprint, key: requestKeysRef.current.get(fingerprint) };
   };
 
   useEffect(() => {
@@ -423,6 +442,8 @@ export const ProductionTransform = () => {
           ingredients: item.ingredients || [],
           notes: notes ? String(notes).trim() : ''
         };
+        const request = requestKeyFor(payload);
+        payload.request_key = request.key;
         try {
           let response;
           try {
@@ -439,6 +460,7 @@ export const ProductionTransform = () => {
           }
           results.push(response?.data || null);
           savedItems.push(item);
+          requestKeysRef.current.delete(request.fingerprint);
         } catch (error) {
           failure = { item, error };
           break;
@@ -467,6 +489,7 @@ export const ProductionTransform = () => {
               transaction_id: result?.output?.transaction_id || null,
               product_name: result?.output?.product_name || '-',
               product_unit: selectedUnitByProductId.get(Number(result?.output?.product_id)) || '',
+              sticker: result?.output?.sticker || null,
               quantity: Number(result?.output?.quantity || 0)
             }))
         });
@@ -748,7 +771,7 @@ export const ProductionTransform = () => {
                     productName: item.product_name,
                     productUnit: item.product_unit || '',
                     productCode: item.product_code || item.product_id || '',
-                    ...packFieldsFor(item.product_id),
+                    ...packFieldsFor(item.product_id, item.sticker),
                     productId: item.product_id || '',
                     producedAt: summary.transform_date || summary.printed_at,
                     referenceId: item.reference_id,
@@ -833,7 +856,7 @@ export const ProductionTransform = () => {
                               productName: row.product_name,
                               productUnit: row.unit_abbr || row.unit_name || '',
                               productCode: row.product_code || row.product_id || '',
-                              ...packFieldsFor(row.product_id),
+                              ...packFieldsFor(row.product_id, Number(row.sticker_snapshot) ? { pack_size: row.sticker_pack_size, pack_unit_label: row.sticker_pack_unit_label } : null),
                               productId: row.product_id || '',
                               producedAt: row.effective_at || row.created_at,
                               referenceId: row.reference_id,

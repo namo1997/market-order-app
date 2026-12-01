@@ -1,6 +1,7 @@
 import pool from '../config/database.js';
 import { ensureInventoryTables } from './inventory.model.js';
 import { ensureOrderReceivingColumns } from './order.model.js';
+import { ensureStickerUsageTables, insertWithdrawStickers, prepareWithdrawStickers } from './sticker-usage.model.js';
 import {
   ensureWithdrawSourceMappingTable,
   getMappedSourceDepartmentByBranch
@@ -811,11 +812,13 @@ export const createWithdrawal = async ({
   createdBy,
   notes,
   items,
+  stickerCodes = [],
   allowedProductGroupIds = [],
   isAdmin = false
 }) => {
   await ensureWithdrawTables();
   await ensureInventoryTables();
+  await ensureStickerUsageTables(pool);
 
   const sourceId = Number(sourceDepartmentId);
   const targetId = Number(targetDepartmentId);
@@ -841,6 +844,12 @@ export const createWithdrawal = async ({
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+
+    // ดวงหนึ่งออกได้ทางเดียว: ล็อกแถวล็อต + ตรวจดวงก่อนอ่านอย่างอื่น (ดวงเบิกแล้ว/จัดส่งสาขาแล้ว/เกินล็อต เบิกไม่ได้)
+    const preparedStickers = await prepareWithdrawStickers(connection, {
+      stickerCodes,
+      productIds: normalizedItems.map((item) => Number(item.product_id))
+    });
 
     const departmentMap = await getDepartmentMap(connection, [sourceId, targetId]);
     if (!departmentMap.get(sourceId)) {
@@ -991,6 +1000,12 @@ export const createWithdrawal = async ({
 
     const withdrawalId = headerResult.insertId;
 
+    const stickers = await insertWithdrawStickers(connection, {
+      withdrawalId,
+      prepared: preparedStickers,
+      createdBy
+    });
+
     const itemValues = normalizedItems.map((item) => [
       withdrawalId,
       Number(item.product_id),
@@ -1065,6 +1080,7 @@ export const createWithdrawal = async ({
       target_department_id: targetId,
       notes: String(notes || '').trim() || null,
       created_at: new Date().toISOString(),
+      sticker_codes: stickers.map((row) => row.code),
       items: normalizedItems.map((item) => {
         const product = productMap.get(Number(item.product_id));
         return {

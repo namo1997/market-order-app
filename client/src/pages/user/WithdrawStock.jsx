@@ -468,10 +468,16 @@ export const WithdrawStock = () => {
 
     try {
       setSaving(true);
+      // รหัสดวงที่ยิงในใบนี้ (เฉพาะสินค้าที่ยังอยู่ในใบ) ให้ server กันเบิกซ้ำ/เบิกดวงที่จัดส่งสาขาแล้ว
+      const itemIds = new Set(payloadItems.map((item) => item.product_id));
+      const stickerCodes = scannedStickersRef.current
+        .filter((entry) => itemIds.has(Number(entry.product_id)))
+        .map((entry) => entry.code);
       const response = await withdrawAPI.createWithdrawal({
         target_department_id: targetId,
         notes: documentNote,
-        items: payloadItems
+        items: payloadItems,
+        sticker_codes: stickerCodes
       });
 
       const withdrawalNo = response?.data?.withdrawal_number || '-';

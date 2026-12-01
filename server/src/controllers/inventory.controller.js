@@ -770,7 +770,8 @@ export const createProductionTransform = async (req, res, next) => {
       output_quantity,
       ingredients,
       notes,
-      confirm_over_stock
+      confirm_over_stock,
+      request_key
     } = req.body || {};
 
     const normalizedDepartmentId = Number(department_id);
@@ -809,6 +810,8 @@ export const createProductionTransform = async (req, res, next) => {
       notes: notes ? String(notes) : '',
       createdBy: req.user?.id || null,
       confirmOverStock: confirm_over_stock === true,
+      // รหัสกันซ้ำต่อการกดบันทึก (client เก่าไม่ส่ง = พฤติกรรมเดิม)
+      requestKey: request_key ?? null,
       allowedOutputGroupIds: Array.isArray(
         req.user?.allowed_product_group_ids ?? req.user?.allowed_supplier_ids
       )
@@ -822,10 +825,12 @@ export const createProductionTransform = async (req, res, next) => {
       Array.isArray(result?.insufficient_ingredients) &&
       result.insufficient_ingredients.length > 0;
 
-    return res.status(201).json({
+    return res.status(result?.replayed ? 200 : 201).json({
       success: true,
       data: result,
-      message: hasInsufficientIngredients
+      message: result?.replayed
+        ? 'รายการนี้บันทึกไปแล้ว'
+        : hasInsufficientIngredients
         ? 'บันทึกการแปรรูปสินค้าเรียบร้อย (พบวัตถุดิบไม่พอ ระบบตัดติดลบให้แล้ว)'
         : 'บันทึกการแปรรูปสินค้าเรียบร้อย'
     });

@@ -47,7 +47,9 @@ const BranchList = ({ branches, onOpen }) => {
           >
             <div className="flex items-center justify-between gap-3">
               <span className="text-lg font-bold text-gray-900">{branch.branch_name}</span>
-              {branch.packed_at ? (
+              {branch.packed_at && branch.needs_more ? (
+                <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800">มีของเพิ่ม</span>
+              ) : branch.packed_at ? (
                 <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800">จัดเสร็จ</span>
               ) : (
                 <span className={`text-base font-bold tabular-nums ${done ? 'text-emerald-700' : 'text-gray-700'}`}>
@@ -201,10 +203,20 @@ export const ProductionPacking = () => {
     const { date: d, branchId: b } = ctxRef.current;
     const task = (async () => {
       try {
-        const response = await productionPackingAPI.adjust(d, b, productId, delta);
-        const result = response?.data;
+        let response = await productionPackingAPI.adjust(d, b, productId, delta);
+        let result = response?.data;
+        // เกินที่สั่ง: ต้องยืนยันก่อนจึงบันทึก
+        if (result?.status === 'over' && window.confirm(
+          `เกินที่สั่ง: ${result.line?.product_name || ''}\nสั่ง ${fmt(result.line?.ordered)} ${result.line?.unit || ''} · จะเป็น ${fmt(Number(result.line?.packed || 0) + delta)}\nส่งเกิน?`
+        )) {
+          response = await productionPackingAPI.adjust(d, b, productId, delta, { allow_over: true });
+          result = response?.data;
+        }
         if (result?.status !== 'ok') {
-          showResult('error', 'แก้จำนวนไม่ได้', result?.line?.product_name || '');
+          const title = result?.status === 'branch_packed'
+            ? 'สาขานี้จัดเสร็จแล้ว'
+            : result?.status === 'over' ? 'ไม่ได้ส่งเกิน' : 'แก้จำนวนไม่ได้';
+          showResult(result?.status === 'over' ? 'warn' : 'error', title, result?.line?.product_name || '');
           const reload = await productionPackingAPI.getBranch(d, b);
           if (ctxRef.current.branchId === b) setBranch(reload?.data || null);
         } else if (!pendingDeltaRef.current.has(productId) && inFlightRef.current.size === 1) {
@@ -290,17 +302,34 @@ export const ProductionPacking = () => {
     if (pendingRef.current.has(code)) return;
     pendingRef.current.add(code);
     try {
-      const response = await productionPackingAPI.scan(date, branchId, code);
-      const result = response?.data || {};
+      let options = {};
+      let response = await productionPackingAPI.scan(date, branchId, code, options);
+      let result = response?.data || {};
+      // ล็อตเก่า / เกินที่สั่ง: ถามยืนยันแล้วยิงซ้ำ (ดวงเดิม)
+      for (let round = 0; round < 2; round += 1) {
+        const itemName = result.line?.product_name || result.sticker?.product_name || '';
+        if (result.status === 'old_lot' && !options.allow_old
+          && window.confirm(`ล็อตเก่า ${result.age_days} วัน: ${itemName}\nส่งต่อ?`)) {
+          options = { ...options, allow_old: true };
+        } else if (result.status === 'over' && !options.allow_over
+          && window.confirm(`เกินที่สั่ง: ${itemName}\nสั่ง ${fmt(result.line?.ordered)} · เกิน ${fmt(result.over_by)}\nส่งเกิน?`)) {
+          options = { ...options, allow_over: true };
+        } else {
+          break;
+        }
+        response = await productionPackingAPI.scan(date, branchId, code, options);
+        result = response?.data || {};
+      }
       const name = result.line?.product_name || result.sticker?.product_name || '';
       const unit = result.line?.unit || result.sticker?.unit_abbr || '';
       switch (result.status) {
         case 'ok': {
           const complete = result.line.packed >= result.line.ordered;
+          const over = result.line.packed > result.line.ordered;
           showResult(
-            'ok',
+            over ? 'warn' : 'ok',
             name,
-            `${fmt(result.line.packed)} / ${fmt(result.line.ordered)} ${unit}${complete ? ' · ครบ' : ''}`
+            `${fmt(result.line.packed)} / ${fmt(result.line.ordered)} ${unit}${over ? ' · เกิน' : complete ? ' · ครบ' : ''}`
           );
           bumpLine(result.line.product_id, Number(result.quantity) || 0);
           localEntrySeqRef.current += 1;
@@ -331,6 +360,18 @@ export const ProductionPacking = () => {
           break;
         case 'not_in_order':
           showResult('error', 'ไม่มีในใบสั่ง', name);
+          break;
+        case 'old_lot':
+          showResult('warn', 'ล็อตเก่า', `${name} ${result.age_days} วัน`);
+          break;
+        case 'beyond_batch':
+          showResult('error', 'ดวงเกินจำนวนของล็อต', name);
+          break;
+        case 'withdrawn':
+          showResult('error', 'ดวงนี้เบิกไปแล้ว', result.withdrawal?.withdrawal_number || name);
+          break;
+        case 'branch_packed':
+          showResult('warn', 'สาขานี้จัดเสร็จแล้ว', 'กดแก้ไขก่อน');
           break;
         case 'not_found':
           showResult('error', 'ไม่พบสติกเกอร์', formatCode(code));

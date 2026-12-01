@@ -460,6 +460,7 @@
         "server/src/models/withdraw.model.js",
         "server/src/models/withdraw-source-mapping.model.js",
         "server/src/models/transform-sticker.model.js",
+        "server/src/models/sticker-usage.model.js",
         "server/src/utils/transform-sticker-code.js"
       ],
       "client": [
@@ -471,7 +472,8 @@
         "inventory_withdrawal_items",
         "withdraw_branch_source_mappings",
         "product_withdraw_sources",
-        "product_group_withdraw_sources"
+        "product_group_withdraw_sources",
+        "withdraw_sticker_uses"
       ],
       "dependsOn": [
         "inventory"
@@ -508,7 +510,9 @@
         "server/src/controllers/production-packing.controller.js",
         "server/src/routes/production-packing.routes.js",
         "server/src/models/product-pack-size.model.js",
-        "server/src/routes/product-pack-size.routes.js"
+        "server/src/routes/product-pack-size.routes.js",
+        "server/src/models/transform-sticker.model.js",
+        "server/src/models/sticker-usage.model.js"
       ],
       "client": [
         "client/src/pages/production/ProductionTransform.jsx",
@@ -528,7 +532,16 @@
         "unit_conversions",
         "production_packing_scans",
         "production_packing_status",
-        "product_pack_sizes"
+        "production_packing_removed",
+        "product_pack_sizes",
+        "transform_sticker_batches",
+        "production_transform_requests"
+      ],
+      "tests": [
+        "server/tests/production-packing.test.mjs",
+        "server/tests/packing-integrity.test.mjs",
+        "server/tests/transform-sticker.test.mjs",
+        "client/tests/production-transform-print.test.mjs"
       ],
       "dependsOn": [
         "inventory",

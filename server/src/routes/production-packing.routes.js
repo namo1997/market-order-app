@@ -11,6 +11,7 @@ router.get('/', packingController.getOverview);
 router.get('/summary', packingController.getSummary);
 router.get('/branches/:branchId', packingController.getBranch);
 router.post('/branches/:branchId/scan', packingController.scan);
+router.post('/branches/:branchId/move-sticker', packingController.moveSticker);
 router.post('/branches/:branchId/adjust', packingController.adjust);
 router.delete('/branches/:branchId/entries/:entryId', packingController.removeEntry);
 router.put('/branches/:branchId/packed', packingController.setPacked);

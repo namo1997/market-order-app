@@ -233,8 +233,12 @@ test('pack size: stickers per pack with the remainder on the last, same formula 
   assert.match(html, /5 ตัว · ถุง 1\/3/);
 
   const page = readFileSync(new URL('../src/pages/production/ProductionTransform.jsx', import.meta.url), 'utf8');
-  assert.match(page, /\.\.\.packFieldsFor\(item\.product_id\)/);
-  assert.match(page, /\.\.\.packFieldsFor\(row\.product_id\)/);
+  // พิมพ์ซ้ำใช้แพ็คที่ server จำไว้ตอนบันทึก (snapshot) ให้ตรงกับที่สแกนนับ
+  assert.match(page, /\.\.\.packFieldsFor\(item\.product_id, item\.sticker\)/);
+  assert.match(page, /\.\.\.packFieldsFor\(row\.product_id, Number\(row\.sticker_snapshot\)/);
+  // รหัสกันซ้ำต่อรายการ: ใช้รหัสเดิมเมื่อกดบันทึกซ้ำ (รายการเดิม) ลบเมื่อบันทึกสำเร็จ
+  assert.match(page, /payload\.request_key = request\.key/);
+  assert.match(page, /requestKeysRef\.current\.delete\(request\.fingerprint\)/);
   assert.match(page, /ตั้งค่าแพ็ค/);
   // สินค้าที่ยังไม่ตั้งแพ็ค ไม่เติม "ถุง" ให้ แสดงแค่ปุ่ม "ตั้งแพ็ค"
   const tab = readFileSync(new URL('../src/pages/production/ProductionPackSizeTab.jsx', import.meta.url), 'utf8');
@@ -368,4 +372,20 @@ test('scanner on a Thai keyboard layout: Kedmanee number-row characters become t
   assert.equal(keyEventToDigit({ code: 'Slash', key: '/' }), '2');
   assert.equal(keyEventToDigit({ code: 'Enter', key: 'Enter' }), '');
   assert.equal(keyEventToDigit({ code: 'KeyA', key: 'ฟ' }), '');
+});
+
+test('packing page handles the new server statuses; withdraw sends scanned sticker codes', () => {
+  const page = readFileSync(new URL('../src/pages/production/ProductionPacking.jsx', import.meta.url), 'utf8');
+  for (const status of ['old_lot', 'beyond_batch', 'withdrawn', 'branch_packed']) {
+    assert.match(page, new RegExp(`case '${status}'`), status);
+  }
+  // เกินที่สั่ง/ล็อตเก่า: ยืนยันแล้วยิงซ้ำด้วย allow_over / allow_old; กดเองเกินก็ต้องยืนยัน
+  assert.match(page, /allow_old: true/);
+  assert.match(page, /allow_over: true/);
+  assert.match(page, /productionPackingAPI\.adjust\(d, b, productId, delta, \{ allow_over: true \}\)/);
+  assert.match(page, /branch\.needs_more/);
+  const api = readFileSync(new URL('../src/api/productionPacking.js', import.meta.url), 'utf8');
+  assert.match(api, /\{ code, \.\.\.options \}/);
+  const withdraw = readFileSync(new URL('../src/pages/user/WithdrawStock.jsx', import.meta.url), 'utf8');
+  assert.match(withdraw, /sticker_codes: stickerCodes/);
 });

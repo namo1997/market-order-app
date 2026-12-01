@@ -22,6 +22,19 @@
 - หน้า `/production/summary` (เมนู "สรุปการผลิต", สิทธิ์เดียวกับจัดของ) + `GET /api/production/packing/summary?date=`: ต่อสินค้า สั่ง (ใบสั่งชุดเดียวกับจัดของ) / ผลิต (รับเข้าจากแปรรูปวันนั้นตามเวลาไทย) / ขาด = สั่ง − ผลิต / จัดแล้ว + วัตถุดิบที่ใช้
 - สต็อก: แถว `initial` เป็นยอดสัมบูรณ์ใน reflow เหมือน stock_check; เปิดยอดด้วย `server/scripts/reset-stock-balances-to-zero.mjs` (รันแล้ว 24 พ.ย. 17:29:59 น., `reference_type='stock_reset'`); แปรรูปเกินยอดตอบ 409 `INGREDIENT_OVER_STOCK` ต้องส่ง `confirm_over_stock: true`; ซิงค์ขายใช้ `GET_LOCK` และรอบ catch-up `SALES_SYNC_CATCHUP_CRON` (ค่าเริ่ม 01:15)
 
+## ความถูกต้องสติกเกอร์/จัดของ/เบิก — Local 1 ธ.ค. 2026 (branch `claude/packing-integrity-20261201`, ยังไม่ deploy)
+
+- บั๊ก PKG-01..13 ใน `docs/modules/inventory.md`; ตารางใหม่ additive สร้างเองตอนเรียกครั้งแรก (ไม่ต้องรันอะไรเอง): `transform_sticker_batches` (snapshot แพ็ค/จำนวนดวงตอนบันทึกแปรรูป; ไม่มีแถว = แถวเก่า ใช้แพ็คปัจจุบันเหมือนเดิม), `production_transform_requests` (รหัสกันซ้ำ `request_key`), `withdraw_sticker_uses` (ดวงที่เบิกแล้ว, PK `sticker_code`), `production_packing_removed` (ประวัติลบ/ย้ายรายการจัดของ, reason `remove`/`move`); คอลัมน์ใหม่ `production_packing_scans.over_quantity` (เพิ่มอัตโนมัติด้วย SHOW COLUMNS + ADD COLUMN)
+- DDL ของตารางเหล่านี้ต้องรันก่อนเปิด transaction (`ensureStickerUsageTables(pool)` ใน `server/src/models/sticker-usage.model.js`)
+- ลำดับล็อกทุกเส้นทาง: แถวล็อต `inventory_transactions` (FOR UPDATE) → `branches` (เรียง id); สแกน/กดเอง/ลบ/ย้ายดวงอยู่ใน transaction; ใบเบิกล็อกแถวล็อตเป็นคำสั่งแรกของ transaction
+- `POST /api/inventory/production/transform` รับ `request_key` (8–64 ตัว `[A-Za-z0-9_-]`): ซ้ำ = คืนผลเดิม `replayed: true` (HTTP 200), รหัสเดิมแต่รายการต่าง 409; ผลมี `output.sticker = { pack_size, pack_unit_label, copies }`; ประวัติมี `sticker_snapshot`, `sticker_pack_size`, `sticker_pack_unit_label`
+- `PUT /api/inventory/production/transform/:id` แก้จำนวนต่ำกว่าดวงที่จัด/เบิกแล้ว → 409 `TRANSFORM_STICKERS_USED`
+- สแกนจัดของ `POST /api/production/packing/branches/:id/scan` body `{ code, allow_over?, allow_old? }` → `data.status`: `ok` / `invalid` / `not_found` / `beyond_batch` / `withdrawn` / `duplicate` (+`packed_to_branch_id`, `packed_date`, `entry_id`, `same_branch`) / `not_in_order` (+`ordered_by[]`) / `branch_packed` / `old_lot` (+`age_days`, `max_age_days`) / `over` (+`over_by`); ย้ายดวง `POST .../move-sticker` body เดียวกัน (+`moved_from`)
+- กดเอง `POST .../adjust` body `{ product_id, delta | quantity, allow_over? }` (`quantity` = ตั้งยอดรวมบรรทัด ทศนิยมได้) → `ok` / `invalid` / `not_in_order` / `branch_packed` / `below_zero` / `below_stickers` / `over`; ลบ `DELETE .../entries/:id` 403 นอกกลุ่ม / 409 สาขาจัดเสร็จ; หน้ารวมมี `needs_more`, `over_lines`, บรรทัดมี `over`
+- อายุล็อต: `DEFAULT_TRANSFORM_STICKER_MAX_AGE_DAYS = 7` (`transform-sticker.model.js`) ทับได้ด้วย env `TRANSFORM_STICKER_MAX_AGE_DAYS` — **เจ้าของยังไม่ได้กำหนดตัวเลข**
+- `GET /api/withdraw/sticker/:code` 409 `code` = `beyond_batch` / `withdrawn` / `packed`; ok มี `age_days`, `old_lot` (แสดงเท่านั้น); `POST /api/withdraw` รับ `sticker_codes[]`
+- ยังไม่เปลี่ยนการตัดสต็อก (สาขารับ/รับอัตโนมัติยังใช้ยอดสั่ง) และยังไม่มียกเลิกรายการแปรรูป — รอเจ้าของตัดสิน
+
 อ่านกติกา `/Users/surachart/.solao-tools/SSD_POLICY.md` ก่อนสำรอง ทดสอบ build หรือจำลองข้อมูล ตามคำสั่งผู้ใช้ 4 ต.ค. 2026 ทุกระบบย่อยใช้ SSD เท่านั้นสำหรับข้อมูลที่สร้างใหม่
 
 - ใช้ `node /Users/surachart/.solao-tools/ssd-workspace.mjs check --project market-order-system` ก่อนสร้างไฟล์

@@ -53,7 +53,7 @@ export const getBranch = async (req, res, next) => {
   }
 };
 
-export const scan = async (req, res, next) => {
+const scanWith = (move) => async (req, res, next) => {
   try {
     const date = readDate(req, res);
     const branchId = date && readBranchId(req, res);
@@ -63,7 +63,10 @@ export const scan = async (req, res, next) => {
       branchId,
       code: req.body?.code,
       userId: req.user?.id,
-      groupIds: scopedGroupIds(req.user)
+      groupIds: scopedGroupIds(req.user),
+      allowOver: req.body?.allow_over === true,
+      allowOld: req.body?.allow_old === true,
+      move
     });
     res.json({ success: true, data: result });
   } catch (error) {
@@ -71,6 +74,12 @@ export const scan = async (req, res, next) => {
   }
 };
 
+// สแกนดวงเข้าสาขา (status ดู AGENTS.md); ส่ง allow_over / allow_old = true เมื่อผู้ใช้ยืนยันแล้ว
+export const scan = scanWith(false);
+// ย้ายดวงที่จัดไว้สาขาอื่นมาสาขานี้ในคำขอเดียว (ประวัติเดิมเก็บใน production_packing_removed reason=move)
+export const moveSticker = scanWith(true);
+
+// กดเอง: delta (±, ทศนิยมได้) หรือ quantity (ตั้งยอดจัดรวมของบรรทัด); allow_over = true ยืนยันส่งเกิน
 export const adjust = async (req, res, next) => {
   try {
     const date = readDate(req, res);
@@ -81,6 +90,8 @@ export const adjust = async (req, res, next) => {
       branchId,
       productId: req.body?.product_id,
       delta: req.body?.delta,
+      quantity: req.body?.quantity,
+      allowOver: req.body?.allow_over === true,
       userId: req.user?.id,
       groupIds: scopedGroupIds(req.user)
     });
@@ -90,14 +101,29 @@ export const adjust = async (req, res, next) => {
   }
 };
 
+const REMOVE_ERRORS = {
+  not_found: [404, 'ไม่พบรายการ'],
+  forbidden: [403, 'ไม่มีสิทธิ์ลบรายการนี้'],
+  branch_packed: [409, 'สาขานี้จัดเสร็จแล้ว กดแก้ไขก่อน']
+};
+
 export const removeEntry = async (req, res, next) => {
   try {
     const date = readDate(req, res);
     const branchId = date && readBranchId(req, res);
     if (!date || !branchId) return;
-    const removed = await packingModel.removePackingEntry({ id: req.params.entryId, date, branchId });
-    if (!removed) return res.status(404).json({ success: false, message: 'ไม่พบรายการ' });
-    res.json({ success: true });
+    const result = await packingModel.removePackingEntry({
+      id: req.params.entryId,
+      date,
+      branchId,
+      userId: req.user?.id,
+      groupIds: scopedGroupIds(req.user)
+    });
+    const failure = REMOVE_ERRORS[result.status];
+    if (failure) {
+      return res.status(failure[0]).json({ success: false, code: result.status, message: failure[1] });
+    }
+    res.json({ success: true, data: result.removed });
   } catch (error) {
     next(error);
   }

@@ -1,5 +1,19 @@
 import { lockBalanceRow } from './inventory-balance-lock.js';
 import pool from '../config/database.js';
+import {
+  buildTransformFingerprint,
+  claimTransformRequest,
+  isValidTransformRequestKey,
+  readTransformRequest,
+  replayTransformRequest,
+  saveStickerSnapshot,
+  saveTransformRequestResult
+} from './transform-sticker.model.js';
+import {
+  checkTransformQuantityEdit,
+  describeTransformEditBlock,
+  ensureStickerUsageTables
+} from './sticker-usage.model.js';
 import { getBangkokDateKey } from '../utils/bangkok-date.js';
 import {
   reflowLedgerRows,
@@ -1460,9 +1474,12 @@ export const createProductionTransform = async ({
   notes,
   createdBy,
   allowedOutputGroupIds = [],
-  confirmOverStock = false
+  confirmOverStock = false,
+  requestKey = null
 }) => {
   await ensureInventoryTables();
+  // ตาราง snapshot/รหัสกันซ้ำ ต้องมีก่อนเปิด transaction (DDL commit ให้เอง)
+  await ensureStickerUsageTables(pool);
 
   const normalizedDepartmentId = Number(departmentId);
   const normalizedOutputProductId = Number(outputProductId);
@@ -1510,11 +1527,32 @@ export const createProductionTransform = async ({
     throw error;
   }
 
+  // รหัสกันซ้ำต่อการกดบันทึก: เน็ตหลุดหลังบันทึกแล้วกดซ้ำ → คืนผลเดิม ไม่รับเข้า/ตัดวัตถุดิบซ้ำ
+  const hasRequestKey = requestKey !== null && requestKey !== undefined && String(requestKey) !== '';
+  if (hasRequestKey && !isValidTransformRequestKey(requestKey)) {
+    const error = new Error('รหัสกันซ้ำไม่ถูกต้อง');
+    error.statusCode = 400;
+    throw error;
+  }
+  const fingerprint = buildTransformFingerprint({
+    departmentId: normalizedDepartmentId,
+    outputProductId: normalizedOutputProductId,
+    outputQuantity: normalizedOutputQuantity,
+    transformDate: normalizedTransformDate
+  });
+  if (hasRequestKey) {
+    const replay = replayTransformRequest(await readTransformRequest(pool, requestKey), fingerprint);
+    if (replay) return replay;
+  }
+
   const connection = await pool.getConnection();
   const referenceId = `PRD-${Date.now()}`;
 
   try {
     await connection.beginTransaction();
+    if (hasRequestKey) {
+      await claimTransformRequest(connection, { requestKey, fingerprint, userId: createdBy });
+    }
 
     const [departmentRows] = await connection.query(
       'SELECT id, name FROM departments WHERE id = ? AND is_active = true',
@@ -1701,9 +1739,14 @@ export const createProductionTransform = async ({
     }
     const outputReflowed = reflowedById.get(Number(outputTx.insertId));
 
-    await connection.commit();
+    // จำแพ็ค/จำนวนดวงตอนนี้ไว้กับล็อต สติกเกอร์ที่พิมพ์แล้วจึงไม่เปลี่ยนค่าเมื่อแก้ "บรรจุแพ็คละ" ทีหลัง
+    const stickerSnapshot = await saveStickerSnapshot(connection, {
+      transactionId: outputTx.insertId,
+      productId: normalizedOutputProductId,
+      quantity: normalizedOutputQuantity
+    });
 
-    return {
+    const result = {
       reference_id: referenceId,
       transform_date: normalizedTransformDate,
       department_id: normalizedDepartmentId,
@@ -1715,12 +1758,24 @@ export const createProductionTransform = async ({
         quantity: normalizedOutputQuantity,
         balance_before: outputReflowed ? Number(outputReflowed.balance_before) : outputBefore,
         balance_after: outputReflowed ? Number(outputReflowed.balance_after) : outputAfter,
-        transaction_id: outputTx.insertId
+        transaction_id: outputTx.insertId,
+        sticker: stickerSnapshot
       },
       ingredients: ingredientMovements
     };
+    if (hasRequestKey) {
+      await saveTransformRequestResult(connection, requestKey, result);
+    }
+
+    await connection.commit();
+    return result;
   } catch (error) {
     await connection.rollback();
+    if (error?.code === 'TRANSFORM_REQUEST_DUPLICATE') {
+      // คำขอเดิมบันทึกเสร็จแล้ว (InnoDB รอให้จบก่อนแจ้ง duplicate) → คืนผลเดิม
+      const replay = replayTransformRequest(await readTransformRequest(pool, requestKey), fingerprint);
+      if (replay) return replay;
+    }
     throw error;
   } finally {
     connection.release();
@@ -1729,6 +1784,7 @@ export const createProductionTransform = async ({
 
 export const getProductionTransformHistory = async (filters = {}) => {
   await ensureInventoryTables();
+  await ensureStickerUsageTables(pool);
   const createdAtExpr = 'it.created_at';
 
   let query = `
@@ -1747,13 +1803,17 @@ export const getProductionTransformHistory = async (filters = {}) => {
       u.abbreviation AS unit_abbr,
       d.name AS department_name,
       b.name AS branch_name,
-      usr.name AS created_by_name
+      usr.name AS created_by_name,
+      tsb.transaction_id IS NOT NULL AS sticker_snapshot,
+      tsb.pack_size AS sticker_pack_size,
+      tsb.pack_unit_label AS sticker_pack_unit_label
     FROM inventory_transactions it
     JOIN products p ON it.product_id = p.id
     LEFT JOIN units u ON p.unit_id = u.id
     JOIN departments d ON it.department_id = d.id
     JOIN branches b ON d.branch_id = b.id
     LEFT JOIN users usr ON it.created_by = usr.id
+    LEFT JOIN transform_sticker_batches tsb ON tsb.transaction_id = it.id
     WHERE it.reference_type = 'production_transform'
       AND it.quantity > 0
   `;
@@ -1794,6 +1854,7 @@ export const updateProductionTransform = async ({
   isAdmin = false
 }) => {
   await ensureInventoryTables();
+  await ensureStickerUsageTables(pool);
 
   const normalizedTransactionId = Number(transactionId);
   if (!Number.isFinite(normalizedTransactionId)) {
@@ -1890,6 +1951,20 @@ export const updateProductionTransform = async ({
     }
 
     if (hasQuantityUpdate) {
+      // ดวงของล็อตนี้ที่จัดส่งสาขา/เบิกไปแล้ว: ห้ามแก้ให้น้อยกว่าที่ใช้ไป (แถวล็อตถูกล็อก FOR UPDATE ข้างบน
+      // หน้าจัดของ/เบิกล็อกแถวเดียวกัน จึงไม่มีดวงใหม่แทรกระหว่างตรวจ)
+      const block = await checkTransformQuantityEdit(connection, {
+        transactionId: normalizedTransactionId,
+        productId: Number(target.product_id),
+        newQuantity: normalizedOutputQuantity
+      });
+      if (block) {
+        const error = new Error(describeTransformEditBlock(block));
+        error.statusCode = 409;
+        error.code = 'TRANSFORM_STICKERS_USED';
+        error.details = block;
+        throw error;
+      }
       await connection.query(
         `UPDATE inventory_transactions
          SET quantity = ?
