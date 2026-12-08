@@ -21,6 +21,8 @@ import {
   isBranchComplete,
   isLineDone,
   isLineOver,
+  lineManual,
+  countManualLines,
   loadFailedOutcome,
   misreadOutcome,
   missingAmount,
@@ -247,6 +249,7 @@ const LineRow = ({ line, flash, onTap }) => {
     ? `${fmtQty(Math.floor(line.packed / line.pack_size + 1e-9))}/${fmtQty(Math.ceil(line.ordered / line.pack_size - 1e-9))} ${line.pack_unit_label || 'ถุง'}`
     : '';
   const sub = line.removed ? 'ไม่อยู่ในใบสั่งแล้ว' : packs;
+  const manual = lineManual(line);
   const Tag = line.removed ? 'div' : 'button';
   return (
     <Tag
@@ -257,7 +260,14 @@ const LineRow = ({ line, flash, onTap }) => {
     >
       <span className="min-w-0 flex-1">
         <b className="block text-base font-semibold leading-snug text-slate-900">{line.product_name}</b>
-        {sub && <span className="block text-[13px] text-slate-500">{sub}</span>}
+        {(sub || manual > 0) && (
+          <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px] text-slate-500">
+            {sub && <span>{sub}</span>}
+            {manual > 0 && (
+              <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-700">กดเอง {fmtQty(manual)}</span>
+            )}
+          </span>
+        )}
       </span>
       <span className="shrink-0 text-right">
         <b className={`block text-[22px] font-bold leading-none tabular-nums ${over ? 'text-amber-700' : done ? 'text-emerald-700' : 'text-slate-900'}`}>
@@ -575,7 +585,9 @@ export const ProductionPacking = () => {
   const updateLine = (line) => {
     const current = branchRef.current;
     if (!current || !line) return current?.lines || [];
-    const lines = current.lines.map((row) => (row.product_id === line.product_id ? { ...row, packed: Number(line.packed) } : row));
+    const lines = current.lines.map((row) => (row.product_id === line.product_id
+      ? { ...row, packed: Number(line.packed), ...(line.manual === undefined ? {} : { manual: Number(line.manual) }) }
+      : row));
     putBranch({ ...current, lines });
     flashSeqRef.current += 1;
     setFlash({ productId: line.product_id, seq: flashSeqRef.current });
@@ -596,7 +608,8 @@ export const ProductionPacking = () => {
     const list = await safeLoadOverview();
     if (silent) return;
     const next = nextOpenBranch(list, job.branchId);
-    setBlocker(doneOutcome({ branchName: job.branchName, short: job.short || 0, next, date: dateLabel(job.date, today).text }));
+    const manual = Number(list.find((row) => row.branch_id === job.branchId)?.manual_lines) || 0;
+    setBlocker(doneOutcome({ branchName: job.branchName, short: job.short || 0, next, date: dateLabel(job.date, today).text, manual }));
   };
 
   // ---------- ผล ----------
@@ -847,6 +860,7 @@ export const ProductionPacking = () => {
 
   const lines = useMemo(() => branch?.lines || [], [branch]);
   const { rest, done } = splitLines(lines);
+  const manualCount = countManualLines(lines);
   const progress = branchProgress(lines);
   const loading = !overview || Boolean(activeId && !branch);
   const closed = Boolean(branch?.packed_at);
@@ -928,7 +942,12 @@ export const ProductionPacking = () => {
           {!loading && !activeRow && <p className="py-10 text-center text-lg font-semibold text-slate-500">ไม่มีใบสั่ง</p>}
           {!loading && branch && (
             <>
-              {rest.length > 0 && <span className="px-1 text-[13px] font-semibold text-slate-500">เหลือ {rest.length}</span>}
+              {rest.length > 0 && (
+                <span className="flex items-center justify-between px-1 text-[13px] font-semibold text-slate-500">
+                  <span>เหลือ {rest.length}</span>
+                  {manualCount > 0 && <span>กดเอง {manualCount}</span>}
+                </span>
+              )}
               {rest.map((line) => (
                 <LineRow key={rowKey(line)} line={line} flash={flash?.productId === line.product_id} onTap={openRow} />
               ))}
@@ -942,7 +961,12 @@ export const ProductionPacking = () => {
                   {showDone ? '▾' : '▸'} ครบแล้ว {done.length}
                 </button>
               )}
-              {done.length > 0 && rest.length === 0 && <span className="px-1 text-[13px] font-semibold text-slate-500">ครบแล้ว {done.length}</span>}
+              {done.length > 0 && rest.length === 0 && (
+                <span className="flex items-center justify-between px-1 text-[13px] font-semibold text-slate-500">
+                  <span>ครบแล้ว {done.length}</span>
+                  {manualCount > 0 && <span>กดเอง {manualCount}</span>}
+                </span>
+              )}
               {(showDone || rest.length === 0) && done.map((line) => (
                 <LineRow key={rowKey(line)} line={line} flash={flash?.productId === line.product_id} onTap={openRow} />
               ))}

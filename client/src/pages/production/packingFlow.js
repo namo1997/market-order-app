@@ -22,6 +22,9 @@ export const branchColor = (index) => BRANCH_COLORS[((Number(index) || 0) % BRAN
 // ---------- บรรทัด / สาขา ----------
 export const isLineDone = (line) => Number(line.ordered) > 0 && Number(line.packed || 0) >= Number(line.ordered) - EPS;
 export const isLineMissing = (line) => Number(line.ordered) > 0 && Number(line.packed || 0) < Number(line.ordered) - EPS;
+// ยอดที่กดเอง (ไม่ได้ยิงสติกเกอร์) ของบรรทัด; 0 = ยิงล้วน
+export const lineManual = (line) => (Number(line?.manual || 0) > EPS ? Number(line.manual) : 0);
+export const countManualLines = (lines = []) => lines.filter((line) => lineManual(line) > 0).length;
 export const isLineOver = (line) => Number(line.packed || 0) > Number(line.ordered || 0) + EPS;
 export const missingAmount = (line) => Math.round(Math.max(0, Number(line.ordered) - Number(line.packed || 0)) * 1000) / 1000;
 
@@ -245,15 +248,17 @@ export const undoFailedOutcome = (error, ctx = {}) => {
 };
 
 // ปิดสาขาแล้ว: จอเขียว "ครบ" / "ส่งขาด N" + ปุ่มไปสาขาถัดไป
-export const doneOutcome = ({ branchName, short = 0, next = null, date = '' }) => {
+// manual = จำนวนรายการของสาขานี้ที่กดเอง (ไม่ได้ยิง) ให้เห็นตอนปิดสาขา
+export const doneOutcome = ({ branchName, short = 0, next = null, date = '', manual = 0 }) => {
   const name = shortBranchName(branchName);
+  const withManual = (text) => (manual > 0 ? `${text} · กดเอง ${manual}` : text);
   if (!next) {
-    return { kind: 'block', tone: 'ok', sym: '✓', sound: 'ok', title: short ? `${name} ส่งขาด ${short}` : 'ครบทุกสาขา', detail: short ? 'ครบทุกสาขา' : date, actions: [{ id: 'dismiss', label: 'ปิด' }] };
+    return { kind: 'block', tone: 'ok', sym: '✓', sound: 'ok', title: short ? `${name} ส่งขาด ${short}` : 'ครบทุกสาขา', detail: withManual(short ? 'ครบทุกสาขา' : date), actions: [{ id: 'dismiss', label: 'ปิด' }] };
   }
   return {
     kind: 'block', tone: 'ok', sym: '✓', sound: 'ok',
     title: short ? `${name} ส่งขาด ${short}` : `${name} ครบ`,
-    detail: 'เปลี่ยนลัง',
+    detail: withManual('เปลี่ยนลัง'),
     actions: [{ id: 'next', label: `ต่อไป ${shortBranchName(next.branch_name)}`, branchId: next.branch_id }]
   };
 };

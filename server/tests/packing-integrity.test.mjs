@@ -504,3 +504,32 @@ test('[start date] lots saved from the start date by older code get a pack-size 
   assert.deepEqual(inserted, [[501, 146, 5, 'ถุง', 12, 3], [502, 300, null, null, 4.5, 1]]);
   assert.equal(await backfillStickerSnapshots(db, { startDate: null }), 0);
 });
+
+// ---------- ป้าย "กดเอง": บรรทัดที่ไม่ได้ผ่านการยิง (เจ้าของสั่ง 8 ธ.ค. 2026 แบบเบา: แสดงให้ตรวจย้อนหลัง ไม่บังคับยิง) ----------
+test('[manual] lines packed by hand are reported per line and per branch; scanned lines are not', async () => {
+  const db = fresh();
+  // สาขา 1: หน่อไม้ ยิง 2 ดวง + กดเอง 1 → manual 1; สาขา 3: ไก่ย่าง กดเองทั้งหมด, หน่อไม้ ยิงล้วน
+  for (const seq of [1, 2]) assert.equal((await scanStickerForBranch({ ...base, db, code: code(seq), findSticker: fakeSticker() })).status, 'ok');
+  const adjusted = await adjustPackedManually({ ...base, db, productId: 146, quantity: 3 });
+  assert.equal(adjusted.status, 'ok');
+  assert.equal(adjusted.line.manual, 1);
+  const weighed = await adjustPackedManually({ ...base, branchId: 3, db, productId: 300, quantity: 4.5 });
+  assert.equal(weighed.line.manual, 4.5);
+  const scanned = await scanStickerForBranch({ ...base, branchId: 3, db, code: code(3), findSticker: fakeSticker() });
+  assert.equal(scanned.status, 'ok');
+  assert.equal(scanned.line.manual, 0);
+
+  const overview = await getPackingOverview({ date: DATE, groupIds: [8], db, getOrderItems });
+  const kk = overview.find((b) => b.branch_id === 1);
+  const sk = overview.find((b) => b.branch_id === 3);
+  assert.equal(kk.manual_lines, 1);
+  assert.equal(kk.lines.find((l) => l.product_id === 146).manual, 1);
+  assert.equal(sk.manual_lines, 1);
+  assert.equal(sk.lines.find((l) => l.product_id === 300).manual, 4.5);
+  assert.equal(sk.lines.find((l) => l.product_id === 146).manual, 0);
+
+  // ลดยอดที่กดเองกลับ: ป้ายหาย
+  const back = await adjustPackedManually({ ...base, db, productId: 146, quantity: 2 });
+  assert.equal(back.line.manual, 0);
+  assert.equal((await getPackingOverview({ date: DATE, groupIds: [8], db, getOrderItems })).find((b) => b.branch_id === 1).manual_lines, 0);
+});

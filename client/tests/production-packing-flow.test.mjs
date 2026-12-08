@@ -20,7 +20,9 @@ import {
   scanOutcome,
   shortBranchName,
   splitLines,
-  undoFailedOutcome
+  undoFailedOutcome,
+  countManualLines,
+  lineManual
 } from '../src/pages/production/packingFlow.js';
 
 const line = (overrides = {}) => ({ product_id: 146, product_name: 'หน่อไม้ซุป', unit: 'ถุง', ordered: 4, packed: 3, ...overrides });
@@ -230,4 +232,16 @@ test('scanner/camera pieces: misread reported, Enter after a burst never presses
   assert.equal(SCAN_TONES.alert.filter((step) => step.freq).length, 2);
   assert.ok(SCAN_TONES.alert.every((step) => !step.freq || step.freq < 500));
   assert.ok(SCAN_VIBRATION.alert.length > SCAN_VIBRATION.warn.length);
+});
+
+test('hand-entered lines are counted and shown when a branch closes', () => {
+  assert.equal(lineManual({ manual: 2.5 }), 2.5);
+  assert.equal(lineManual({ manual: 0 }), 0);
+  assert.equal(lineManual({}), 0);
+  assert.equal(countManualLines([{ manual: 1 }, { manual: 0 }, {}, { manual: 4.5 }]), 2);
+  const next = { branch_id: 3, branch_name: 'สาขาสันกำแพง' };
+  assert.equal(doneOutcome({ branchName: 'สาขาคันคลอง', next }).detail, 'เปลี่ยนลัง');
+  assert.equal(doneOutcome({ branchName: 'สาขาคันคลอง', next, manual: 2 }).detail, 'เปลี่ยนลัง · กดเอง 2');
+  assert.equal(doneOutcome({ branchName: 'สาขาสันกำแพง', date: 'วันนี้ · อ. 8 ธ.ค.', manual: 1 }).detail, 'วันนี้ · อ. 8 ธ.ค. · กดเอง 1');
+  assert.equal(doneOutcome({ branchName: 'สาขาสันกำแพง', date: 'วันนี้ · อ. 8 ธ.ค.' }).detail, 'วันนี้ · อ. 8 ธ.ค.');
 });

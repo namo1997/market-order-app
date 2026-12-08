@@ -178,16 +178,20 @@ const loadStatuses = async (db, date) => {
 
 const attachPacked = (branch, packedRows, status) => {
   const byProduct = new Map();
+  // ยอดที่ "กดเอง" (ไม่ได้ยิงสติกเกอร์) ต่อสินค้า: ให้หัวหน้าเห็นว่าบรรทัดไหนไม่ได้ผ่านการยิง
+  const manualByProduct = new Map();
   for (const row of packedRows) {
     if (Number(row.branch_id) !== branch.branch_id) continue;
     const key = Number(row.product_id);
     byProduct.set(key, round((byProduct.get(key) || 0) + Number(row.quantity || 0)));
+    if (!row.sticker_code) manualByProduct.set(key, round((manualByProduct.get(key) || 0) + Number(row.quantity || 0)));
   }
-  const lines = branch.lines.map((line) => ({ ...line, packed: byProduct.get(line.product_id) || 0 }));
+  const manualOf = (productId) => Math.max(0, manualByProduct.get(productId) || 0);
+  const lines = branch.lines.map((line) => ({ ...line, packed: byProduct.get(line.product_id) || 0, manual: manualOf(line.product_id) }));
   // สแกนสินค้าที่ไม่อยู่ในใบสั่งไม่ได้ จึงไม่มีบรรทัดเกิน; แต่ถ้าใบสั่งถูกแก้ทีหลัง ให้เห็นของที่จัดไปแล้ว
   for (const [productId, packed] of byProduct) {
     if (!lines.some((line) => line.product_id === productId) && packed > 0) {
-      lines.push({ product_id: productId, product_name: `สินค้า #${productId}`, unit: '', ordered: 0, packed, departments: [], removed: true });
+      lines.push({ product_id: productId, product_name: `สินค้า #${productId}`, unit: '', ordered: 0, packed, manual: manualOf(productId), departments: [], removed: true });
     }
   }
   const orderedTotal = round(lines.reduce((sum, line) => sum + line.ordered, 0));
@@ -202,6 +206,7 @@ const attachPacked = (branch, packedRows, status) => {
     complete_lines: lines.filter((line) => line.ordered > 0 && line.packed >= line.ordered).length,
     line_count: lines.filter((line) => line.ordered > 0).length,
     over_lines: lines.filter((line) => line.packed > line.ordered + 0.0005).length,
+    manual_lines: lines.filter((line) => line.manual > 0.0005).length,
     packed_at: status?.packed_at || null,
     // กด "จัดเสร็จ" แล้วแต่ใบสั่งเปลี่ยน/ยังขาด → ให้หน้ารวมขึ้น "มีของเพิ่ม" แทน "จัดเสร็จ"
     needs_more: Boolean(status?.packed_at) && missingLines > 0
@@ -445,7 +450,8 @@ export const scanStickerForBranch = async ({
       return { status: 'old_lot', sticker, age_days: ageDays, max_age_days: maxAgeDays };
     }
 
-    const { packed } = await sumLinePacked(conn, date, branch.branch_id, line.product_id);
+    const { packed, sticker_quantity: stickerQuantity } = await sumLinePacked(conn, date, branch.branch_id, line.product_id);
+    const manual = round(Math.max(0, packed - stickerQuantity));
     const quantity = Number(sticker.quantity_per_sticker) > 0 ? Number(sticker.quantity_per_sticker) : 1;
     const after = round(packed + quantity);
     if (!allowOver && after > line.ordered + EPS) {
@@ -481,7 +487,7 @@ export const scanStickerForBranch = async ({
       over_quantity: overQuantity,
       age_days: ageDays,
       moved_from: moving ? { branch_id: holder.branch_id, branch_name: holder.branch_name, pack_date: holder.pack_date } : null,
-      line: { ...line, packed: after }
+      line: { ...line, packed: after, manual }
     };
   });
 };
@@ -530,7 +536,7 @@ export const adjustPackedManually = async ({
        VALUES (?, ?, ?, ?, 'manual', ?, ?)`,
       [date, branch.branch_id, line.product_id, change, userId || null, overQuantity]
     );
-    return { status: 'ok', entry_id: Number(inserted?.insertId) || null, change, over_quantity: overQuantity, line: { ...line, packed: after } };
+    return { status: 'ok', entry_id: Number(inserted?.insertId) || null, change, over_quantity: overQuantity, line: { ...line, packed: after, manual: round(Math.max(0, after - stickerQuantity)) } };
   });
 };
 
