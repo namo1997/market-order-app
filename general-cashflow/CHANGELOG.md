@@ -4,6 +4,9 @@
 - แก้ `grabSummaryFromText`: ต่อเครื่องหมายลบที่ยืนเดี่ยวเข้ากับตัวเลขที่ตามมาทันทีเท่านั้น. เครื่องหมายลบที่ไม่มีตัวเลขตามยังถูกปฏิเสธ 422 เหมือนเดิม
 - เทสต์ใหม่ 2 ข้อใน `test/grab.test.js`. รันบนสำเนา SSD (Node 23.11): server 432 pass/0 fail/5 skip, client 60/60, vite build ผ่าน. ไฟล์จริงทั้ง 2 วันอ่านได้: 15 พ.ย. ยอด 13,967 สุทธิ 10,389.13; 20 พ.ย. ยอด 12,886 สุทธิ 9,525.42 (ตรงยอดแคชเชียร์และเงินเข้ากสิกร). หลักฐาน `/Volumes/SSD Files/SOLAO/cashflow/reports/grab-reimport-20261208/`
 - ไม่มี schema/env/route change
+- Production (เจ้าของสั่ง "แก้และ deploy"): deployment `a8d36aed-935e-45d5-8d73-d7543be98549` SUCCESS จาก `git archive c4b5ae8a` บน SSD; /health commit `c4b5ae8a` source_sha256 `fe59dee02b0d57612359fbfe2f6729e0d93455474f1cc77ec0e227b32a19ec95` (104 ไฟล์) ตรงกับที่คำนวณ. ก่อน deploy runtime = 00032d8f hash ตรง. Startup log ไม่มี error. เลื่อน `cashflow/production-base` ไป c4b5ae8a แล้ว
+- หลัง deploy นำเข้า THGFIST 15/20 พ.ย. ผ่าน `/api/inbox-imports/grab` (inbox 2615, 2616) ผูกบรรทัด 4681/4824 เป็น GRAB_REPORT READY_FOR_STATEMENT. การผูกเงินเข้ากสิกร (10,389.13 วันที่ 16, 9,525.42 วันที่ 21) ต้องกดยืนยัน statement ภาพรวม 2555 อีกครั้งในแอป
+- วันเดียวกันนำเข้า statement SCB เดือน พ.ย. ผ่าน `/api/inbox-imports/scb-monthly` (inbox 2614): KK บัตร SCB วันที่ 21 และ 29 จับคู่แล้ว ครบทั้งเดือน
 
 # 9 พฤศจิกายน 2026 — Local: แก้ตัวเลขเงินจากหลักฐานธนาคาร (ยังไม่ deploy)
 
