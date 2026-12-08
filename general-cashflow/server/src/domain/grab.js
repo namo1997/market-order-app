@@ -215,7 +215,11 @@ const grabSummaryFromText = (text) => {
   }
 
   const header = block.slice(0, firstAmountIndex).replace(/\s+/g, '');
-  const valueTokens = block.slice(firstAmountIndex).trim().split(/\s+/).filter((value) => value !== 'THB');
+  // Some reports place a space between the minus sign and the amount
+  // ("- 1,100.00" for a store promotion). Rejoin only a lone minus that is
+  // directly followed by a number so the column count stays exact.
+  const valueTokens = block.slice(firstAmountIndex).replace(/(^|\s)-\s+(?=\d)/g, '$1-')
+    .trim().split(/\s+/).filter((value) => value !== 'THB');
   const validValues = valueTokens.every((value) => /^-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/.test(value)
     && Math.abs(Number(value.replace(/,/g, ''))) <= 999999999999.99);
   const values = valueTokens.map(amount);

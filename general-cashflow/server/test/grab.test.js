@@ -192,6 +192,30 @@ test('October KK spaced VAT heading preserves every summary component', () => {
   assert.match(report.text, /V A T/); // original extracted evidence remains unchanged
 });
 
+test('November KK store promotion with a spaced minus sign keeps the column count', () => {
+  // THGFIST000009lx-20261115.pdf prints the store promotion as "- 1,100.00".
+  const report = parseGrabDailyReportText(
+    octoberGrabSummary('15,067.00 0.00 0.00 - 1,100.00 -2,513.69 -224.21 -839.97 0.00 10,389.13 0.00'),
+    'THGFIST000009lx-20261115.pdf'
+  );
+  assert.equal(report.grossAmount, 15067);
+  assert.equal(report.merchantPromotionAmount, 1100);
+  assert.equal(report.cashierAmount, 13967);
+  assert.equal(report.netAmount, 10389.13);
+  assert.equal(report.feeAmount, 3577.87);
+  assert.equal(report.commissionAndTaxAmount, 2513.69);
+});
+
+test('Grab still rejects a lone minus sign that is not followed by an amount', () => {
+  assert.throws(
+    () => parseGrabDailyReportText(
+      octoberGrabSummary('15,067.00 0.00 0.00 - -2,513.69 -224.21 -839.97 0.00 10,389.13 0.00'),
+      'THGFIST000009lx-20261115.pdf'
+    ),
+    (error) => error.statusCode === 422
+  );
+});
+
 test('October SK layout without an additional-commission column preserves marketing fee', () => {
   const report = parseGrabDailyReportText(
     'รายรับทั้งหมด THB 7,925.69 ยอดรายการ V A T คาบริการของราน โปรโมชันราน คาคอมมิชชันและภาษีทั้งหมด คาธรรมเนียมการตลาด สวนลดคาจัดสงโดยราน รายรับทั้งหมด คางชําระ Grab 11,484.00 0.00 0.00 -544.00 -1,968.89 -1,045.42 0.00 7,925.69 0.00 คําสั่งซื้อจากแอปฯ และเว็บไซต',
