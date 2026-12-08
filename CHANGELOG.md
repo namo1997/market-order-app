@@ -3,6 +3,15 @@
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
 
+
+## 2026-12-08 — จัดของส่งสาขา: เริ่มนับจากของที่ผลิตตั้งแต่ 8 ธ.ค. (วันเริ่มใช้สติกเกอร์)
+
+- **สถานะ:** Local — branch `claude/packing-integrity-20261201` ยังไม่ deploy (staging ยังเป็น `82387614`, Production ยังไม่มีงานชุดนี้); เจ้าของสั่ง 8 ธ.ค.: นับของที่ผลิตตั้งแต่วันนี้ เริ่มยิงออก 9 ธ.ค.
+- สติกเกอร์ของล็อตที่ผลิตก่อน 8 ธ.ค. 2026 (วันไทย) ยิงจัดของ/เบิกไม่ได้ (`before_start`, `STICKER_BEFORE_START`) ไม่มีปุ่มยืนยันผ่าน ของเก่าให้แตะแถวใส่จำนวนเอง; ตั้งทับด้วย env `TRANSFORM_STICKER_START_DATE`
+- ล็อตที่ผลิตตั้งแต่วันเริ่มแต่บันทึกก่อนโค้ดชุดนี้ขึ้น (ไม่มี snapshot แพ็ค) จะถูกเติม snapshot จากค่าแพ็คตอน deploy ครั้งแรก
+- **เทสต์:** เพิ่ม 2 ข้อใน `server/tests/packing-integrity.test.mjs` + กรณีจอเตือนใน `client/tests/production-packing-flow.test.mjs`; ผล fastcheck ดูบรรทัดถัดไปของ commit
+- **ค้าง:** ขึ้น Production ก่อนเริ่มยิง 9 ธ.ค. (ต้องเช็คฐาน Production, สำรองฐาน, กุญแจ `market-order/production`); ยังไม่ได้ลองมือถือ/เครื่องยิงจริง
+
 ## 2026-12-02 — จัดของส่งสาขา: แก้บั๊กข้อมูล + หน้าใหม่ ขึ้น Staging (ยังไม่ขึ้น Production)
 
 - **สถานะ:** Staging `solao-receiving-staging` / `receiving-staging` deployment `cf7d30ac` SUCCESS 09:20 ICT จาก commit `82387614` (branch `claude/packing-integrity-20261201`, ฐาน `6aebd6cf`) — เจ้าของสั่ง "วางทับ staging เดิม"; ชุดรับสินค้าที่ค้างบน staging (จำแผนกตอน login, เจ้าหนี้ 0.7.6, หน้าเซ็น 0.7.8; deployment `6ff8dd51`) ไม่อยู่บน staging แล้วจนกว่าจะปล่อยกลับ

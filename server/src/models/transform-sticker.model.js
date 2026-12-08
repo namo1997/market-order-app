@@ -31,6 +31,22 @@ export const getLotAgeDays = (producedAt, referenceDate = new Date()) => {
   return Math.max(0, days);
 };
 
+// วันเริ่มใช้สติกเกอร์ (วันไทย): ล็อตที่ผลิตก่อนวันนี้ยิงจัดของ/เบิกไม่ได้ ให้นับมือแทน
+// เจ้าของสั่ง 8 ธ.ค. 2026: เริ่มนับจากของที่ผลิตตั้งแต่ 8 ธ.ค. (เริ่มยิงออก 9 ธ.ค.)
+// ตั้งทับได้ด้วย env TRANSFORM_STICKER_START_DATE=YYYY-MM-DD; ค่า none = ไม่ตัดล็อตเก่า
+export const DEFAULT_TRANSFORM_STICKER_START_DATE = '2026-12-08';
+export const getStickerStartDate = (env = process.env) => {
+  const raw = String(env?.TRANSFORM_STICKER_START_DATE ?? '').trim();
+  if (raw.toLowerCase() === 'none') return null;
+  return isDateKey(raw) ? raw : DEFAULT_TRANSFORM_STICKER_START_DATE;
+};
+// ไม่รู้วันผลิต = ไม่ตัด (เหมือนอายุล็อต)
+export const isBeforeStickerStart = (producedAt, startDate = getStickerStartDate()) => {
+  if (!startDate || !producedAt) return false;
+  const produced = toBangkokDateKey(producedAt);
+  return Boolean(produced) && produced < startDate;
+};
+
 const isDuplicateKey = (error) => error?.code === 'ER_DUP_ENTRY' || error?.errno === 1062;
 export const isDuplicateKeyError = isDuplicateKey;
 const round3 = (value) => Math.round(Number(value || 0) * 1000) / 1000;
@@ -78,12 +94,50 @@ export const ensureTransformStickerTables = async (db) => {
           INDEX idx_withdraw_sticker_withdrawal (withdrawal_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      // ล็อตตั้งแต่วันเริ่มที่บันทึกก่อนโค้ดชุดนี้ขึ้น: จำแพ็คตอนนี้ไว้ (พลาดก็ไม่ให้ระบบล่ม ใช้แพ็คปัจจุบันต่อ)
+      try {
+        await backfillStickerSnapshots(db);
+      } catch (error) {
+        console.error('[sticker] backfill snapshot failed:', error?.message || error);
+      }
     })().catch((error) => {
       tablesEnsured = null;
       throw error;
     });
   }
   return tablesEnsured;
+};
+
+// เติม snapshot ให้ล็อตที่ผลิตตั้งแต่วันเริ่มแต่ยังไม่มี (บันทึกด้วยโค้ดรุ่นก่อน) — INSERT IGNORE ทำซ้ำได้
+export const backfillStickerSnapshots = async (db, { startDate = getStickerStartDate() } = {}) => {
+  if (!startDate) return 0;
+  // เผื่อ 1 วันสำหรับเขตเวลา แล้วคัดด้วยวันไทยอีกชั้น
+  const since = new Date(Date.parse(`${startDate}T00:00:00Z`) - 86_400_000);
+  const [rows] = await db.query(
+    `SELECT it.id, it.product_id, it.quantity, it.created_at
+       FROM inventory_transactions it
+       LEFT JOIN transform_sticker_batches tsb ON tsb.transaction_id = it.id
+      WHERE it.reference_type = 'production_transform'
+        AND it.quantity > 0
+        AND it.created_at >= ?
+        AND tsb.transaction_id IS NULL`,
+    [since]
+  );
+  let added = 0;
+  for (const row of rows || []) {
+    if (isBeforeStickerStart(row.created_at, startDate)) continue;
+    const pack = await getPackSize(row.product_id, { db });
+    const packSize = Number(pack?.pack_size) > 0 ? Number(pack.pack_size) : 0;
+    await db.query(
+      `INSERT IGNORE INTO transform_sticker_batches
+         (transaction_id, product_id, pack_size, pack_unit_label, batch_quantity, copies)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [Number(row.id), Number(row.product_id), packSize || null, packSize ? (pack.pack_unit_label || 'ถุง') : null,
+        Number(row.quantity), getStickerCopies(Number(row.quantity), packSize)]
+    );
+    added += 1;
+  }
+  return added;
 };
 
 export const findTransformSticker = async (code, { db } = {}) => {

@@ -182,6 +182,8 @@ export const scanOutcome = (result, ctx = {}) => {
       return branchPackedOutcome(result, ctx.targetName);
     case 'beyond_batch':
       return block('bad', 'ดวงนี้ใช้ไม่ได้', 'ล็อตถูกแก้ ให้พิมพ์ใหม่', [dismiss('รับทราบ')]);
+    case 'before_start':
+      return block('bad', 'ล็อตเก่า ยิงไม่ได้', `${name} · แตะแถวใส่จำนวนเอง`.replace(/^ · /, ''), [dismiss('รับทราบ')]);
     case 'withdrawn':
       return block('bad', 'ดวงนี้เบิกไปแล้ว', result.withdrawal?.withdrawal_number || name, [dismiss()]);
     case 'not_found':

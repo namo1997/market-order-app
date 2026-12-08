@@ -14,17 +14,25 @@ import {
 } from '../src/models/production-packing.model.js';
 import {
   DEFAULT_TRANSFORM_STICKER_MAX_AGE_DAYS,
+  DEFAULT_TRANSFORM_STICKER_START_DATE,
+  backfillStickerSnapshots,
   findTransformSticker,
   getLotAgeDays,
-  getStickerMaxAgeDays
+  getStickerMaxAgeDays,
+  getStickerStartDate,
+  isBeforeStickerStart
 } from '../src/models/transform-sticker.model.js';
 import {
   checkTransformQuantityEdit,
   lookupStickerForWithdraw,
+  prepareWithdrawStickers,
   recordWithdrawStickers
 } from '../src/models/sticker-usage.model.js';
 import { encodeTransformStickerCode } from '../src/utils/transform-sticker-code.js';
 import { createPackingFakeDb, fakeSticker } from './helpers/packing-fake-db.mjs';
+
+// เทสต์ชุดนี้ใช้ล็อตวันที่เก่า: ปิดตัวตัดวันเริ่มใช้สติกเกอร์ (เทสต์เฉพาะส่งค่า startDate เอง)
+process.env.TRANSFORM_STICKER_START_DATE = 'none';
 
 const TX = 1462910;
 const code = (seq, tx = TX) => encodeTransformStickerCode(tx, seq);
@@ -424,4 +432,75 @@ test('scan and manual adjust return the saved entry id so the page can undo exac
   const undo = await removePackingEntry({ ...base, db, id: scanned.entry_id });
   assert.equal(undo.status, 'ok');
   assert.equal(total(db, 1), 0);
+});
+
+// ---------- วันเริ่มใช้สติกเกอร์ (เจ้าของสั่ง 8 ธ.ค. 2026: นับจากของที่ผลิตตั้งแต่ 8 ธ.ค.) ----------
+test('[start date] lots produced before the start date cannot be scanned or withdrawn; lots from that day can', async () => {
+  assert.equal(DEFAULT_TRANSFORM_STICKER_START_DATE, '2026-12-08');
+  assert.equal(getStickerStartDate({}), '2026-12-08');
+  assert.equal(getStickerStartDate({ TRANSFORM_STICKER_START_DATE: '2026-12-20' }), '2026-12-20');
+  assert.equal(getStickerStartDate({ TRANSFORM_STICKER_START_DATE: 'none' }), null);
+  assert.equal(getStickerStartDate({ TRANSFORM_STICKER_START_DATE: 'bad' }), '2026-12-08');
+
+  // ตัดตามวันไทย: 7 ธ.ค. 23:59 น. = ก่อนเริ่ม, 8 ธ.ค. 00:00 น. = เริ่มแล้ว
+  const lastOld = new Date('2026-12-07T16:59:00Z');
+  const firstNew = new Date('2026-12-07T17:00:00Z');
+  assert.equal(isBeforeStickerStart(lastOld, '2026-12-08'), true);
+  assert.equal(isBeforeStickerStart(firstNew, '2026-12-08'), false);
+  assert.equal(isBeforeStickerStart(null, '2026-12-08'), false);
+  assert.equal(isBeforeStickerStart(lastOld, null), false);
+
+  const START = '2026-12-08';
+  const scanBase = { ...base, date: '2026-12-09', startDate: START };
+  let db = fresh();
+  const oldScan = await scanStickerForBranch({ ...scanBase, db, code: code(1), findSticker: fakeSticker({ produced_at: lastOld }) });
+  assert.equal(oldScan.status, 'before_start');
+  assert.equal(oldScan.start_date, START);
+  assert.equal(db.scans.length, 0);
+  // ยืนยันเกิน/ล็อตเก่า/ย้าย ก็ผ่านไม่ได้
+  const forced = await scanStickerForBranch({ ...scanBase, db, code: code(1), allowOver: true, allowOld: true, move: true, findSticker: fakeSticker({ produced_at: lastOld }) });
+  assert.equal(forced.status, 'before_start');
+  assert.equal(db.scans.length, 0);
+  // กดเองยังนับของเก่าได้
+  assert.equal((await adjustPackedManually({ ...scanBase, db, productId: 146, quantity: 2 })).status, 'ok');
+
+  db = fresh();
+  const newScan = await scanStickerForBranch({ ...scanBase, db, code: code(1), findSticker: fakeSticker({ produced_at: firstNew }) });
+  assert.equal(newScan.status, 'ok');
+  assert.equal(db.scans.length, 1);
+
+  // หน้าเบิก: ดูดวงและบันทึกใบเบิก
+  db = fresh();
+  assert.equal((await lookupStickerForWithdraw(code(2), { db, startDate: START, findSticker: fakeSticker({ produced_at: lastOld }) })).status, 'before_start');
+  assert.equal((await lookupStickerForWithdraw(code(2), { db, startDate: START, findSticker: fakeSticker({ produced_at: firstNew }) })).status, 'ok');
+  await assert.rejects(
+    prepareWithdrawStickers(db, { stickerCodes: [code(2)], productIds: [146], startDate: START, findSticker: fakeSticker({ produced_at: lastOld }) }),
+    (error) => error.code === 'STICKER_BEFORE_START' && error.statusCode === 409
+  );
+  assert.equal((await prepareWithdrawStickers(db, { stickerCodes: [code(2)], productIds: [146], startDate: START, findSticker: fakeSticker({ produced_at: firstNew }) })).length, 1);
+});
+
+test('[start date] lots saved from the start date by older code get a pack-size snapshot once', async () => {
+  const inserted = [];
+  const db = {
+    async query(sql, params = []) {
+      if (/FROM inventory_transactions it/.test(sql) && /tsb\.transaction_id IS NULL/.test(sql)) {
+        assert.ok(params[0] instanceof Date && params[0] <= new Date('2026-12-07T17:00:00Z'));
+        return [[
+          { id: 500, product_id: 146, quantity: '12.000', created_at: new Date('2026-12-07T16:00:00Z') },
+          { id: 501, product_id: 146, quantity: '12.000', created_at: new Date('2026-12-08T02:00:00Z') },
+          { id: 502, product_id: 300, quantity: '4.500', created_at: new Date('2026-12-08T03:00:00Z') }
+        ]];
+      }
+      if (/FROM product_pack_sizes/.test(sql)) {
+        return [Number(params[0]) === 146 ? [{ product_id: 146, pack_size: '5.000', pack_unit_label: 'ถุง' }] : []];
+      }
+      if (/INSERT IGNORE INTO transform_sticker_batches/.test(sql)) { inserted.push(params); return [{ affectedRows: 1 }]; }
+      return [[]];
+    }
+  };
+  assert.equal(await backfillStickerSnapshots(db, { startDate: '2026-12-08' }), 2);
+  // ล็อต 7 ธ.ค. (ก่อนเริ่ม) ไม่แตะ; 12 ถุงแพ็ค 5 = 3 ดวง; ของชั่งไม่มีแพ็ค = 1 ดวง
+  assert.deepEqual(inserted, [[501, 146, 5, 'ถุง', 12, 3], [502, 300, null, null, 4.5, 1]]);
+  assert.equal(await backfillStickerSnapshots(db, { startDate: null }), 0);
 });

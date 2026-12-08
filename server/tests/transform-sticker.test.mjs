@@ -9,6 +9,9 @@ import {
 } from '../src/utils/transform-sticker-code.js';
 import { findTransformSticker } from '../src/models/transform-sticker.model.js';
 
+// เทสต์ชุดนี้ใช้ล็อตวันที่เก่า: ปิดตัวตัดวันเริ่มใช้สติกเกอร์ (เทสต์เฉพาะส่งค่า startDate เอง)
+process.env.TRANSFORM_STICKER_START_DATE = 'none';
+
 test('sticker code round-trips transaction id and sequence', () => {
   assert.equal(encodeTransformStickerCode(146290, 2), '001462900002');
   assert.deepEqual(decodeTransformStickerCode('001462900002'), { code: '001462900002', transactionId: 146290, sequence: 2 });

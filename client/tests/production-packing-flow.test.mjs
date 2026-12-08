@@ -104,6 +104,14 @@ test('dead stickers, closed branch and network failures each have their own bloc
   const beyond = scanOutcome({ status: 'beyond_batch' });
   assert.equal(beyond.title, 'ดวงนี้ใช้ไม่ได้');
   assert.equal(beyond.tone, 'bad');
+  // ล็อตก่อนวันเริ่มใช้สติกเกอร์: ยิงไม่ได้ ไม่มีปุ่มยืนยันผ่าน
+  const beforeStart = scanOutcome({ status: 'before_start', sticker: { product_name: 'หน่อไม้ซุป' } });
+  assert.equal(beforeStart.kind, 'block');
+  assert.equal(beforeStart.tone, 'bad');
+  assert.equal(beforeStart.title, 'ล็อตเก่า ยิงไม่ได้');
+  assert.equal(beforeStart.detail, 'หน่อไม้ซุป · แตะแถวใส่จำนวนเอง');
+  assert.deepEqual(beforeStart.actions.map((a) => a.id), ['dismiss']);
+  assert.equal(scanOutcome({ status: 'before_start' }).detail, 'แตะแถวใส่จำนวนเอง');
   const withdrawn = scanOutcome({ status: 'withdrawn', withdrawal: { withdrawal_number: 'WDR-1' } });
   assert.equal(withdrawn.title, 'ดวงนี้เบิกไปแล้ว');
   assert.equal(withdrawn.detail, 'WDR-1');

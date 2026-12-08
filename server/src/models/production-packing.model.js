@@ -7,6 +7,8 @@ import {
   findWithdrawnSticker,
   getLotAgeDays,
   getStickerMaxAgeDays,
+  getStickerStartDate,
+  isBeforeStickerStart,
   isDuplicateKeyError
 } from './transform-sticker.model.js';
 import { getPackSizeMap } from './product-pack-size.model.js';
@@ -369,14 +371,15 @@ const branchesOrdering = async (db, date, branches, productId) => {
 };
 
 // สแกนสติกเกอร์ 1 ดวงเข้าสาขา
-// status: ok / invalid / not_found / beyond_batch / withdrawn / duplicate / not_in_order / branch_packed / old_lot / over
+// status: ok / invalid / not_found / beyond_batch / before_start / withdrawn / duplicate / not_in_order / branch_packed / old_lot / over
 // allowOver = ยืนยัน "ส่งเกิน", allowOld = ยืนยัน "ล็อตเก่า", move = ย้ายดวงจากสาขาอื่นมาสาขานี้ในคำขอเดียว
 export const scanStickerForBranch = async ({
   date, branchId, code, userId, groupIds, db,
   allowOver = false, allowOld = false, move = false,
   getOrderItems = defaultGetOrderItems,
   findSticker = findTransformSticker,
-  maxAgeDays = getStickerMaxAgeDays()
+  maxAgeDays = getStickerMaxAgeDays(),
+  startDate = getStickerStartDate()
 }) => {
   db = db || await defaultDb();
   await ensureProductionPackingTables(db);
@@ -398,6 +401,10 @@ export const scanStickerForBranch = async ({
     const sticker = found.sticker;
     if (sticker.sequence_valid === false) {
       return { status: 'beyond_batch', sticker, copies: sticker.copies ?? null };
+    }
+    // ล็อตก่อนวันเริ่มใช้สติกเกอร์: ยิงไม่ได้ ให้นับมือ (กดเอง)
+    if (isBeforeStickerStart(sticker.produced_at, startDate)) {
+      return { status: 'before_start', sticker, start_date: startDate };
     }
 
     const withdrawn = await findWithdrawnSticker(conn, sticker.code);

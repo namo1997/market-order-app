@@ -7,6 +7,8 @@ import {
   getLotAgeDays,
   getStickerMaxAgeDays,
   getStickerPackSize,
+  getStickerStartDate,
+  isBeforeStickerStart,
   isDuplicateKeyError
 } from './transform-sticker.model.js';
 import { ensureProductionPackingTables, findPackedSticker } from './production-packing.model.js';
@@ -26,10 +28,11 @@ const httpError = (message, statusCode, code) => Object.assign(new Error(message
 const formatCode = (code) => String(code || '').replace(/(\d{4})(?=\d)/g, '$1 ');
 
 // GET /api/withdraw/sticker/:code
-// status: ok / invalid / not_found / beyond_batch / withdrawn / packed
+// status: ok / invalid / not_found / beyond_batch / before_start / withdrawn / packed
 // ok มี age_days, max_age_days, old_lot (หน้าเบิกแค่แสดง ไม่บล็อก)
 export const lookupStickerForWithdraw = async (code, {
-  db, findSticker = findTransformSticker, now = new Date(), maxAgeDays = getStickerMaxAgeDays()
+  db, findSticker = findTransformSticker, now = new Date(), maxAgeDays = getStickerMaxAgeDays(),
+  startDate = getStickerStartDate()
 } = {}) => {
   db = db || await defaultDb();
   await ensureStickerUsageTables(db);
@@ -37,6 +40,7 @@ export const lookupStickerForWithdraw = async (code, {
   if (found.status !== 'ok') return { status: found.status === 'invalid' ? 'invalid' : 'not_found' };
   const sticker = found.sticker;
   if (sticker.sequence_valid === false) return { status: 'beyond_batch', sticker };
+  if (isBeforeStickerStart(sticker.produced_at, startDate)) return { status: 'before_start', sticker, start_date: startDate };
   const withdrawn = await findWithdrawnSticker(db, sticker.code);
   if (withdrawn) return { status: 'withdrawn', sticker, withdrawal: withdrawn };
   const packed = await findPackedSticker(db, sticker.code);
@@ -50,6 +54,7 @@ export const lookupStickerForWithdraw = async (code, {
 
 export const WITHDRAW_STICKER_MESSAGES = {
   beyond_batch: 'ดวงนี้เกินจำนวนของล็อต (ล็อตถูกแก้จำนวน)',
+  before_start: 'ล็อตก่อนเริ่มใช้สติกเกอร์ ใส่จำนวนเอง',
   withdrawn: 'ดวงนี้เบิกไปแล้ว',
   packed: 'ดวงนี้จัดส่งสาขาแล้ว'
 };
@@ -66,7 +71,7 @@ export const describeWithdrawStickerProblem = (result) => {
 // REPEATABLE READ เกิดหลังได้ล็อกแถวล็อต (เห็นการจัดของ/เบิกที่ commit ก่อนหน้า)
 // ล็อกแถวล็อตเหมือนหน้าจัดของ จึงยิงดวงเดียวกันพร้อมกันสองทางไม่ได้
 export const prepareWithdrawStickers = async (connection, {
-  stickerCodes, productIds, findSticker = findTransformSticker
+  stickerCodes, productIds, findSticker = findTransformSticker, startDate = getStickerStartDate()
 }) => {
   const codes = [...new Set((Array.isArray(stickerCodes) ? stickerCodes : [])
     .map((value) => String(value ?? '').replace(/\D/g, ''))
@@ -89,6 +94,9 @@ export const prepareWithdrawStickers = async (connection, {
     const sticker = found.sticker;
     if (sticker.sequence_valid === false) {
       throw httpError(`${WITHDRAW_STICKER_MESSAGES.beyond_batch}: ${formatCode(code)}`, 409, 'STICKER_BEYOND_BATCH');
+    }
+    if (isBeforeStickerStart(sticker.produced_at, startDate)) {
+      throw httpError(`${WITHDRAW_STICKER_MESSAGES.before_start}: ${formatCode(code)}`, 409, 'STICKER_BEFORE_START');
     }
     if (!allowedProducts.has(Number(sticker.product_id))) {
       throw httpError(`สติกเกอร์ ${formatCode(code)} ไม่ตรงกับรายการเบิก`, 400, 'STICKER_PRODUCT_MISMATCH');

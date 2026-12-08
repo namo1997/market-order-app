@@ -11,6 +11,9 @@ import {
 import { scopedGroupIds } from '../src/controllers/production-packing.controller.js';
 import { createPackingFakeDb } from './helpers/packing-fake-db.mjs';
 
+// เทสต์ชุดนี้ใช้ล็อตวันที่เก่า: ปิดตัวตัดวันเริ่มใช้สติกเกอร์ (เทสต์เฉพาะส่งค่า startDate เอง)
+process.env.TRANSFORM_STICKER_START_DATE = 'none';
+
 const ORDER_ITEMS = [
   { branch_id: 1, branch_name: 'สาขาคันคลอง', department_name: 'ครัวร้อน', product_id: 176, product_name: 'น้ำส้มตำลาว', unit_abbr: 'ก.ล.', quantity: '1.00' },
   { branch_id: 1, branch_name: 'สาขาคันคลอง', department_name: 'ครัวตำ', product_id: 176, product_name: 'น้ำส้มตำลาว', unit_abbr: 'ก.ล.', quantity: '1.00' },
