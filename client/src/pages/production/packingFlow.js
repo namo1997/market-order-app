@@ -121,7 +121,8 @@ const branchPackedOutcome = (result, fallbackName) => {
   const name = shortBranchName(result?.branch_name || fallbackName);
   return block('warn', `${name} ปิดแล้ว`, itemName(result), [
     { id: 'reopen', label: `เปิดแก้ ${name}`, branchId: result?.branch_id ?? null },
-    dismiss()
+    // มีดวงที่เพิ่งยิง = ให้เอาของออก; กดเปิดแก้เองจากแถบล่าง/กดเอง = แค่ยกเลิก
+    dismiss(result?.sticker ? 'เอาออก' : 'ยกเลิก')
   ]);
 };
 

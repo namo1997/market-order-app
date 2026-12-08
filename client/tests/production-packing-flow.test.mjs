@@ -245,3 +245,11 @@ test('hand-entered lines are counted and shown when a branch closes', () => {
   assert.equal(doneOutcome({ branchName: 'สาขาสันกำแพง', date: 'วันนี้ · อ. 8 ธ.ค.', manual: 1 }).detail, 'วันนี้ · อ. 8 ธ.ค. · กดเอง 1');
   assert.equal(doneOutcome({ branchName: 'สาขาสันกำแพง', date: 'วันนี้ · อ. 8 ธ.ค.' }).detail, 'วันนี้ · อ. 8 ธ.ค.');
 });
+
+test('closed-branch screen says "เอาออก" only when a sticker was just scanned', () => {
+  const scanned = scanOutcome({ status: 'branch_packed', branch_id: 1, branch_name: 'สาขาคันคลอง', sticker: { product_name: 'หน่อไม้ซุป' } });
+  assert.equal(scanned.actions.at(-1).label, 'เอาออก');
+  const manual = adjustOutcome({ status: 'branch_packed', branch_id: 1, branch_name: 'สาขาคันคลอง', line: { product_name: 'ลาบหมูเจ' } });
+  assert.equal(manual.actions.at(-1).label, 'ยกเลิก');
+  assert.equal(manual.actions[0].label, 'เปิดแก้ คันคลอง');
+});
