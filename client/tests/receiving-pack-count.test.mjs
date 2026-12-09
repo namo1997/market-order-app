@@ -34,6 +34,9 @@ test('pack count: a total splits back into whole cases and the remainder', () =>
 test('count step renders the case field only for lines with a purchase pack, and stock purchases skip the off-order reason', async () => {
   const editor = await readFile(new URL('../src/pages/receiving/DocumentEditor.jsx', import.meta.url), 'utf8');
   assert.match(editor, /line\.pack\?\.pack_size > 1\s*\n?\s*\? <PackCountField/);
+  assert.match(editor, /className=\{line\.pack\?\.pack_size > 1 \? 'ra-count-row ra-count-row-pack' : 'ra-count-row'\}/);
+  const css = await readFile(new URL('../src/pages/receiving/review-a.css', import.meta.url), 'utf8');
+  assert.match(css, /\.ra-count-row \.ra-pack-count \{ display:contents; \}/);
   const note = await readFile(new URL('../src/pages/receiving/LineNote.jsx', import.meta.url), 'utf8');
   assert.match(note, /const asksReason = !line\.order_item_id && !line\.stock_purchase;/);
   assert.match(note, /\{asksReason && <label>เหตุผลของนอกใบสั่ง/);
