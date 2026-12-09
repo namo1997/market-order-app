@@ -18,11 +18,14 @@ const parseActions = (source) => {
   return actions;
 };
 
+const DESKTOP_ONLY_ACTIONS = new Set(['post:/days/close-ready']);
 const serverActions = parseActions(sources.server);
 assert.ok(serverActions.size >= 23, `expected at least 23 audited actions, found ${serverActions.size}`);
 for (const [name, source] of Object.entries({ desktop: sources.desktop, mobileV3: sources.mobileV3 })) {
   const actions = parseActions(source);
   for (const [route, actionKey] of serverActions) {
+    // ปุ่มเฉพาะหน้า desktop (มือถือไม่มีปุ่มนี้): มือถือต้องไม่เรียกเส้นทางนี้เลย ถ้าเรียกเมื่อไรต้องมี action ตรงกัน
+    if (name === 'mobileV3' && DESKTOP_ONLY_ACTIONS.has(route) && !source.includes(route.replace(/^[a-z]+:/, ''))) continue;
     assert.equal(actions.get(route), actionKey, `${name} action drift for ${route}`);
   }
   assert.match(source, /X-Decision-Id/, `${name} must attach a decision log id`);

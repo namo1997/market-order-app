@@ -13,6 +13,8 @@ import {
   getImagesDir,
   bindRecentBillAnnouncement,
   closeDay,
+  checkDayCloseReady,
+  closeReadyDay,
   cancelDecisionEvent,
   commitDecisionEvent,
   confirmCashPayment,
@@ -938,6 +940,7 @@ const adminDecisionActionKey = (req) => {
     'post:/ai/pause': 'ai.queue.pause',
     'put:/ai/reader': 'ai.reader.select',
     'post:/days/close': 'day.close',
+    'post:/days/close-ready': 'day.close_ready',
     'post:/days/reopen': 'day.reopen',
     'post:/senders/refresh': 'senders.refresh',
     'post:/items/deduplicate': 'documents.deduplicate',
@@ -1283,6 +1286,74 @@ app.post('/api/admin/days/close', async (req, res, next) => {
       return res.status(409).json({ success: false, message: 'ยังมีรายการที่ต้องตรวจหรือยังไม่เข้าคู่', data: result });
     }
     res.json({ success: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ปิดหลายรอบที่พร้อมจากหน้าภาพรวม: ปิดเฉพาะรอบที่ส่งมา ทีละรอบ ด้วยเกณฑ์เดียวกับปิดทีละวัน
+// (เซิร์ฟเวอร์ไม่มีงานค้าง + งานที่หน้าวันนับต้องเป็นศูนย์) รอบที่ปิดไม่ได้ข้ามไป ไม่หยุดรอบอื่น
+// แต่ละรอบที่ปิดได้มี decision_events 'day.close' ของตัวเอง (ผู้ปิด = ผู้ใช้งาน) เหมือนกดปิดรอบวันนี้
+const CLOSE_READY_MAX_ROUNDS = 62;
+const bangkokToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
+app.post('/api/admin/days/close-ready', async (req, res, next) => {
+  try {
+    const input = req.body?.rounds;
+    if (!Array.isArray(input) || !input.length || input.length > CLOSE_READY_MAX_ROUNDS) {
+      return res.status(400).json({ success: false, message: `ส่งรอบได้ 1–${CLOSE_READY_MAX_ROUNDS} รอบ` });
+    }
+    const rounds = [];
+    const seen = new Set();
+    for (const entry of input) {
+      const businessDate = normalizeDate(entry?.business_date);
+      const sourceId = typeof entry?.source_id === 'string' ? entry.source_id.trim() : '';
+      if (!businessDate || !sourceId || sourceId.length > 200) {
+        return res.status(400).json({ success: false, message: 'business_date and source_id are required' });
+      }
+      const key = `${businessDate}|${sourceId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rounds.push({ businessDate, sourceId });
+    }
+    const today = bangkokToday();
+    const actor = adminActor(req);
+    const closed = [];
+    const skipped = [];
+    let totalAmount = 0;
+    for (const { businessDate, sourceId } of rounds) {
+      const skip = (reason) => skipped.push({ business_date: businessDate, source_id: sourceId, reason });
+      const check = await checkDayCloseReady({ businessDate, sourceId, today });
+      if (check.reason) { skip(check.reason); continue; }
+      const request = { business_date: businessDate, source_id: sourceId };
+      const decision = await createDecisionEvent({
+        actionKey: 'day.close', entityType: 'days', entityId: `${businessDate}|${sourceId}`, actor,
+        pageUrl: typeof req.body?.page_url === 'string' ? req.body.page_url : '',
+        contextSnapshot: { route: '/days/close-ready', method: 'POST', request, batch_decision_id: req.decisionId || null }
+      });
+      await commitDecisionEvent({
+        id: decision.id, actionKey: 'day.close', route: req.originalUrl, method: req.method,
+        reasonCode: 'user_action', reasonText: '', requestPayload: request
+      });
+      let result;
+      try {
+        result = await closeReadyDay({ businessDate, sourceId, closedBy: actor, today });
+      } catch (error) {
+        await finishDecisionEvent({ id: decision.id, success: false, httpStatus: 500 }).catch(() => {});
+        skip('error');
+        continue;
+      }
+      if (!result || result.error) {
+        // สถานะเปลี่ยนระหว่างตรวจกับปิด (เช่นมีรูปใหม่เข้ามา) บันทึกเป็นปิดไม่สำเร็จเหมือน 409 ของปิดทีละรอบ
+        await finishDecisionEvent({ id: decision.id, success: false, httpStatus: 409 });
+        skip(result?.error || 'not_found');
+        continue;
+      }
+      await finishDecisionEvent({ id: decision.id, success: true, httpStatus: 200 });
+      const summary = result.summary || {};
+      totalAmount += Number(summary.confirmed_bill_amount || 0) || Number(summary.confirmed_slip_amount || 0);
+      closed.push(result);
+    }
+    res.json({ success: true, data: { closed, skipped, total_amount: totalAmount } });
   } catch (error) {
     next(error);
   }

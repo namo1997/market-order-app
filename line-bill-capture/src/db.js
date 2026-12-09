@@ -6353,7 +6353,95 @@ export const listDays = async ({ start = '', end = '', sourceId = '' } = {}) =>
   });
 
 export const closeDay = async ({ businessDate, sourceId, sourceType = 'group', closedBy = 'admin-web' } = {}) =>
+  runWrite((database) => closeDaySync(database, { businessDate, sourceId, sourceType, closedBy }));
+
+// งานที่หน้าวันนับ (dayWorkCount ใน public/index.html) ซึ่งเข้มกว่า unresolved_count ของเซิร์ฟเวอร์
+// ปุ่ม "ปิดรอบวันนี้" ถูกปิดเมื่อค่านี้ > 0 การปิดหลายรอบจากหน้าภาพรวมจึงต้องใช้เกณฑ์เดียวกัน
+// ต่างจากเซิร์ฟเวอร์ตรงที่: คู่รอตรวจที่สมาชิกถูกลบ/ซ้ำแล้ว, บิลไม่เข้าคู่ที่ผูกรายการคืนเงิน,
+// รายการที่ค้างสถานะ pending/manual_review แต่คู่อยู่อีกวันหรือไม่มีคู่แล้ว (ถังตกหล่น), สลิปที่สถานะต้องแก้ยอด
+const dayViewWorkCountSync = (database, businessDate, sourceId) => {
+  const matchStmt = database.prepare(
+    `SELECT COUNT(*) AS n FROM capture_matches m
+     JOIN capture_items b ON b.id = m.bill_item_id
+     JOIN capture_items s ON s.id = m.slip_item_id
+     WHERE m.status IN ('pending', 'manual_review')
+       AND ${matchTransactionSourceSql('m', 'b')} = ? AND ${matchTransactionDateSql('m', 's')} = ?`,
+    [sourceId, businessDate]
+  );
+  let pendingMatches = 0;
+  try { pendingMatches = Number(getFirstRow(matchStmt)?.n || 0); } finally { matchStmt.free(); }
+  const itemStmt = database.prepare(
+    `SELECT day.* FROM (
+       SELECT ci.category, ci.match_status, ci.ai_status, ci.generated_document_type, ci.payment_role,
+         ci.reimbursement_status, ci.reimbursement_related_item_id,
+         CASE WHEN ci.category = 'bill_page' AND NOT (${documentHasPayableSql('ci')}) THEN 1 ELSE 0 END AS is_orphan_page,
+         ${BUSINESS_DATE_SQL} AS business_date
+       FROM capture_items ci
+       WHERE ci.status NOT IN ('unsent', 'duplicate') AND ci.source_id = ?
+     ) day WHERE day.business_date = ?`,
+    [sourceId, businessDate]
+  );
+  let rows = [];
+  try { rows = allRows(itemStmt); } finally { itemStmt.free(); }
+  const unpaired = (x) => ['unmatched', 'rejected'].includes(x.match_status);
+  const slip = (x) => ['transfer', 'transfer_notice'].includes(x.category);
+  const related = (x) => Number(x.reimbursement_related_item_id || 0) !== 0;
+  // ถังงานทุกถังของหน้าวัน (BUCKET_FILTER ยกเว้น done/other) + รายการคืนเงินรอตรวจ + outstandingItem (ถังตกหล่น)
+  const work = rows.filter((x) =>
+    (!x.generated_document_type && ['pending', 'processing', 'failed', 'paused'].includes(x.ai_status))
+    || (x.category === 'bill' && x.match_status === 'needs_amount')
+    || Number(x.is_orphan_page) === 1
+    || (x.generated_document_type === 'batch_payment_line' && unpaired(x))
+    || (slip(x) && unpaired(x) && !related(x))
+    || (x.category === 'bill' && unpaired(x))
+    || (x.payment_role === 'reimbursement' && x.reimbursement_status === 'pending' && related(x))
+    || (['bill', 'transfer', 'transfer_notice'].includes(x.category)
+      && ['pending', 'manual_review', 'unmatched', 'rejected', 'needs_amount'].includes(x.match_status)
+      && !(x.payment_role === 'reimbursement' && x.reimbursement_status === 'confirmed')));
+  return pendingMatches + work.length;
+};
+
+// เหตุที่ปิดรอบจากหน้าภาพรวมไม่ได้ (reason: null = ปิดได้) ใช้ทั้งตอนตรวจก่อนบันทึก audit และซ้ำใน transaction ที่ปิดจริง
+const dayCloseBlockerSync = (database, { businessDate, sourceId, today }) => {
+  if (!today || businessDate >= today) return { reason: 'today_or_future' };
+  const closingStmt = database.prepare('SELECT status FROM capture_daily_closings WHERE business_date = ? AND source_id = ?', [businessDate, sourceId]);
+  let closing;
+  try { closing = getFirstRow(closingStmt); } finally { closingStmt.free(); }
+  if (closing?.status === 'closed') return { reason: 'already_closed' };
+  // นิยาม "นำเข้าย้อนหลังอย่างเดียว" เดียวกับ listDays + importedOnly() ของหน้าภาพรวม
+  const statsStmt = database.prepare(
+    `SELECT COUNT(*) AS item_count, MAX(day.source_type) AS source_type,
+       SUM(CASE WHEN day.raw_event_json LIKE '%"format":"line_chat_text_export"%' THEN 1 ELSE 0 END) AS imported_item_count,
+       SUM(CASE WHEN day.category IN ('bill', 'transfer', 'transfer_notice') THEN 1 ELSE 0 END) AS bill_slip_count
+     FROM (
+       SELECT ci.source_type, ci.category, ci.raw_event_json, ${BUSINESS_DATE_SQL} AS business_date
+       FROM capture_items ci
+       WHERE ci.status NOT IN ('unsent', 'duplicate') AND ci.source_id = ?
+     ) day WHERE day.business_date = ?`,
+    [sourceId, businessDate]
+  );
+  let stats;
+  try { stats = getFirstRow(statsStmt) || {}; } finally { statsStmt.free(); }
+  if (!Number(stats.item_count || 0)) return { reason: 'not_found' };
+  if (Number(stats.imported_item_count || 0) > 0 && !Number(stats.bill_slip_count || 0)) return { reason: 'imported_only' };
+  if (Number(computeDayWorkloadSync(database, businessDate, sourceId).unresolved_count || 0) > 0) return { reason: 'unresolved' };
+  if (dayViewWorkCountSync(database, businessDate, sourceId) > 0) return { reason: 'day_view_work' };
+  return { reason: null, sourceType: stats.source_type || 'group' };
+};
+
+export const checkDayCloseReady = async ({ businessDate, sourceId, today } = {}) =>
+  runRead((database) => dayCloseBlockerSync(database, { businessDate, sourceId, today }));
+
+// ปิดรอบที่พร้อมจากหน้าภาพรวม: ตรวจซ้ำทุกเงื่อนไขใน transaction เดียวกับที่ปิด แล้วปิดด้วย closeDaySync ตัวเดียวกับปิดทีละรอบ
+// รอบที่ปิดอยู่แล้วไม่ปิดซ้ำ (ไม่งั้น closed_at/snapshot เดิมถูกเขียนทับ)
+export const closeReadyDay = async ({ businessDate, sourceId, closedBy = 'admin-web', today } = {}) =>
   runWrite((database) => {
+    const blocker = dayCloseBlockerSync(database, { businessDate, sourceId, today });
+    if (blocker.reason) return { error: blocker.reason };
+    return closeDaySync(database, { businessDate, sourceId, sourceType: blocker.sourceType, closedBy });
+  });
+
+const closeDaySync = (database, { businessDate, sourceId, sourceType = 'group', closedBy = 'admin-web' } = {}) => {
     const date = String(businessDate || '').trim();
     const source = String(sourceId || '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !source) return null;
@@ -6380,7 +6468,7 @@ export const closeDay = async ({ businessDate, sourceId, sourceType = 'group', c
     );
 
     return { business_date: date, source_id: source, status: 'closed', closed_at: now, closed_by: closedBy, summary };
-  });
+};
 
 export const reopenDay = async ({ businessDate, sourceId } = {}) =>
   runWrite((database) => {

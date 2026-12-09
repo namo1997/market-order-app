@@ -808,6 +808,14 @@ Admin (`/api/admin/*`, JSON):
 - `POST decision-contexts` and `GET decisions` implement the silent user-action audit log. There is no
   Agent Health page, Shadow prediction, AI comparison, reason dialog, or follow-up-question endpoint.
 - `GET ai/status`, `POST ai/run`, `POST ai/rematch`, `POST ai/reset-all` (re-reads non-manually-classified downloaded images and resets AI-created pairs; optional JSON `start`/`end` scopes the reset by Bangkok business date, and `source_id` limits it to one LINE group. The admin UI only ever calls it with one day + one group, and hides the button outside the day view, because a wider reset undoes confirmed AI pairs across groups)
+- `POST days/close-ready` `{rounds:[{business_date,source_id}]}` (max 62, de-duplicated; decision action `day.close_ready`): closes only the listed rounds, one by one, never "everything".
+  Each round must be before today (Bangkok), not already closed (never re-closed — `closed_at`/snapshot stay), not imported-only, have live items,
+  have server `unresolved_count===0` **and** zero day-view work (`dayViewWorkCountSync` in `src/db.js` mirrors `dayWorkCount()`, which is stricter:
+  cross-day pending pairs/leftover statuses, unmatched bills tied to a reimbursement, pending pairs with an unsent member, slips in needs_amount).
+  The check is repeated inside the closing transaction (`closeReadyDay` → `closeDaySync`, same code as `closeDay`). Failures are skipped with a reason
+  (`today_or_future`, `already_closed`, `not_found`, `imported_only`, `unresolved`, `day_view_work`) and never stop later rounds.
+  Every closed round gets its own `decision_events` row `action_key='day.close'`, actor = operator, `entity_type='days'`, `entity_id='<date>|<source>'`,
+  `route='/api/admin/days/close-ready'`, created/committed/finished server-side. Returns `{closed:[closeDay result], skipped:[{business_date,source_id,reason}], total_amount}`.
 - `GET days`, `POST days/close` (stores the signed-in operator in `capture_daily_closings.closed_by`), `POST days/reopen` (manual reopen sets `reopened_at` but leaves `reopened_reason` NULL — a non-null reason is reserved for automatic reopen and drives the "เปิดใหม่อัตโนมัติ" chip/banner)
 - `GET items` (supports `flagged=1` and returns `flagged_count`), `PATCH items/:id` (including cover `supplier_name` correction), `PUT items/:id/category`, `GET items/:id/image`, `GET items/:id/context`, `POST items/deduplicate`, `POST items/:id/resolve-flag` (clear, manually set, or apply announced bill amount)
 - `GET cash-payments/recipients` (recent confirmed cash recipients, for the payment-form history),
@@ -874,6 +882,11 @@ enabled on Railway's non-loopback host.
   focus/visibility (skipped during `uiActionLocks` or while the AI poll loop runs). `renderBoardIfChanged()` re-renders only when
   `boardDataSig()` (month, filter, Bangkok date, `S.days`, groups, flag count) changed, so hover/focus/scroll survive. The board's
   "ยอดปิด" calendar total and "ยอดปิดรอบ" column only count rounds whose `closing_status==='closed'` (reopened rounds keep `summary_json`).
+- Board month head shows `#close-ready` "ปิด N รอบที่พร้อม" only when N>0: rounds of the shown month + group filter that are ready by the board rule
+  (`!closed && !importedOnly && left===0`) and dated before today. One click sends exactly those rounds to `POST days/close-ready` (no confirm/dialog),
+  holds `uiActionLocks` key `close-ready` + `S.closeReadyBusy` (double-click safe, `boardTick` skips), toasts `ปิดแล้ว X รอบ[ · ปิดไม่ได้ Y รอบ]`, then
+  `loadDays()` + `renderBoard()`. Rounds the day view would still refuse are skipped by the server and counted as "ปิดไม่ได้".
+  The desk view proxies it inside the month-nav capsule (`data-system="close-ready"`). Test: `scripts/board-close-ready-test.mjs`.
   `?view=board&month=` accepts only months 01–12; anything else falls back to the current Bangkok month.
   Do not hash the group id for colour — real ids share long prefixes and produce near-identical hues.
 - **`syncView()` is the single authority for view toggling** — it sets `hidden` on `board`,
