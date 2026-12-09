@@ -21,24 +21,28 @@ import { assignPageNumbers } from './image-utils';
 import { matchBillToCount } from './counted-bill-match';
 import { useReceivingDirty } from './use-receiving-dirty';
 import { useReceivingBack } from './use-receiving-back';
+import { isCounting, countLinesDiffer, mergeCountDocument, localCountLine, saveCountProgress, clearCountProgress, restoreCountProgress } from './count-progress';
 import { ReceivingDialog } from './ReceivingDialog';
 import { PrimaryAction, Toast } from '../../design';
 import './review-a.css';
 
 export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDirtyChange, onBackActionChange, online = true, onNextShop, nextShopStatus = 'complete', onRefreshQueue, scanFirst = false }) {
   const layout = useRef(null);
-  const [doc, setDoc] = useState(initialDocument);
+  // Counts typed before the app was closed or the session ended come back silently (same uncounted draft only).
+  const [restored] = useState(() => restoreCountProgress(user, initialDocument));
+  const [doc, setDoc] = useState(restored.doc);
   // Scan-first draft that already holds its bill pages goes straight to the (blind) count.
-  const [step, setStep] = useState(() => scanFirst && initialDocument.status === 'draft' && initialDocument.kind === 'bill' && !initialDocument.counted_complete_at
+  const [step, setStep] = useState(() => restored.restored || scanFirst && initialDocument.status === 'draft' && initialDocument.kind === 'bill' && !initialDocument.counted_complete_at
     && initialDocument.images?.length ? 'count' : initialReviewStep(initialDocument));
   const [countWarnings, setCountWarnings] = useState(null);
   const [countFlags, setCountFlags] = useState({});
   const focusFlagged = useRef(null);
-  const [counts, setCounts] = useState(() => Object.fromEntries(initialDocument.lines.map(line => [line.id, ''])));
+  const [counts, setCounts] = useState(restored.counts);
+  const [countHint, setCountHint] = useState(restored.restored ? 'จำนวนที่นับค้างไว้ยังอยู่' : '');
   const [pending, setPending] = useState([]);
   const [processing, setProcessing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(restored.nextLocalId < -1);
   const [ink, setInk] = useState(false);
   const [error, setError] = useState('');
   const [leave, setLeave] = useState(false);
@@ -67,11 +71,18 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
   // Owner 2026-10-21: read a scanned bill at once; the blind count gains product names only.
   const [earlyRead, setEarlyRead] = useState(initialDocument.early_read || null);
   const earlyReadKeys = useRef(new Set());
-  const localSequence = useRef(-1);
+  const earlyFlight = useRef(false);
+  const earlyUnknown = useRef(false);
+  const earlyGaveUp = useRef(false);
+  const [earlyPoll, setEarlyPoll] = useState(0);
+  const retryRead = useRef(false);
+  const localSequence = useRef(restored.nextLocalId);
   const savedDocument = useRef(initialDocument);
   const readingStartedAt = useRef(initialDocument.ocr?.status === 'pending' ? Date.now() : null);
   const flags = activeCountFlags(countFlags, counts);
   const draft = doc.status === 'draft';
+  const live = useRef(null);
+  live.current = { doc, counts };
   const success = doc.status === 'confirmed' && !showReceipt;
   useEffect(() => { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); }, [step, doc.status, showReceipt]);
   useEffect(() => {
@@ -139,6 +150,8 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
   const disabled = busy || processing || !online || !!recovery || doc.ocr?.status === 'pending';
   const unsaved = dirty || pending.length > 0 || ink || courierInk || Object.values(counts).some(value => value !== '');
   useReceivingDirty(!!(unsaved || busy || processing), onDirtyChange);
+  // Kept on the device on every change; removed once the count is saved, discarded or no longer open.
+  useEffect(() => { saveCountProgress(user, doc, counts); }, [user?.id, doc.id, doc.status, doc.counted_complete_at, doc.lines, counts]);
   // The sheet is modal, so the field can take focus only after it has closed.
   useEffect(() => {
     if (countWarnings || focusFlagged.current == null) return;
@@ -218,33 +231,47 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
     if (pending.length || dirty || doc.ocr?.status === 'pending') return;
     await readSavedBill(doc);
   });
-  // Merge an early-read (blind) document: server rows replace the receipt rows, typed counts stay by
-  // row id, and a locally added product that the bill also lists moves its typed count to the bill row.
+  // Take the server's document during the blind count: its rows replace the receipt rows, typed counts
+  // stay by row id, and a locally added product that the bill also lists moves its count to the bill row.
+  const absorb = fresh => {
+    const merged = mergeCountDocument(live.current.doc, fresh, live.current.counts);
+    live.current = merged; savedDocument.current = fresh;
+    setDoc(merged.doc); setCounts(merged.counts); setDirty(merged.doc.lines.some(line => !(line.id > 0)));
+  };
   const mergeEarlyRead = fresh => {
     if (!fresh?.lines) return;
-    setDoc(current => {
-      const moved = {};
-      const local = current.lines.filter(line => line.id <= 0).filter(line => {
-        const twin = fresh.lines.find(row => row.product_id && Number(row.product_id) === Number(line.product_id));
-        if (twin) moved[twin.id] = line.id;
-        return !twin;
-      });
-      if (Object.keys(moved).length) setCounts(counts => {
-        const next = { ...counts };
-        for (const [to, from] of Object.entries(moved)) { if (next[to] == null && next[from] != null) next[to] = next[from]; delete next[from]; }
-        return next;
-      });
-      return { ...fresh, lines: [...fresh.lines, ...local] };
-    });
-    savedDocument.current = fresh;
+    earlyFlight.current = false; earlyUnknown.current = false;
+    if (!isCounting(fresh)) { afterCount(fresh, initialReviewStep(fresh)); return; }
+    absorb(fresh);
     setEarlyRead(fresh.early_read || 'done');
+  };
+  // A failed request is not a failed read: the server may have finished it, or still be reading,
+  // after the response was lost. Ask the server before telling staff anything.
+  const checkEarlyRead = async id => {
+    earlyFlight.current = false;
+    let fresh;
+    try { fresh = await api.get(id); }
+    catch { earlyUnknown.current = true; setEarlyRead('failed'); return; }
+    earlyUnknown.current = false;
+    if (!isCounting(fresh) || fresh.early_read === 'done') { mergeEarlyRead(fresh); return; }
+    setEarlyRead(fresh.early_read === 'pending' ? 'pending' : 'failed');
+    if (fresh.early_read === 'pending') setEarlyPoll(value => value + 1);
   };
   const startEarlyRead = next => {
     if (!next?.images?.length || next.kind !== 'bill' || next.scope === 'branch' || next.counted_complete_at || next.status !== 'draft') return;
     const key = `${next.id}:${next.images.map(page => `${page.id}:${page.sha256 || ''}`).join(',')}`;
     if (earlyReadKeys.current.has(key)) return;
-    earlyReadKeys.current.add(key); setEarlyRead('pending');
-    api.ocr(next.id).then(mergeEarlyRead).catch(() => setEarlyRead('failed'));
+    earlyReadKeys.current.add(key); earlyFlight.current = true; setEarlyRead('pending');
+    api.ocr(next.id).then(mergeEarlyRead).catch(() => checkEarlyRead(next.id));
+  };
+  // The server's reading state seen by a reload. True = it is still reading (wait for it).
+  const noteEarlyRead = fresh => {
+    if (fresh.early_read === 'pending') {
+      if (earlyGaveUp.current || earlyFlight.current) return false;
+      setEarlyRead('pending'); setEarlyPoll(value => value + 1); return true;
+    }
+    if (fresh.early_read) setEarlyRead(fresh.early_read);
+    return false;
   };
   const uploadBill = async () => {
     const hasNewImages = pending.length > 0;
@@ -254,18 +281,24 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
     if (blind && hasNewImages) startEarlyRead(next);
     if (!blind && hasNewImages && next.images.length) await readSavedBill(next);
   };
-  // A reopened receipt whose early read is still running: poll read-only until it settles.
+  // An early read still running on the server (reopened receipt, or this page lost the response):
+  // poll read-only until it settles.
   useEffect(() => {
-    if (earlyRead !== 'pending' || !blind || earlyReadKeys.current.size) return;
-    let alive = true; let timer;
+    if (earlyRead !== 'pending' || !blind || earlyFlight.current) return;
+    let alive = true; let timer; let tries = 0;
     const poll = async () => {
       try { const next = await api.get(doc.id); if (!alive) return; if (next.early_read !== 'pending') { mergeEarlyRead(next); return; } }
       catch { /* read-only; the count stays usable */ }
-      if (alive) timer = setTimeout(poll, 3000);
+      if (!alive) return;
+      // A read that never settles must not lock the count; rows it adds later are merged when the count is sent.
+      if (++tries >= 60) { earlyGaveUp.current = true; setEarlyRead('failed'); return; }
+      timer = setTimeout(poll, 3000);
     };
     timer = setTimeout(poll, 3000);
     return () => { alive = false; clearTimeout(timer); };
-  }, [earlyRead, blind, doc.id]);
+  }, [earlyRead, blind, doc.id, earlyPoll]);
+  // The server could not be asked about a failed early read: ask again once the connection is back.
+  useEffect(() => { if (online && blind && earlyUnknown.current) void checkEarlyRead(doc.id); }, [online]);
   useEffect(() => {
     if (step !== 'images' || manual || blind || !draft || !online || disabled || dirty || !pending.length ||
       pending.some(page => page.quality?.warnings.length && !page.qualityAccepted)) return;
@@ -292,10 +325,12 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
   // Reserve once per document + saved image set before starting the paid write.
   // Failures require the existing explicit retry/recovery action, never an effect loop.
   useEffect(() => {
-    if (manual || step !== 'compare' || !draft || blind || !online || disabled || dirty || pending.length || !doc.images.length || !['none', undefined, null].includes(doc.ocr?.status)) return;
+    // A failed early read is tried once more after the count, as the count step promised.
+    const retry = doc.ocr?.status === 'failed' && retryRead.current;
+    if (manual || step !== 'compare' || !draft || blind || !online || disabled || dirty || pending.length || !doc.images.length || !(['none', undefined, null].includes(doc.ocr?.status) || retry)) return;
     const key = `${doc.id}:${doc.images.map(page => `${page.id}:${page.sha256 || ''}`).join(',')}`;
     if (autoRead.current.has(key)) return;
-    autoRead.current.add(key); readBill();
+    autoRead.current.add(key); retryRead.current = false; readBill();
   }, [step, doc, disabled, online, dirty, pending.length]);
   useEffect(() => {
     if (doc.ocr?.status !== 'pending' || reading) return;
@@ -325,28 +360,48 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
   });
   // In-app Thai dialog instead of the system confirm (its buttons read CANCEL / OK on Android).
   const reload = (force = false) => {
-    if (unsaved && !force) { setReloadAsk(true); return; }
+    // During the blind count a reload keeps every typed count and added product, so there is nothing to ask.
+    if (unsaved && !force && !(blind && !pending.length)) { setReloadAsk(true); return; }
     setReloadAsk(false);
     return act(async () => {
-      const next = await api.get(doc.id); adopt(next); uncertain.current = false; setRecovery('');
-      setSignature(''); setCourierSignature(''); setDeleted([]); setPending([]); setCounts({});
-      setStep(initialReviewStep(next));
+      const next = await api.get(doc.id); uncertain.current = false; setRecovery('');
+      setSignature(''); setCourierSignature(''); setDeleted([]); setPending([]);
+      if (blind && isCounting(next)) { absorb(next); noteEarlyRead(next); onChanged?.(next); return; }
+      adopt(next); setCounts({}); setStep(initialReviewStep(next));
     }, true);
   };
   const addCountProduct = product => {
     const existing = doc.lines.find(line => Number(line.product_id) === Number(product.product_id));
     if (existing) { focusAfterSearch.current = `count-${existing.id}`; setAdding(false); return; }
     const id = localSequence.current--;
-    setDoc(current => ({ ...current, lines: [...current.lines, { product_id: product.product_id, product_name: product.product_name,
-      unit_id: product.unit_id, unit_text: product.unit_text || '', unit_multiplier: 1, match: { source: 'manual', confidence: 1 },
-      remember_alias: false, id, bill_text: '', line_no: current.lines.length + 1 }] }));
+    setDoc(current => ({ ...current, lines: [...current.lines, localCountLine(product, id, current.lines.length + 1)] }));
     setCounts(current => ({ ...current, [id]: '' })); focusAfterSearch.current = `count-${id}`; setAdding(false); setDirty(true);
   };
   const countBody = () => ({ client_uuid: doc.client_uuid, lines: doc.lines.map(line => ({
     ...(line.id > 0 ? { id: line.id } : { product_id: line.product_id, unit_text: line.unit_text }), counted_quantity: counts[line.id] })) });
+  const afterCount = (next, nextStep) => {
+    if (earlyRead === 'failed' && next.ocr?.status === 'failed') retryRead.current = true;
+    adopt(next); setCounts({}); setCountWarnings(null); setCountReview(false); setCountFlags({}); setStep(nextStep);
+  };
+  // Ask the server what it holds before or after a count it did not accept. True = the screen changed
+  // (the count was already saved, rows were added by the bill read, or it is still reading):
+  // staff look again; typed counts stay.
+  const syncCount = async () => {
+    const fresh = await api.get(doc.id);
+    earlyUnknown.current = false;
+    if (!isCounting(fresh)) { afterCount(fresh, initialReviewStep(fresh)); return true; }
+    const changed = countLinesDiffer(live.current.doc, fresh);
+    if (changed) { absorb(fresh); setCountWarnings(null); setCountReview(false); setCountHint('รายการอัปเดตตามบิล · นับให้ครบแล้วยืนยันอีกครั้ง'); }
+    return noteEarlyRead(fresh) || changed;
+  };
+  // A rejected or unanswered count: the rows may differ from the server's, or the count may already
+  // be saved (lost response). False = nothing to reconcile, show the original error.
+  const countRecovered = async () => { try { return await syncCount(); } catch { return false; } };
   const persistCount = async () => {
-    const next = await api.count(doc.id, countBody());
-    adopt(next); setCounts({}); setCountWarnings(null); setCountReview(false); setCountFlags({}); setStep(manual ? 'summary' : 'compare');
+    let next;
+    try { next = await api.count(doc.id, countBody()); }
+    catch (failure) { if (await countRecovered()) return; throw failure; }
+    afterCount(next, manual ? 'summary' : 'compare');
   };
   // Closing the sheet (x, Escape, outside tap, Android Back) means "edit", never save.
   const reviewFlaggedCounts = () => {
@@ -437,6 +492,7 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
         : earlyRead === 'done' ? 'อ่านบิลแล้ว · ใส่ชื่อสินค้าให้ ช่องจำนวนว่างไว้ให้นับเอง'
         : earlyRead === 'failed' ? 'อ่านบิลไม่สำเร็จ · เพิ่มสินค้าเองได้ ระบบจะอ่านอีกครั้งหลังนับ'
         : `แนบบิล ${doc.images.length} หน้าแล้ว · จะอ่านหลังนับครบ`}</p>}
+      {countHint && <p className="ra-evidence-state" role="status">{countHint}</p>}
       {doc.lines.length > 0 && <p id="count-legend" className="ra-count-legend">ว่าง = ยังไม่นับ · กด ไม่มา = ไม่ได้ส่ง</p>}
       {doc.lines.map(line => <article className="ra-count-row" key={line.id}><strong className="ra-count-name">{line.product_name || line.bill_name || 'รายการจากบิล'}{!line.product_name && line.bill_name && <small className="ra-bill-name-tag">ชื่อในบิล</small>}</strong><ReceivingNumberField id={`count-${line.id}`} className={flags[line.id] ? 'ra-count-flagged' : ''} error={counts[line.id] ? numberError(counts[line.id], 'quantity_received') : undefined} hint={flags[line.id] ? 'ตรวจจำนวนอีกครั้ง' : counts[line.id] === '0' ? 'ไม่มีของจริง' : undefined} disabled={disabled} label={`นับได้ ${line.product_name || line.bill_name || 'รายการจากบิล'}`} unit={thaiUnit(line.unit_text) || 'หน่วย'} value={counts[line.id] ?? ''} onValueChange={value => setCounts(current => ({ ...current, [line.id]: value }))} /><button type="button" className="rc-count-zero" data-active={counts[line.id] === '0' ? 'true' : undefined} disabled={disabled} aria-label={`ไม่ได้ส่ง ${line.product_name || line.bill_name || 'รายการจากบิล'}`} onClick={() => setCounts(current => ({ ...current, [line.id]: '0' }))}>ไม่มา</button></article>)}
       {doc.scope !== 'branch' && <button type="button" disabled={disabled} onClick={() => setAdding(true)}>เพิ่มสินค้าที่มาส่ง</button>}
@@ -444,7 +500,10 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
         onClose={() => setAdding(false)} onAdd={addCountProduct} onExisting={line => { focusAfterSearch.current = `count-${line.id}`; setAdding(false); }} />}
       <footer className="ra-footer" hidden={adding} aria-describedby="count-progress"><p id="count-progress" role="status">{!doc.lines.length ? 'ยังไม่มีสินค้าให้นับ' : incomplete ? `เหลือ ${incomplete} รายการที่ต้องนับ` : 'นับครบทุกสินค้าแล้ว'}</p>
         {primary(manual ? 'ยืนยันการนับ' : 'ยืนยันการนับและเทียบบิล', async () => {
-          const checked = await api.count(doc.id, { ...countBody(), check_only: true });
+          if (earlyUnknown.current && await syncCount()) return;
+          let checked;
+          try { checked = await api.count(doc.id, { ...countBody(), check_only: true }); }
+          catch (failure) { if (await countRecovered()) return; throw failure; }
           if (checked.count_warnings?.length) { setCountWarnings(checked.count_warnings); return; }
           setCountReview(true);
         }, incomplete > 0 || !doc.lines.length || earlyRead === 'pending')}</footer>
@@ -479,6 +538,6 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
     {draft && !recovery && <details className="ra-more"><summary>เพิ่มเติม</summary><button type="button" disabled={disabled || ink || courierInk} onClick={() => reload()}>โหลดเอกสารล่าสุด</button></details>}
     {!draft && doc.status !== 'void' && !canVoid(doc, user) && <p>แก้ข้ามวันให้ฝ่ายบัญชีหรือแอดมิน</p>}
     {!draft && canVoid(doc, user) && <div className="rc-stack ra-receipt-body" data-collapsed={success}><label>เหตุผลยกเลิก<input value={reason} maxLength={1000} onChange={event => setReason(event.target.value)} /></label>{primary('ยกเลิกใบรับ', async () => adopt(await api.void(doc.id, reason)), !reason.trim())}</div>}
-    {leave && <ReceivingDialog title="มีข้อมูลที่ยังไม่ส่ง" onClose={() => setLeave(false)} actions={<button type="button" onClick={onBack}>ออกโดยไม่บันทึก</button>}><p>จำนวนและรูปที่ยังไม่ส่งจะหาย</p><button type="button" onClick={() => setLeave(false)}>ทำต่อใบเดิม</button></ReceivingDialog>}
+    {leave && <ReceivingDialog title="มีข้อมูลที่ยังไม่ส่ง" onClose={() => setLeave(false)} actions={<button type="button" onClick={() => { clearCountProgress(user, doc); onBack(); }}>ออกโดยไม่บันทึก</button>}><p>จำนวนและรูปที่ยังไม่ส่งจะหาย</p><button type="button" onClick={() => setLeave(false)}>ทำต่อใบเดิม</button></ReceivingDialog>}
   </section></ReceivingProductScope.Provider>;
 }

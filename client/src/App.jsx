@@ -13,7 +13,7 @@ const Login = lazyNamed(() => import('./pages/auth/Login'), 'Login');
 const AppLauncher = lazyNamed(() => import('./pages/apps/AppLauncher'), 'AppLauncher');
 const FunctionSelect = lazyNamed(() => import('./pages/user/FunctionSelect'), 'FunctionSelect');
 const ProductList = lazyNamed(() => import('./pages/user/ProductList'), 'ProductList');
-const Receiving = lazyNamed(() => import('./pages/receiving/Receiving'), 'Receiving');
+const ReceivingWeb = lazyNamed(() => import('./pages/receiving/ReceivingWeb'), 'ReceivingWeb');
 const ReceiveOrders = lazyNamed(() => import('./pages/user/ReceiveOrders'), 'ReceiveOrders');
 const LegacyReceivingGate = lazyNamed(() => import('./pages/user/LegacyReceivingGate'), 'LegacyReceivingGate');
 const Cart = lazyNamed(() => import('./pages/user/Cart'), 'Cart');
@@ -235,7 +235,7 @@ const App = () => {
         <Route path="/general-purchase/receive" element={<GeneralPurchaseRoute><GeneralPurchaseReceive /></GeneralPurchaseRoute>} />
 
         <Route path="/admin/receiving/issues" element={<ProtectedRoute><AdminReceivingIssues /></ProtectedRoute>} />
-        <Route path="/receiving" element={<ProtectedRoute><Receiving /></ProtectedRoute>} />
+        <Route path="/receiving" element={<ProtectedRoute><ReceivingWeb /></ProtectedRoute>} />
 
         <Route path="/admin/receiving/suppliers" element={<ProtectedRoute requireReceivingLedger><AdminReceivingSuppliers /></ProtectedRoute>} />
         <Route path="/admin/receiving/suppliers/:key" element={<ProtectedRoute requireReceivingLedger><AdminReceivingSuppliers /></ProtectedRoute>} />

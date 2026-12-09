@@ -22,6 +22,7 @@
 - confirm ซ้ำไม่บวกสต๊อกซ้ำ; ยอดคงคลังล็อกด้วย `inventory-balance-lock` (ลำดับล็อก balance ก่อน ledger)
 - `order_items.actual_price` ไม่ถูกแก้ตอน confirm (option 11b)
 - ห้ามอ่าน/ส่ง token, รูป base64, ลายเซ็น ใน log หรือ error
+- จำนวนที่นับค้าง (blind count) เก็บในเครื่องด้วย `count-progress.js` เฉพาะสิ่งที่พนักงานพิมพ์/เลือกเอง (id แถว, จำนวน, สินค้าที่เพิ่มเอง) ห้ามเก็บข้อมูลจากบิล; คืนให้เฉพาะร่างใบเดิมที่ยังไม่ยืนยันนับ และลบเมื่อบันทึกการนับ/ตั้งใจทิ้ง
 - เมนูรับสินค้าเดิม (`/order/receive`, module `receiving`) อยู่ในระยะที่ 1 ของการเลิกใช้: write endpoint เดิมยังทำงานแต่ถูก log `[LEGACY-RECEIVING]` — ดู `docs/receiving-rollout.md`
 
 ## บั๊กที่รู้แล้ว
