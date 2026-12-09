@@ -23,6 +23,6 @@ export function PackCountField({ id, name, pack, unit, value, disabled, error, h
       value={parts.packs} error={error} onValueChange={packs => change({ ...parts, packs })} />
     <ReceivingNumberField id={`${id}-loose`} disabled={disabled} label={`เศษ ${name}`} unit={unit}
       value={parts.loose} onValueChange={loose => change({ ...parts, loose })} />
-    <small className="ra-pack-total" aria-live="polite">{hint || (total !== '' ? `รวม ${total} ${unit} (${pack.pack_unit_label}ละ ${pack.pack_size})` : `${pack.pack_unit_label}ละ ${pack.pack_size} ${unit}`)}</small>
+    <small className="ra-pack-total" aria-live="polite">{hint || (total !== '' ? `= ${total} ${unit}` : `${pack.pack_unit_label}ละ ${pack.pack_size} ${unit}`)}</small>
   </div>;
 }
