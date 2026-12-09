@@ -2,6 +2,13 @@ import { aggregateBranchLines, branchLineGroups, expandBranchUpdate } from './re
 import { createReceivingError, formatQuantity, normalizeMatchText, toMilliQtyInt, fromMilliQtyInt,
   matchOcrLinesToCatalog } from '../services/receiving-ocr.service.js';
 
+// Bill-unit multiplier proposed by the matcher (alias: 1 pack = 12 base units). Anything
+// unusable falls back to 1 so a bad alias can never scale a quantity or a price.
+export const billMultiplier = line => {
+  const value = Number(line?.unit_multiplier);
+  return Number.isFinite(value) && value > 0 && value <= 10000 ? Math.round((value + Number.EPSILON) * 10000) / 10000 : 1;
+};
+
 // Only linked order items from the document's branch become provider context.
 export function branchOcrExpectedItems(rows) {
   return branchLineGroups(rows).map(parts => ({ ...parts[0],
@@ -45,7 +52,7 @@ export function mergeBranchOcrLines({ existingLines, ocrLines, aliases, expected
     // Identity-based preservation works even when bill order differs from order lines.
     if (parts.some(line => line.is_user_edited || line.match_source === 'manual')) return parts;
     const anchor = parts[0];
-    const patch = patches.get(anchor.id) || { id: anchor.id, bill_text: '', quantity_billed: null,
+    const patch = patches.get(anchor.id) || { id: anchor.id, bill_text: '', quantity_billed: null, unit_multiplier: 1,
       unit_price: null, base_unit_price: null, amount: null,
       // No OCR row exists for this product; absence is not an unreadable row.
       match: { source: 'order', confidence: null }, match_confidence: null };
@@ -62,8 +69,8 @@ export async function persistBranchOcrLines(connection, documentId, lines) {
   for (const line of lines) {
     if (line.is_user_edited || line.match_source === 'manual') continue;
     await connection.query(
-      `UPDATE receiving_document_lines SET bill_text = ?, quantity_billed = ?, unit_price = ?, base_unit_price = NULL, amount = ?, match_source = ?, match_confidence = ?, review_decision = NULL WHERE id = ? AND document_id = ?`,
-      [line.bill_text || '', line.quantity_billed, line.unit_price, line.amount,
+      `UPDATE receiving_document_lines SET bill_text = ?, quantity_billed = ?, unit_multiplier = ?, unit_price = ?, base_unit_price = NULL, amount = ?, match_source = ?, match_confidence = ?, review_decision = NULL WHERE id = ? AND document_id = ?`,
+      [line.bill_text || '', line.quantity_billed, billMultiplier(line), line.unit_price, line.amount,
         line.match?.source || line.match_source, line.match?.confidence ?? line.match_confidence,
         line.id, documentId]
     );

@@ -137,3 +137,87 @@ test('replacement keeps other notes and a failure mid-confirm rolls the auto sta
   assert.equal(item(h, 50).receive_notes, before.receive_notes);
   assert.equal(Number(item(h, 50).received_quantity), 10);
 });
+
+// Zero count on an auto-received item: the goods never arrived, so the automatic quantity is replaced by 0.
+const stock8 = h => Number(h.state.inventoryBalances.get('8:10').quantity);
+const zeroDraft = (h, uuid) => draft(h, { uuid, qty: [0, 5], items: [50, 51], products: [7, 8] });
+
+test('auto-received 10 then counted 0 clears the order item, reverses inventory and is not auto-received again', async () => {
+  const h = await setup();
+  const id = await zeroDraft(h, 'replace-zero');
+  const before = { stock: stock(h), stock8: stock8(h) };
+  await auto(h);
+  assert.equal(item(h, 50).received_quantity, 10);
+  assert.equal(stock(h), before.stock + 10);
+  const res = await confirm(h, id);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.equal(Number(item(h, 50).received_quantity || 0), 0, 'auto quantity replaced by zero');
+  assert.equal(item(h, 50).is_received, false, 'pending again, not received');
+  assert.equal(stock(h), before.stock, 'the automatic +10 is reversed');
+  assert.ok(!item(h, 50).receive_notes.includes(AUTO), 'auto note replaced');
+  assert.equal(Number(item(h, 51).received_quantity), 5);
+  assert.equal(stock8(h), before.stock8 + 5);
+  const line = h.state.lines.find(l => l.document_id === Number(id) && l.order_item_id === 50);
+  assert.equal(Number(line.replaced_auto_receive_quantity), 10);
+  assert.equal(Number(line.prev_order_received_quantity), 10);
+  assert.equal(Number(line.applied_order_received_quantity), 0);
+  const audit = h.state.audits.find(a => a.action === 'replace_auto_receive' && a.details.order_item_id === 50);
+  assert.deepEqual([audit.details.previous_auto_quantity, audit.details.counted_quantity, audit.details.inventory_delta], [10, 0, -10]);
+  const warnings = JSON.parse(h.state.documents.find(d => d.id === Number(id)).warnings_json || '[]');
+  assert.ok(!warnings.some(w => w.code === 'QTY_SHORT' && /จึงข้ามการอัปเดตใบสั่งซื้อ/.test(w.message)), 'nothing was skipped');
+  // The item is a line of a confirmed document, so the nightly job leaves it alone.
+  const balances = quantities(h);
+  await auto(h);
+  assert.equal(Number(item(h, 50).received_quantity || 0), 0);
+  assert.equal(item(h, 50).is_received, false);
+  assert.deepEqual(quantities(h), balances);
+});
+
+test('void after a zero replacement restores the exact auto-received state and inventory', async () => {
+  const h = await setup();
+  const id = await zeroDraft(h, 'replace-zero-void');
+  await auto(h);
+  const snapshot = structuredClone({ oi: item(h, 50), other: item(h, 51), balances: quantities(h) });
+  assert.equal(Number(snapshot.oi.received_quantity), 10);
+  assert.equal((await confirm(h, id)).statusCode, 200);
+  assert.equal(item(h, 50).is_received, false);
+  const voided = await h.invoke('voidDocument', { user, params: { id }, body: { reason: 'ทดสอบย้อนยอดรับอัตโนมัติ (นับ 0)' } });
+  assert.equal(voided.statusCode, 200, JSON.stringify(voided.body));
+  for (const [oi, was] of [[item(h, 50), snapshot.oi], [item(h, 51), snapshot.other]]) {
+    assert.equal(Number(oi.received_quantity), Number(was.received_quantity));
+    assert.equal(oi.is_received, true);
+    assert.equal(oi.receive_notes, was.receive_notes);
+    assert.ok(oi.receive_notes.startsWith(AUTO));
+    assert.equal(oi.received_by_user_id, was.received_by_user_id);
+  }
+  assert.deepEqual(quantities(h), snapshot.balances, 'every balance back to the auto-received level');
+  const transactions = h.state.inventoryTransactions.length;
+  assert.notEqual((await h.invoke('voidDocument', { user, params: { id }, body: { reason: 'ซ้ำ' } })).statusCode, 200);
+  assert.equal(h.state.inventoryTransactions.length, transactions);
+});
+
+test('zero count never clears a quantity that is not solely from auto-receive (skip + QTY_SHORT as before)', async () => {
+  // Received by a person before (no auto note).
+  const manual = await setup();
+  Object.assign(item(manual, 50), { received_quantity: 10, is_received: true, receive_notes: 'นับเอง', received_by_user_id: 77 });
+  // Auto note present, but another confirmed document already holds this order item.
+  const shared = await setup();
+  const first = await draft(shared, { uuid: 'zero-shared-first', qty: 6 });
+  assert.equal((await confirm(shared, first)).statusCode, 200);
+  item(shared, 50).receive_notes = `${AUTO}\n${item(shared, 50).receive_notes}`;
+  for (const [h, uuid] of [[manual, 'zero-manual'], [shared, 'zero-shared']]) {
+    const id = await zeroDraft(h, uuid);
+    const before = structuredClone({ oi: item(h, 50), stock: stock(h) });
+    const res = await confirm(h, id);
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(item(h, 50), before.oi, `${uuid}: order item untouched`);
+    assert.equal(stock(h), before.stock, `${uuid}: inventory untouched`);
+    assert.ok(!h.state.audits.some(a => a.action === 'replace_auto_receive' && a.document_id === Number(id)));
+    const line = h.state.lines.find(l => l.document_id === Number(id) && l.order_item_id === 50);
+    assert.equal(line.replaced_auto_receive_quantity ?? null, null);
+    assert.equal(line.applied_order_received_quantity ?? null, null);
+    const warnings = JSON.parse(h.state.documents.find(d => d.id === Number(id)).warnings_json || '[]');
+    assert.ok(warnings.some(w => w.code === 'QTY_SHORT' && w.line_no === line.line_no), `${uuid}: QTY_SHORT kept`);
+    assert.equal(Number(item(h, 51).received_quantity), 5);
+  }
+});

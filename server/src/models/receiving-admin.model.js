@@ -26,9 +26,10 @@ const choice = (value, choices) => {
   return text;
 };
 // Decimal comparison in SQL, never floating point in JS. Missing billed quantity is unknown.
+// Received is in base units, so the bill quantity is converted with the line's multiplier first.
 const discrepancy = `EXISTS (SELECT 1 FROM receiving_document_lines problem
   WHERE problem.document_id = rd.id AND (rd.status <> 'draft' OR rd.counted_complete_at IS NOT NULL) AND problem.quantity_billed IS NOT NULL
-  AND problem.quantity_received <> problem.quantity_billed)`;
+  AND problem.quantity_received <> ROUND(problem.quantity_billed * problem.unit_multiplier, 2))`;
 export function ledgerFilters(query = {}) {
   const params = [], clauses = ['1=1'];
   const add = (sql, value) => { clauses.push(sql); params.push(value); };

@@ -25,7 +25,7 @@ ReceivingDocument
 ReceivingLine
 ```
 { id, line_no, bill_text, product_id|null, product_name|null, order_item_id|null,
-  unit_text|null, unit_id|null, quantity_billed|null, quantity_received,
+  unit_text|null, unit_id|null, unit_multiplier, quantity_billed|null, quantity_received,
   unit_price|null, amount|null, match: { source: "alias"|"order"|"manual"|"none"|"ai", confidence|null } }
 ```
 
@@ -62,7 +62,7 @@ ReceivingLine
 
 ### ตัวเลือกที่ server v1 รองรับอยู่แล้วสำหรับ client
 - Admin ใช้ `branch_id` และ `department_id` กับ `GET /expected`, `GET /` และ `POST /` เพื่อเลือกพื้นที่รับสินค้าได้; client ส่งทั้งสองค่าให้ตรงกัน ส่วนผู้ใช้ทั่วไปใช้พื้นที่จากบัญชีเสมอ
-- `PUT /:id` รองรับ `lines[].unit_multiplier` แบบ optional (มากกว่า 0 ไม่เกิน 10000): ถ้าไม่ส่งจะเก็บตัวคูณเดิมไว้ เมื่อเลือกสินค้าใหม่เป็นหน่วยฐาน client ส่ง `1` เพื่อไม่สืบทอดตัวคูณ alias ของสินค้าเดิม ฟิลด์นี้ยังไม่อยู่ใน response ของ v1
+- `PUT /:id` รองรับ `lines[].unit_multiplier` แบบ optional (มากกว่า 0 ไม่เกิน 10000): ถ้าไม่ส่งจะเก็บตัวคูณเดิมไว้ เมื่อเลือกสินค้าใหม่เป็นหน่วยฐาน client ส่ง `1` เพื่อไม่สืบทอดตัวคูณ alias ของสินค้าเดิม ตั้งแต่ 2026-12-09 response คืน `unit_multiplier` (number, ค่าเริ่มต้น 1) ในทุกบรรทัดหลังเปิดผลนับ (ยังไม่คืนระหว่าง blind)
 - รูปที่ส่งด้วย `page_no` เดิมจะทับหน้าเดิมแบบ upsert จึงใช้ลองส่งซ้ำหลังเน็ตหลุดได้ ไม่มี endpoint ลบหน้า; client ให้ลบ/เรียงเฉพาะรูปที่ยังไม่เริ่มส่ง และตรึงเลขหน้าก่อนส่งทั้งชุด
 
 ## Warning codes
@@ -228,7 +228,7 @@ PUT lines รองรับ `review_decision`: null (ยังไม่ตั�
 
 รอบ K: เพิ่ม `not_delivered` สำหรับนับ=รับ=0 และบิลไม่มีจำนวนหรือเป็น 0 เท่านั้น (ห้าม remember_alias/return_status): แสดง “ไม่ได้มาส่ง · ค้างตามใบสั่ง (ตามของ)” ไม่สร้างเรื่องขอบิล/คืนหลัง confirm; ของค้างยังอยู่ในคิวตามใบสั่ง เพิ่ม `over_order` สำหรับยืนยันรับเกินใบสั่งเมื่อจำนวนรับตรงบิล: แสดงส่วนเกินเป็นข้อมูลประกอบและแยกจากปุ่มยืนยันทั้งหมดที่ตรง เก็บการยืนยันใน audit; issue hook ยังเทียบกับบิล จึงไม่สร้างเรื่องเกินบิลเมื่อรับ=บิล
 
-`resume_draft: true` (หน้ารับสินค้าใหม่ส่งเสมอ) ให้ server คืนร่างเดิมที่ id ต่ำสุดของร้าน+delivery_date+branch+receiving scope เดียวกัน; department scope ต้องตรงแผนกด้วย ส่วน branch scope ทำต่อข้ามแผนกในสาขาเดียวกันได้ ร้านใช้ product_group_id ก่อน supplier_master_id แล้วจึงชื่อร้านที่ไม่มีทั้งสองรหัส ไม่รวมร่างไร้ชื่อ/รหัสและไม่รวม confirmed/void คืน HTTP 200 เมื่อทำต่อร่างเดิม และ 201 เมื่อสร้างใหม่ ไม่เปลี่ยนชนิด/รายการ/หลักฐานของใบเดิม ล็อกแถว branch และค้นร่างด้วย FOR UPDATE ภายใน transaction เดียวเพื่อกัน UUID ใหม่ที่ส่งพร้อมกัน; validation/scope ของคำขอใหม่ยังต้องผ่านก่อน การไม่ส่ง flag/ส่ง false คงพฤติกรรม API เดิมสำหรับผู้เรียกที่ตั้งใจสร้างคนละบิล (ชนิด flag ผิด 422)
+`resume_draft: true` (หน้ารับสินค้าใหม่ส่งเสมอ) ให้ server คืนร่างเดิมที่ id ต่ำสุดของร้าน+delivery_date+branch+receiving scope เดียวกัน; department scope ต้องตรงแผนกด้วย ส่วน branch scope ทำต่อข้ามแผนกในสาขาเดียวกันได้ ร้านใช้ product_group_id ก่อน supplier_master_id แล้วจึงชื่อร้านที่ไม่มีทั้งสองรหัส; เมื่อส่ง product_group_id ร่างต้องมี supplier_master_id ตรงกันด้วยแบบ null-safe (ร้านย่อยของกลุ่มซัพอื่น `pg:<g>:sm:<s>` ส่งทั้งสองรหัส จึงไม่ได้ร่างของร้านย่อยอื่นหรือของกลุ่มเปล่า `pg:<g>` และกลับกัน) ไม่รวมร่างไร้ชื่อ/รหัสและไม่รวม confirmed/void คืน HTTP 200 เมื่อทำต่อร่างเดิม และ 201 เมื่อสร้างใหม่ ไม่เปลี่ยนชนิด/รายการ/หลักฐานของใบเดิม ล็อกแถว branch และค้นร่างด้วย FOR UPDATE ภายใน transaction เดียวเพื่อกัน UUID ใหม่ที่ส่งพร้อมกัน; validation/scope ของคำขอใหม่ยังต้องผ่านก่อน การไม่ส่ง flag/ส่ง false คงพฤติกรรม API เดิมสำหรับผู้เรียกที่ตั้งใจสร้างคนละบิล (ชนิด flag ผิด 422)
 การแก้ line โดยไม่ส่ง decision จะล้าง decision ของแถวนั้น; การแก้เอกสารทุกครั้งล้างลายเซ็นทั้งสอง เพื่อให้ลงชื่อบนข้อมูลล่าสุด
 signature/confirm ต้องมี decision ครบทุก physical line จึงดำเนินการได้
 
@@ -277,7 +277,7 @@ ledger แยกยอดบิล / ส่วนต่างมูลค่า�
   summary ทั้งหมดใช้ตัวกรองเดียวกับรายการและนับครบทุกหน้า; `today` คือวันที่ Asia/Bangkok,
   `confirmed_total` รวมเฉพาะยอดที่ระบุในใบ confirmed ด้วย DECIMAL SQL (string),
   `unknown_total_count` นับใบ confirmed ที่ total เป็น NULL แยกต่างหาก
-  `has_discrepancy` คือมีบรรทัด `quantity_billed IS NOT NULL` และ `quantity_received != quantity_billed`
+  `has_discrepancy` คือมีบรรทัด `quantity_billed IS NOT NULL` และ `quantity_received != ROUND(quantity_billed × unit_multiplier, 2)` (เทียบในหน่วยฐาน)
   จำนวนบิล NULL ถือว่าไม่ทราบ ไม่ได้ถือว่าขาด/เกิน
 - `GET /options` คืน `{branches: [{id,name}], departments: [{id,name,branch_id}]}`
   เฉพาะสาขา/แผนกที่มีเอกสาร ใช้เป็นตัวเลือกค้นหาทั้งข้อมูลเก่าและใหม่
@@ -456,7 +456,8 @@ alias แบบข้อความจึงพลาดหรือจับ�
 - confirm/void เรียก `updateOrderItemReceivingWithInventory` เดิม รวมการโอนจากแผนกต้นทางสำหรับกลุ่มเบิกภายในและการข้ามสินค้าที่ไม่นับสต๊อก ใช้ upsert balance lock เดียวกับ inventory ก่อนอ่านยอด แม้ยังไม่มีแถวสินค้า/แผนก และคิดส่วนต่างด้วยจำนวนเต็มร้อยส่วน
 - ledger ยังคง `reference_type='order_receiving'`, `reference_id=order_item_id` เพื่อให้รายงานเดิมและคู่โอนยังทำงาน แต่ note ของ movement ใหม่ระบุเฉพาะเอกสารที่ทำรายการครั้งนั้น (notes ใน order item ยังคงสะสมทุกเอกสาร) หน้า StockMovements และ StockCheck แสดง `รับสินค้าตามเอกสาร #id` หรือที่มายกเลิก/คืน พร้อมลิงก์ `/receiving?document_id=id` ที่โหลดผ่าน API และตรวจสิทธิ์เดิม StockCheck ใช้ `latest_receiving_notes` nullable จาก movement ล่าสุดที่อ้างใบรับของสินค้านั้นในแผนก ไม่ใช่ยอดคงคลังหรือหลักฐานว่าใบนั้นยังมีผลทั้งหมด
 - ใบทั้งสาขาบันทึกตาม `branch_department_id` ของ physical line (การแบ่งหน่วยฐานเดิม); ของนอกใบสั่ง/ไม่มีใบสั่งสร้าง RC order + purchase-walk mirror และลิงก์สินค้าจริงใน transaction เดียว ไม่มีสินค้าใหม่จากข้อความบิล
-- รับอัตโนมัติที่เป็นแหล่งเดียวจะถูกแทนด้วยจำนวนที่นับภายหลัง; void คืนยอดอัตโนมัติเดิม กรณีจำนวนรับเป็น 0 ยังคงข้ามตามสัญญาเดิม ไม่ล้างยอดรับเก่า
+- รับอัตโนมัติที่เป็นแหล่งเดียวจะถูกแทนด้วยจำนวนที่นับภายหลัง; void คืนยอดอัตโนมัติเดิม นับ 0 บนรายการที่ยอดรับมาจากรับอัตโนมัติอย่างเดียว (มี note รับอัตโนมัติ, `is_received`, ไม่มีบรรทัดของใบ confirmed อื่น) จะแทนยอดอัตโนมัติด้วย 0 เช่นกัน: `received_quantity` ว่าง, `is_received=false` (กลับเป็นค้างรับ), ย้อนสต๊อกผ่าน `updateOrderItemReceivingWithInventory`, เก็บ snapshot/`replaced_auto_receive_quantity` และ audit `replace_auto_receive` แบบเดียวกับกรณีนับ >0 และ void คืนสถานะรับอัตโนมัติเดิม งานรับอัตโนมัติจะไม่รับรายการนั้นซ้ำเพราะเป็นบรรทัดของใบ confirmed แล้ว กรณีจำนวนรับเป็น 0 อื่นทั้งหมด (ยอดรับเดิมมาจากคน/ใบอื่น หรือยังไม่เคยรับ) ยังคงข้ามตามสัญญาเดิม ไม่ล้างยอดรับเก่า และเตือน `QTY_SHORT`; ใบยังต้องมีอย่างน้อย 1 บรรทัดที่รับ >0 จึงยืนยันได้
+- OCR บันทึก `unit_multiplier` ที่ matcher เสนอจากชื่อย่อ (ทั้งบรรทัดใหม่และบรรทัดนับเดิม; บรรทัดที่ไม่มีในบิลกลับเป็น 1) โดยไม่แตะบรรทัด `is_user_edited`, `counted_quantity` หรือ `quantity_received`. การเทียบขาด/เกิน (issue อัตโนมัติ, ตัวกรอง ledger) ใช้ `quantity_billed × unit_multiplier` เทียบ `quantity_received`; มูลค่ารับ (ledger, issue amount, AP export) = `quantity_received × unit_price ÷ unit_multiplier` ปัดครั้งเดียวเป็นสตางค์ บรรทัดตัวคูณ 1 ได้ผลเท่าเดิมทุกกรณี
 
 ### Physical stock return (additive)
 

@@ -30,7 +30,7 @@ export async function scanConfirmedIssues(db, documentId, now=new Date()) {
   const [audits]=await db.query("SELECT details_json FROM receiving_document_audits WHERE document_id=? AND action='confirm' ORDER BY id DESC LIMIT 1",[documentId]);
   const candidates=audits.length ? JSON.parse(audits[0].details_json).issue_candidates : null;
   // Older confirmations have no frozen count: compare the bill only, never today's order balance.
-  const [lines]=candidates ? [[]] : await db.query('SELECT id,bill_text,product_name,quantity_billed,quantity_received,unit_price FROM receiving_document_lines WHERE document_id=? ORDER BY id',[documentId]);
+  const [lines]=candidates ? [[]] : await db.query('SELECT id,bill_text,product_name,quantity_billed,quantity_received,unit_multiplier,unit_price FROM receiving_document_lines WHERE document_id=? ORDER BY id',[documentId]);
   for(const issue of groupBillRequests(candidates || discrepancies(lines))) {
     const key=issue.request_items ? `auto-${documentId}-bill-request` : `auto-${documentId}-${issue.line_id}-${issue.type}`;
     await createIssue(db,system,{...issue,document_id:documentId,client_uuid:key},now,key);

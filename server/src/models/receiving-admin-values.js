@@ -25,7 +25,7 @@ export function receiptValue(doc) {
 
 const columns = `line.id, line.product_id, line.unit_id, line.branch_weight, line.order_item_id,
   line.branch_department_id, line.counted_quantity, line.quantity_received, line.quantity_billed,
-  line.unit_price, line.amount, line.review_decision`;
+  line.unit_multiplier, line.unit_price, line.amount, line.review_decision`;
 
 export async function confirmedValues(db, filters) {
   const [rows] = await db.query(`SELECT rd.id AS ledger_document_id, rd.receiving_scope, rd.total, rd.discount, rd.vat,

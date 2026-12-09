@@ -97,7 +97,7 @@ test('admin API: date/branch/department/scope/shop/status/discrepancy filters an
   assert.equal(res.status, 200);
   const statement = h.db.sql.find(item=>item.query.includes('LIMIT ? OFFSET ?'));
   assert.deepEqual([...statement.values], ['2026-10-01', '2026-10-18', 2, 20, 'department', 'draft', "O'Reilly%_", 10, 20]);
-  assert.match(statement.query, /quantity_billed IS NOT NULL/); assert.match(statement.query, /quantity_received <> problem.quantity_billed/);
+  assert.match(statement.query, /quantity_billed IS NOT NULL/); assert.match(statement.query, /quantity_received <> ROUND\(problem.quantity_billed \* problem.unit_multiplier, 2\)/);
   assert.match(statement.query, /ORDER BY rd.delivery_date DESC, rd.id DESC LIMIT \? OFFSET \?/);
   assert.ok(!statement.query.includes("O'Reilly")); assert.match(statement.query, /LOCATE\(\?, rd.supplier_name_text\)/);
   assert.match(model.ledgerFilters({ discrepancy: 'no' }).where, /NOT EXISTS/);

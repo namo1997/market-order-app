@@ -1,4 +1,5 @@
 import { createReceivingError, parseImageDataUrl } from '../services/receiving-ocr.service.js';
+import { baseUnitValue, multiplierScaled } from '../utils/receiving-value.js';
 export const TYPES = ['shortage', 'damaged', 'wrong_item', 'return', 'over'];
 export const RESOLUTIONS = ['redelivered', 'new_bill', 'credit_note', 'returned', 'written_off'];
 export const manager = user => ['admin', 'super_admin', 'accounting', 'accountant'].includes(user?.role);
@@ -49,11 +50,15 @@ export function parseEvidence(body) {
   const signature = body.signature_data_url == null ? null : parseImageDataUrl(body.signature_data_url, { allowedMimes: ['image/png'] });
   return { image, signature, collector, clientUuid: uuid(body.client_uuid), note: text(body.note ?? '') };
 }
+const billedBase = line => (units(line.quantity_billed) * multiplierScaled(line) + 5000n) / 10000n;
 export function discrepancies(lines) {
   return lines.flatMap(line => {
-    const expected = line.quantity_expected ?? line.quantity_billed;
+    // Everything is compared in base units: `quantity_expected` (order balance) already is one;
+    // the bill is converted with the line's multiplier, and so is its bill-unit price.
+    const expected = line.quantity_expected != null ? units(line.quantity_expected)
+      : line.quantity_billed != null ? billedBase(line) : null;
     if (expected == null) return [];
-    const delta = units(expected) - units(line.quantity_received ?? 0);
+    const delta = expected - units(line.quantity_received ?? 0);
     if (delta === 0n) return [];
     const qty = delta > 0n ? delta : -delta;
     const priceText = String(line.unit_price ?? 0);
@@ -62,7 +67,7 @@ export function discrepancies(lines) {
     const price = BigInt(priceWhole) * 1000000n + BigInt(priceFraction.padEnd(6, '0'));
     return [{ line_id: line.id, type: delta > 0n ? 'shortage' : 'over',
       product_name: String(line.product_name || line.bill_text || '').slice(0, 255),
-      quantity: decimal(qty), amount: decimal((qty * price + 500000n) / 1000000n) }];
+      quantity: decimal(qty), amount: decimal(baseUnitValue(qty, price, multiplierScaled(line))) }];
   });
 }
 
@@ -73,8 +78,12 @@ export function confirmIssueCandidates(lines, scopedItems) {
       if (line.counted_quantity != null || line.review_decision != null) {
         // Concept A: the bill is the comparison basis. Order shortages remain
         // queue information and must not become a second supplier-bill claim.
-        const displayQuantity = value => value == null ? 'ไม่ทราบจำนวน' : `${String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')} ${line.unit_text || 'หน่วย'}`;
-        const explanation = `นับได้ ${displayQuantity(line.counted_quantity)} · รับจริง ${displayQuantity(line.quantity_received)} · ในบิล ${displayQuantity(line.quantity_billed)}`;
+        const clean = value => String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+        const displayQuantity = value => value == null ? 'ไม่ทราบจำนวน' : `${clean(value)} ${line.unit_text || 'หน่วย'}`;
+        // A pack bill line: show the base-unit equivalent that the count is compared with.
+        const packs = line.quantity_billed != null && multiplierScaled(line) !== 10000n
+          ? ` (×${clean(Number(multiplierScaled(line)) / 10000)} = ${clean(decimal(billedBase(line)))} หน่วยนับ)` : '';
+        const explanation = `นับได้ ${displayQuantity(line.counted_quantity)} · รับจริง ${displayQuantity(line.quantity_received)} · ในบิล ${displayQuantity(line.quantity_billed)}${packs}`;
         const evidence = { unit_text: line.unit_text || 'หน่วย', return_status: line.review_decision === 'not_received' ? line.return_status || 'waiting' : null, comparison: 'bill', counted_quantity: line.counted_quantity ?? null,
           quantity_received: line.quantity_received, quantity_billed: line.quantity_billed,
           review_decision: line.review_decision ?? null };
@@ -89,7 +98,7 @@ export function confirmIssueCandidates(lines, scopedItems) {
             note: returning ? `ไม่รับ · คืนร้าน ${quantity} ${line.unit_text || ''} (ไม่ได้เพิ่มคลัง) · ${line.return_status === 'collected' ? 'ร้านมารับแล้ว · รอหลักฐาน' : 'รอร้านมารับ'}`
               : `ไม่มีในบิล · ให้บัญชีขอบิลจากร้าน: รับ ${quantity} ${line.unit_text || ''} · รอตรวจราคา` }];
         }
-        const issues = discrepancies([{ ...line, quantity_expected: line.quantity_billed }]);
+        const issues = discrepancies([{ ...line, quantity_expected: null }]);
         if (line.review_decision === 'wrong_product') {
           const quantity = line.quantity_received ?? line.counted_quantity ?? line.quantity_billed;
           if (quantity == null || units(quantity) === 0n) return [];
@@ -104,7 +113,7 @@ export function confirmIssueCandidates(lines, scopedItems) {
       // outstanding-order behavior without inferring a count from the order.
       const expected = scopedItems.get(Number(line.order_item_id));
       const remaining = expected ? units(expected.quantity ?? 0) - units(expected.received_quantity ?? 0) : null;
-      return discrepancies([{ ...line, quantity_expected: remaining !== null ? decimal(remaining > 0n ? remaining : 0n) : line.quantity_billed }]);
+      return discrepancies([{ ...line, quantity_expected: remaining !== null ? decimal(remaining > 0n ? remaining : 0n) : null }]);
     });
   } catch { return null; } // Issue reconciliation must never invalidate an otherwise valid receipt.
 }

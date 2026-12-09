@@ -15,6 +15,25 @@ export function decimalString(value) {
   const absolute = number < 0n ? -number : number;
   return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
 }
+// Bill unit -> base unit (docs/receiving-documents-api.md "Stock integration B"): counts and received
+// quantities are base units, `quantity_billed`/`unit_price` are in the bill's unit, and
+// `unit_multiplier` (DECIMAL 4 places) is base units per bill unit. Missing/invalid = 1.
+export function multiplierScaled(line) {
+  const text = String(line?.unit_multiplier ?? '').trim();
+  if (!/^\d+(\.\d+)?$/.test(text)) return 10000n;
+  const scaled = scaledInteger(text, 4);
+  return scaled > 0n ? scaled : 10000n;
+}
+// Billed quantity in base-unit hundredths (half-up), or null when the bill has no quantity.
+export function billedBaseQuantity(line) {
+  if (line?.quantity_billed === '' || line?.quantity_billed == null) return null;
+  return (scaledInteger(line.quantity_billed) * multiplierScaled(line) + 5000n) / 10000n;
+}
+// Base-unit quantity (hundredths) x bill-unit price (6 places) / multiplier -> satang, rounded once.
+export function baseUnitValue(quantity, price, multiplier = 10000n) {
+  const divisor = multiplier * 1000000n;
+  return (quantity * price * 10000n + divisor / 2n) / divisor;
+}
 export const moneyString = (value) => value === '' || value == null ? null : decimalString(scaledInteger(value));
 export function lineAmount(line) {
   if (line.amount !== '' && line.amount != null) return scaledInteger(line.amount);
@@ -28,7 +47,6 @@ export function lineAmount(line) {
 
 
 const present = value => value != null && value !== '';
-const extended = (quantity, price) => (quantity * price + 500000n) / 1000000n;
 
 // Known bill value + explained adjustments = known received value. Unknown
 // prices stay separate, so a missing bill row cannot hide a known shortage.
@@ -37,7 +55,8 @@ export function reviewLedger(doc) {
   const adjustments = [], pendingPrices = [];
   for (const line of doc.lines) {
     const quantity = scaledInteger(line.quantity_received ?? 0);
-    const billed = present(line.quantity_billed) ? scaledInteger(line.quantity_billed) : null;
+    // Compare and value in base units: billed x multiplier vs received, price / multiplier.
+    const billed = billedBaseQuantity(line);
     const hasPrice = present(line.unit_price);
     // Missing-bill rows contribute no value to the supplier's bill.
     const outsideBill = ['missing_bill', 'not_received'].includes(line.review_decision) || billed === null;
@@ -45,7 +64,7 @@ export function reviewLedger(doc) {
     billedLines += amount;
     let received = 0n;
     if (quantity === 0n) received = 0n;
-    else if (hasPrice) received = extended(quantity, scaledInteger(line.unit_price, 6));
+    else if (hasPrice) received = baseUnitValue(quantity, scaledInteger(line.unit_price, 6), multiplierScaled(line));
     else if (!outsideBill && present(line.amount) && (billed === quantity || scaledInteger(line.amount) === 0n)) received = amount;
     else if (!outsideBill && billed > 0n && present(line.amount)) received = (amount * quantity + billed / 2n) / billed;
     else {

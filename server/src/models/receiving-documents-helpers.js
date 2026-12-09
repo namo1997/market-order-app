@@ -291,6 +291,8 @@ export const mapReceivingLineRow = (row) => ({
     row.order_item_id !== null && row.order_item_id !== undefined ? Number(row.order_item_id) : null,
   unit_text: (row.unit_text ?? row.unit) || null,
   unit_id: row.unit_id !== null && row.unit_id !== undefined ? Number(row.unit_id) : null,
+  // Base units per bill unit: quantity_billed x unit_multiplier is comparable with quantity_received.
+  unit_multiplier: Number(row.unit_multiplier) > 0 ? Number(row.unit_multiplier) : 1,
   quantity_billed: formatQuantity(row.quantity_billed, { allowNull: true }),
   quantity_received: formatQuantity(row.quantity_received ?? 0, { allowNull: false }),
   note: row.note ?? null,

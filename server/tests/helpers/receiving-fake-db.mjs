@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as queuePolicy from '../../src/models/receiving-queue-policy.js';
+import * as receivingValue from '../../src/utils/receiving-value.js';
 import * as bangkokDate from '../../src/utils/bangkok-date.js';
 import * as issuePolicy from '../../src/models/receiving-issues-policy.js';
 import * as ocrService from '../../src/services/receiving-ocr.service.js';
@@ -268,7 +269,8 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
       const supplier = rest[0];
       const found = state.documents.filter(doc => doc.status === 'draft' && Number(doc.branch_id) === Number(branch) && doc.delivery_date === date &&
         (doc.receiving_scope || 'department') === scope && (scope === 'branch' || Number(doc.department_id) === Number(department)) &&
-        (q.includes('AND product_group_id = ?') ? Number(doc.product_group_id) === Number(supplier)
+        (q.includes('AND product_group_id = ? AND supplier_master_id = ?') ? Number(doc.product_group_id) === Number(supplier) && Number(doc.supplier_master_id) === Number(rest[1])
+          : q.includes('AND product_group_id = ? AND supplier_master_id IS NULL') ? Number(doc.product_group_id) === Number(supplier) && doc.supplier_master_id == null
           : q.includes('AND supplier_master_id = ?') ? !doc.product_group_id && Number(doc.supplier_master_id) === Number(supplier)
             : !doc.product_group_id && !doc.supplier_master_id && doc.supplier_name_text === supplier)).sort((a,b) => a.id-b.id)[0];
       return [found ? [structuredClone(found)] : []];
@@ -713,9 +715,10 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
       doc.receiver_signature = null; doc.courier_signature = null; return [{ affectedRows: 1 }];
     }
     if (q.startsWith('UPDATE receiving_document_lines SET bill_text = ?')) {
-      const [bill_text, quantity_billed, unit_price, amount, match_source, match_confidence, lineId, docId] = params;
+      assert.ok(q.startsWith('UPDATE receiving_document_lines SET bill_text = ?, quantity_billed = ?, unit_multiplier = ?, unit_price = ?, base_unit_price = NULL'));
+      const [bill_text, quantity_billed, unit_multiplier, unit_price, amount, match_source, match_confidence, lineId, docId] = params;
       const row = state.lines.find(row => row.id === Number(lineId) && row.document_id === Number(docId));
-      if (row) Object.assign(row, { bill_text, quantity_billed, unit_price, base_unit_price: null, amount, match_source, match_confidence, review_decision: null }); return [{ affectedRows: row ? 1 : 0 }];
+      if (row) Object.assign(row, { bill_text, quantity_billed, unit_multiplier: Number(unit_multiplier), unit_price, base_unit_price: null, amount, match_source, match_confidence, review_decision: null }); return [{ affectedRows: row ? 1 : 0 }];
     }
     if (q === 'UPDATE receiving_document_lines SET item_code = ? WHERE id = ? AND document_id = ?') {
       const row = state.lines.find(line => line.id === Number(params[1]) && line.document_id === Number(params[2]));
@@ -1726,6 +1729,7 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
       if (specifier.endsWith('/receiving-branch-ocr.js')) return synthetic(branchOcr);
       if (specifier.endsWith('/receiving-branch-policy.js')) return synthetic(branchPolicy);
       if (specifier.endsWith('/receiving-queue-policy.js')) return synthetic(queuePolicy);
+      if (specifier.endsWith('/receiving-value.js')) return synthetic(receivingValue);
       if (specifier.endsWith('/receiving-issues-schema.js')) return synthetic({ ensureIssueTables: async () => {} });
       if (specifier.endsWith('/receiving-queue-schema.js')) return synthetic({ ensureQueueTables: async () => {} });
       if (specifier.endsWith('/receiving-followups-store.js')) return synthetic({ saveFollowup: (_db, args) => saveQueueFollowup(args) });

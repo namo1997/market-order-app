@@ -1,4 +1,4 @@
-import { branchOcrExpectedItems, mergeBranchOcrLines, persistBranchOcrLines } from './receiving-branch-ocr.js';
+import { billMultiplier, branchOcrExpectedItems, mergeBranchOcrLines, persistBranchOcrLines } from './receiving-branch-ocr.js';
 import pool from '../config/database.js';
 import { toBangkokDateKey } from '../utils/bangkok-date.js';
 import { ensureOrderReceivingColumns } from './order.model.js';
@@ -462,6 +462,8 @@ export const runDocumentOcr = async ({ user, documentId, ocrOptions = {} } = {})
       await persistBranchOcrLines(connection, docId, mergedLines);
     } else {
     // OCR supplies bill facts only. Never replace count rows, IDs or receipt quantities.
+    // The bill unit's multiplier (alias: 1 pack = 12 base units) is a bill fact and is stored with
+    // them, so billed x multiplier can be compared with the base-unit count.
     const used = new Set();
     let nextLineNo = Math.max(0, ...existingLineRows.map(line => Number(line.line_no))) + 1;
     let addedLines = 0;
@@ -476,8 +478,8 @@ export const runDocumentOcr = async ({ user, documentId, ocrOptions = {} } = {})
       if (target) {
         used.add(Number(target.id));
         if (target.is_user_edited) continue;
-        await connection.query(`UPDATE receiving_document_lines SET bill_text = ?, quantity_billed = ?, unit_price = ?, base_unit_price = NULL, amount = ?, match_source = ?, match_confidence = ?, review_decision = NULL WHERE id = ? AND document_id = ?`,
-          [bill.bill_text || '', billQuantity,
+        await connection.query(`UPDATE receiving_document_lines SET bill_text = ?, quantity_billed = ?, unit_multiplier = ?, unit_price = ?, base_unit_price = NULL, amount = ?, match_source = ?, match_confidence = ?, review_decision = NULL WHERE id = ? AND document_id = ?`,
+          [bill.bill_text || '', billQuantity, billMultiplier(bill),
             billPrice, billAmount, bill.match?.source || bill.match_source || 'order', bill.match?.confidence ?? bill.match_confidence ?? null, target.id, docId]);
         await setLineItemCode(connection, docId, target.id, bill.item_code, target.item_code);
       } else {
@@ -490,14 +492,14 @@ export const runDocumentOcr = async ({ user, documentId, ocrOptions = {} } = {})
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, false)`,
         [docId, nextLineNo++, bill.bill_text || '', bill.product_id || null,
           bill.product_name || null, bill.order_item_id || null, bill.unit_text || null, bill.unit_text || null,
-          bill.unit_id || null, 1, billQuantity, 0,
+          bill.unit_id || null, billMultiplier(bill), billQuantity, 0,
           billPrice, bill.base_unit_price || billPrice, billAmount, bill.match?.source || 'none', bill.match?.confidence || null]);
         await setLineItemCode(connection, docId, insertedLine?.insertId, bill.item_code, null);
       }
     }
     for (const target of existingLineRows.filter(row => !used.has(Number(row.id)) && !row.is_user_edited)) {
-      await connection.query(`UPDATE receiving_document_lines SET bill_text = ?, quantity_billed = ?, unit_price = ?, base_unit_price = NULL, amount = ?, match_source = ?, match_confidence = ?, review_decision = NULL WHERE id = ? AND document_id = ?`,
-        ['', null, null, null, target.match_source || 'order', target.match_confidence, target.id, docId]);
+      await connection.query(`UPDATE receiving_document_lines SET bill_text = ?, quantity_billed = ?, unit_multiplier = ?, unit_price = ?, base_unit_price = NULL, amount = ?, match_source = ?, match_confidence = ?, review_decision = NULL WHERE id = ? AND document_id = ?`,
+        ['', null, 1, null, null, target.match_source || 'order', target.match_confidence, target.id, docId]);
       await setLineItemCode(connection, docId, target.id, null, target.item_code);
     }
     }

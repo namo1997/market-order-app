@@ -281,7 +281,8 @@ export const confirmReceivingDocument = async ({
       const noteText = receiptNote(docId, line.note);
 
       // R2-6: ข้ามบรรทัดที่ผูก order_item แต่มีจำนวนรับ = 0 เพื่อไม่ให้ไปล้างยอดรับของเดิมเป็น 0 และบันทึก warning
-      if (orderItemId && qtyReceived <= 0) {
+      // (ยกเว้นยอดที่มาจากรับอัตโนมัติอย่างเดียว: นับ 0 = ของไม่มา ต้องแทนยอดอัตโนมัติด้วย 0 ด้านล่าง)
+      const skipZeroLine = () => {
         const lineNo = Number(line.line_no) || null;
         if (!currentWarnings.some((w) => w.code === 'QTY_SHORT' && w.line_no === lineNo)) {
           currentWarnings.push({
@@ -291,10 +292,9 @@ export const confirmReceivingDocument = async ({
           });
           warningsChanged = true;
         }
-        continue;
-      }
+      };
 
-      if (orderItemId && qtyReceived > 0) {
+      if (orderItemId) {
         const [oiRows] = await connection.query(
           `SELECT id, quantity, received_quantity, actual_price, is_received,
                   received_by_user_id, received_at, receive_notes
@@ -321,6 +321,9 @@ export const confirmReceivingDocument = async ({
             );
             if (!otherConfirmed?.length) replacedAutoQty = prevReceivedQty;
           }
+          // A zero count clears only a quantity that came solely from the auto-receive job (the goods
+          // never arrived). Any other previously received quantity is kept, as before.
+          if (qtyReceived <= 0 && replacedAutoQty === null) { skipZeroLine(); continue; }
           // R2-6: บวกสะสมยอดรับ (prev + qtyReceived) เพื่อรองรับหลายบิลต่อใบสั่งเดียวกัน
           const nextCumulativeReceivedQty = replacedAutoQty !== null
             ? qtyReceived : roundQty2(prevReceivedQty + qtyReceived);
@@ -363,7 +366,8 @@ export const confirmReceivingDocument = async ({
           await updateOrderItemReceivingWithInventory({
             connection,
             orderItemId,
-            receivedQuantity: nextCumulativeReceivedQty,
+            // Zero replaces the auto receipt with "not received" (pending again), like void does.
+            receivedQuantity: qtyReceived > 0 ? nextCumulativeReceivedQty : null,
             inventoryNotes: noteText,
             userId: scope.userId || doc.receiver_user_id,
             receiveNotes: appendReceiptNote(
@@ -386,7 +390,8 @@ export const confirmReceivingDocument = async ({
               }
             });
           }
-        }
+        } else if (qtyReceived <= 0) { skipZeroLine(); continue; }
+        if (qtyReceived <= 0) continue;
       }
 
       const cleanBillText = String(line.bill_text || '').trim();

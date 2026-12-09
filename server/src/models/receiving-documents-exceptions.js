@@ -1,4 +1,5 @@
 import { saveFollowup } from './receiving-followups-store.js';
+import { queueSupplierKey } from './receiving-queue-policy.js';
 
 // Reuse the existing dedupe/lock policy within the caller's settlement transaction.
 // Its adapter deliberately owns neither commit nor rollback.
@@ -8,7 +9,9 @@ export async function linkReceivingExceptions(connection, { doc, lines, scope, d
   const transactionPool = { getConnection: async () => ({ query: connection.query.bind(connection),
     beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release() {} }) };
   await saveFollowup(transactionPool, { group: { branch_id: doc.branch_id, department_id: doc.department_id,
-    supplier_key: doc.product_group_id ? `pg:${doc.product_group_id}` : `sm:${doc.supplier_master_id || 0}`,
+    // Same key shape as the queue: a split catch-all shop is `pg:<group>:sm:<supplier>`.
+    supplier_key: doc.product_group_id ? queueSupplierKey({ product_group_id: doc.product_group_id, product_supplier_master_id: doc.supplier_master_id })
+      : `sm:${doc.supplier_master_id || 0}`,
     supplier_name: doc.supplier_name_text, items: exceptions.map(line => ({ document_id: documentId,
       order_item_id: line.order_item_id, product_name: line.product_name, quantity_received: line.quantity_received,
       quantity_billed: line.quantity_billed, review_decision: line.review_decision, unit_name: line.unit_text })) }, actor: scope,
