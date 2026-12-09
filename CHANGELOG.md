@@ -2,7 +2,7 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
-## 2026-12-09 — ระบบสต็อกเครื่องดื่ม: สโตร์รับซื้อเข้าตามบิล — สถานะ: **Local (branch `market/beverage-stock-20261209`) ยังไม่ขึ้น staging/Production**
+## 2026-12-09 — ระบบสต็อกเครื่องดื่ม: สโตร์รับซื้อเข้าตามบิล — สถานะ: **Staging (deployment `df05580a` จาก branch รวม `market/staging-beverage-20261209` f47d3c2a) · Production ยังไม่ขึ้น**
 
 - เจ้าของตอบข้อกำหนดใหม่ 9 ธ.ค. 69 (ไม่ให้แก้ด้วยตั้งค่า scope บน Production): รับเข้าสโตร์ก่อนเสมอ, รายการเครื่องดื่มชุดเดียวทุกสาขา, รับตามบิลไม่ต้องมีใบสั่ง, ขนาดลังตั้งเองทีหลัง, บาร์สั่ง→สโตร์ส่ง, ตัดขายจาก POS, บาร์นับปิดร้านทุกวัน, รอบแรก น้ำอัดลม/โซดา/น้ำดื่ม เบียร์ เหล้า/โซจู/สปาย (ไม่รวมน้ำแข็ง)
 - โมดูลใหม่ `server/src/models/stock-source.model.js`: "สโตร์ต้นทาง" = แผนกใน `product_group_withdraw_sources` ของกลุ่มหลักหรือกลุ่มที่ผูกของสินค้า (กลุ่มต้อง active) + ตาราง `product_purchase_packs` (ขนาดบรรจุตอนซื้อ แยกจาก `product_pack_sizes` ของสติกเกอร์ผลิต)
@@ -10,6 +10,9 @@
 - หน้า `/admin/settings/purchase-packs` "ขนาดลังตอนรับของ" (ผู้ดูแลเท่านั้น, API `GET/PUT /api/purchase-packs`) แสดงสินค้าที่เก็บในสโตร์ทุกกลุ่มที่มีแผนกต้นทาง ตั้ง 1 ลัง = N หน่วย เว้นว่าง = ไม่ใช้ลัง
 - นับปิดร้าน: บาร์/ร้านกาแฟนับด้วยหน้าเช็คสต็อกเดิม (blind) แล้ว cron ตัดขายกลางคืนลงยอดนับของวันนั้น+วันก่อนให้เองหลังตัดขายสำเร็จ (`close-count.model.js`, ไม่ลงซ้ำรายการที่ลงแล้ว, ล้มไม่กระทบสถานะตัดขาย) เฉพาะแผนกใน `system_settings.stock_close_count_department_ids` (ว่าง = ไม่ทำอะไร); หน้า `/inventory/close-variance` "ส่วนต่างนับปิดร้าน" แบบมือถือ (ผู้ดูแล)
 - สคริปต์ข้อมูล (dry-run เป็นค่าเริ่มต้น): `beverage-catalog-links.mjs` (ผูกเครื่องดื่มทุกตัวเข้ากลุ่ม 13+14 เพิ่ม 23 ลิงก์), `beverage-pos-recipes.mjs` + `data/beverage-pos-recipes.json` (สูตร POS ใหม่ 30 แก้ 2 รอเจ้าของ 3), `beverage-close-count-setup.mjs` (แม่แบบนับ + เปิดลงยอดอัตโนมัติ); ผล dry-run กับ Production SSD `reports/beverage-stock-20261209/`
+- Staging 9 ธ.ค.: รวมกับ `claude/receiving-bugfix-20261209` (3448bde1, session อื่นยืนยันให้รวม) เป็น branch staging-only `market/staging-beverage-20261209`; FASTCHECK เต็ม 2 รอบผ่าน; deploy 355a0fdf (37605092) → b6edc86a (8a9542f3) → df05580a (f47d3c2a; 84917d19/acccf843 ล้มที่ `backend-safety` "Unable to deserialize cloned data" แบบสุ่มเดิม) hash server/src+client/src ในคอนเทนเนอร์ตรง commit; ข้อมูล staging: ลบ scope ทดสอบ 312, รันสคริปต์ทั้ง 3 แบบ --apply (ลิงก์ 23, สูตร 30+2, แม่แบบ 18, เปิดลงยอดนับให้แผนก 28,27), ตั้งลัง 590=12, 583=24, 601=24 แพ็ค
+- ทดสอบจริงบน staging (มือถือ 390×844, บล็อก OCR): สโตร์คันคลองรับบิลซีพีแอ็กซ์ตร้า #322 Singha 2 ลัง/LEO 12/โซดา 23 → `receive` เข้า dept 29 ใต้กลุ่ม 13 ทั้งหมด (Singha กลุ่มหลัก 14 ไม่แตะสโตร์ 30), ไม่มีช่องเหตุผลนอกใบสั่ง, โซดาขาด 1 เปิด issue เอง; บาร์ 28 นับ 3 รายการ → ลงยอดอัตโนมัติรอบแรก 3 รอบสองข้าม 3; หน้าส่วนต่าง/ขนาดลังเปิดได้ ผู้ใช้สโตร์ตั้งลังไม่ได้ (403); แถวนับเป็นลัง ปุ่มไม่มาอยู่บรรทัดเดียวกัน 3/3 — หลักฐาน SSD `tmp/beverage-stock-staging-e2e-20261209/`; ใบร่าง #323 (สโตร์คันคลอง/ไทยน้ำทิพย์) ทิ้งไว้บน staging
+- ค้าง: เจ้าของตัดสิน DW001 (โค้กขวด→กระป๋อง?), HL0220 Cold Brew 25 Year, SOLAO0024 chang unpart และจินโรซ้ำ (610/806/742); ยังไม่ทดสอบ บาร์สั่ง→สโตร์ส่ง, OCR จริง, มือถือจริง; Production ต้องขออนุมัติ (โค้ด + สคริปต์ข้อมูล 3 ตัว)
 - เทสต์ใหม่ `server/tests/beverage-stock-source.test.mjs`, `server/tests/beverage-close-count.test.mjs`, `client/tests/close-count-variance.test.mjs`, `client/tests/receiving-pack-count.test.mjs`; ปรับเทสต์ที่ตรวจลำดับพารามิเตอร์ SQL เดิม (fix-m, fix-n, round-p-ocr, supplier-products harness, receiving-fake-db)
 ## 2026-12-09 — แก้บั๊กรับสินค้า (ระบบใหม่) 5 ข้อ — สถานะ: **Staging (deployment 3de1b61b จาก 9dd8faa4) · Production ยังไม่ขึ้น**
 
