@@ -431,6 +431,8 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
   const back = () => unsaved ? setLeave(true) : onBack();
   useReceivingBack(onBackActionChange, () => {
     // The shell has already asked before discarding local counts/images/ink.
+    // Clear the stored counts here: leaving unmounts this page before the save effect can run.
+    clearCountProgress(user, doc);
     setDoc(savedDocument.current); setDirty(false); setPending([]); setCounts({}); setDeleted([]);
     setInk(false); setCourierInk(false); setAdding(false);
     if (!draft || step === 'images' || (manual && step !== 'sign')) { onBack(); return; }

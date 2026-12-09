@@ -247,6 +247,16 @@ test('bug 5: discarding on purpose removes the stored counts (leave dialog and t
   assert.equal(storage.map.size, 0);
 });
 
+// Found on staging 2026-12-09: a no-bill receipt leaves the page from the Back action, and the page
+// unmounts before the save effect runs — the stored counts must already be gone when it leaves.
+test('bug 5: Back-discard on a no-bill count clears the stored counts before the page leaves', async () => {
+  const storage = memory(); const s = server(blindDoc({ kind: 'manual_receipt' })); let registration = null, sizeAtLeave = null;
+  const h = await mount(s, { onBack: () => { sizeAtLeave = storage.map.size; }, onBackActionChange: next => { if (next) registration = next; } }, {}, { localStorage: storage });
+  await type(h, 'สินค้า 1', '4'); assert.equal(storage.map.size, 1);
+  registration.back();
+  assert.equal(sizeAtLeave, 0);
+});
+
 test('merge rules: counts follow row ids, vanished rows lose their count, a hand-added product joins the bill row once', () => {
   const current = { ...blindDoc(), lines: [line(1), line(2), { id: -1, product_id: 7, product_name: 'ขาหมูบด' }, { id: -2, product_id: 8, product_name: 'อื่น' }] };
   const fresh = blindDoc({ lines: [line(2), billRow(3), line(4, { product_id: 7 })] });
