@@ -1,6 +1,6 @@
 import { RECEIVING_GROUP_SQL } from './receiving-group-sql.js';
 import { aggregateBranchLines, canReceiveBranch } from './receiving-branch-policy.js';
-import { toBangkokDateKey } from '../utils/bangkok-date.js';
+import { addDaysToDateKey, getBangkokDateKey, toBangkokDateKey } from '../utils/bangkok-date.js';
 import { fetchStockedProductIds, getPurchasePackMap } from './stock-source.model.js';
 import {
   computeDocumentWarnings,
@@ -546,24 +546,68 @@ export const fetchLatestPricesByProductIds = async (db, productIds = []) => {
 };
 
 // แก้ข้อ 13: DUPLICATE_BILL ต้องตรวจภายใน branch_id เดียวกัน และต้องมีข้อมูลซัพพลายเออร์
+// B9: one shop can sit under two keys: an active supplier master (sm:X) and a product group with the same
+// TRIM name (pg:Y). Same twin rule as the admin supplier page (receiving-suppliers-admin.model.js
+// twinPairs: a group belongs to the lowest master id with its name). COLLATE: supplier_masters may be
+// utf8mb4_0900_ai_ci while product_groups is utf8mb4_unicode_ci, so the comparison names its collation.
+const DUPLICATE_BILL_NO_TOTAL_WINDOW_DAYS = 30;
+const duplicateShopIds = async (db, doc) => {
+  const masterId = Number(doc.supplier_master_id), groupId = Number(doc.product_group_id);
+  const masterKey = Number.isSafeInteger(masterId) && masterId > 0;
+  const [rows] = await db.query(
+    `SELECT sm.id AS master_id, pg.id AS group_id
+     FROM supplier_masters sm
+     JOIN product_groups pg ON TRIM(pg.name) = TRIM(sm.name) COLLATE utf8mb4_unicode_ci
+     WHERE sm.is_active = true AND TRIM(sm.name) <> ''
+     ORDER BY sm.id, pg.id`
+  );
+  const groupToMaster = new Map();
+  for (const row of rows || []) {
+    if (!groupToMaster.has(Number(row.group_id))) groupToMaster.set(Number(row.group_id), Number(row.master_id));
+  }
+  const master = masterKey ? masterId : groupToMaster.get(groupId) ?? null;
+  const groups = master === null ? [groupId]
+    : [...groupToMaster].filter(([, owner]) => owner === master).map(([group]) => group);
+  return { masters: master === null ? [] : [master], groups: groups.filter(id => Number.isSafeInteger(id) && id > 0) };
+};
+
 export const checkDuplicateBillInDb = async (db, doc) => {
   const docRef = String(doc.doc_ref || '').trim();
   const totalSatang = toSatangInt(doc.total);
   const branchId = Number(doc.branch_id);
-  if (!docRef || totalSatang === null || !Number.isFinite(branchId) || branchId <= 0) {
+  if (!docRef || !Number.isFinite(branchId) || branchId <= 0) {
     return false;
   }
+  // A bill without a printed total still repeats when the same shop's doc_ref comes back within a
+  // short window around this delivery (a warning only; doc_refs restart, so never across months).
+  const deliveryDate = toBangkokDateKey(doc.delivery_date);
+  if (totalSatang === null && !deliveryDate) return false;
 
-  const total = totalSatang / 100;
-  const params = [Number(doc.id || 0), branchId, docRef, total];
+  const params = [Number(doc.id || 0), branchId, docRef];
+  let amountClause;
+  if (totalSatang !== null) {
+    amountClause = 'AND ABS(COALESCE(total, 0) - ?) < 0.01';
+    params.push(totalSatang / 100);
+  } else {
+    amountClause = 'AND ABS(DATEDIFF(delivery_date, ?)) <= ?';
+    params.push(deliveryDate, DUPLICATE_BILL_NO_TOTAL_WINDOW_DAYS);
+  }
   let supplierClause = '';
 
-  if (doc.supplier_master_id) {
-    supplierClause = 'AND supplier_master_id = ?';
-    params.push(Number(doc.supplier_master_id));
-  } else if (doc.product_group_id) {
-    supplierClause = 'AND product_group_id = ?';
-    params.push(Number(doc.product_group_id));
+  if (doc.supplier_master_id || doc.product_group_id) {
+    // The master and its twin product group(s) are one shop (old rule: same master, or same group).
+    const { masters, groups } = await duplicateShopIds(db, doc);
+    const parts = [];
+    if (masters.length) {
+      parts.push(`supplier_master_id IN (${masters.map(() => '?').join(', ')})`);
+      params.push(...masters);
+    }
+    if (groups.length) {
+      parts.push(`product_group_id IN (${groups.map(() => '?').join(', ')})`);
+      params.push(...groups);
+    }
+    if (!parts.length) return false;
+    supplierClause = `AND (${parts.join(' OR ')})`;
   } else if (String(doc.supplier_name_text || '').trim()) {
     supplierClause = 'AND LOWER(TRIM(supplier_name_text)) = LOWER(TRIM(?))';
     params.push(String(doc.supplier_name_text).trim());
@@ -578,7 +622,7 @@ export const checkDuplicateBillInDb = async (db, doc) => {
        AND branch_id = ?
        AND status <> 'void'
        AND TRIM(doc_ref) = ?
-       AND ABS(COALESCE(total, 0) - ?) < 0.01
+       ${amountClause}
        ${supplierClause}
      LIMIT 1`,
     params
@@ -732,6 +776,18 @@ const withStockLineInfo = async (db, docRow, lines) => {
   });
 };
 
+// delivery_date becomes orders.order_date of the RC- orders a confirm creates: keep it within
+// 60 days back .. 7 days ahead of Bangkok today. `today` is injectable for tests.
+export const DELIVERY_DATE_MAX_PAST_DAYS = 60;
+export const DELIVERY_DATE_MAX_FUTURE_DAYS = 7;
+export const assertDeliveryDateInRange = (deliveryDate, today = getBangkokDateKey()) => {
+  const earliest = addDaysToDateKey(today, -DELIVERY_DATE_MAX_PAST_DAYS);
+  const latest = addDaysToDateKey(today, DELIVERY_DATE_MAX_FUTURE_DAYS);
+  if (!deliveryDate || deliveryDate < earliest || deliveryDate > latest) {
+    throw createReceivingError('VALIDATION_FAILED',
+      `วันที่รับของต้องอยู่ระหว่าง ${earliest} ถึง ${latest} (ย้อนหลังไม่เกิน ${DELIVERY_DATE_MAX_PAST_DAYS} วัน ล่วงหน้าไม่เกิน ${DELIVERY_DATE_MAX_FUTURE_DAYS} วัน)`);
+  }
+};
 export const assertBlindCountComplete = doc => {
   if (!doc.counted_complete_at && doc.status === 'draft') {
     throw createReceivingError('NOT_DRAFT', 'ต้องนับของจริงครบทั้งใบก่อนเปิดบิลและดำเนินการต่อ');

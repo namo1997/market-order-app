@@ -7,6 +7,7 @@ import express from 'express';
 import * as orderInput from '../src/utils/order-input.js';
 import * as deadlockRetry from '../src/utils/deadlock-retry.js';
 import * as groupSql from '../src/models/receiving-group-sql.js';
+import * as receivingLeadTime from '../src/models/receiving-lead-time.js';
 
 async function load(relativePath, dependencies = {}, globals = {}) {
   const context = vm.createContext({ console, process: { env: {} }, Date, Buffer, ...globals });
@@ -29,7 +30,8 @@ async function loadOrderModel(pool) {
     './receiving-group-sql.js': groupSql, '../config/database.js': { default: pool },
     './inventory.model.js': { ensureInventoryTables: async () => {}, lockBalanceRow: async () => {} },
     './supplier.model.js': Object.fromEntries(['ensureSupplierColumns', 'ensureProductGroupWithdrawSourceTable', 'ensureSupplierScopeTable', 'getMappedSourceDepartmentByProductGroup'].map((key) => [key, async () => {}])),
-    './withdraw-source-mapping.model.js': { ensureWithdrawSourceMappingTable: async () => {} }
+    './withdraw-source-mapping.model.js': { ensureWithdrawSourceMappingTable: async () => {} },
+    './receiving-lead-time.js': receivingLeadTime
   });
 }
 
@@ -186,7 +188,7 @@ test('background job ownership is opt-in; disabled/unowned processes do not init
 });
 
 test('push worker coalesces overlapping ticks and still discovers followups without configured FCM', async () => {
-  let intervalTick, unblock, ensures = 0, discoveries = 0, issueDiscoveries = 0;
+  let intervalTick, unblock, ensures = 0, discoveries = 0, issueDiscoveries = 0, closes = 0;
   const blocked = new Promise(resolve => { unblock = resolve; });
   const dispatcher = await load('../src/services/receiving-push.js', {
     'node:crypto': { createHash },
@@ -199,12 +201,13 @@ test('push worker coalesces overlapping ticks and still discovers followups with
     '../services/receiving-fcm.js': { createFcm: () => ({ configured: () => false }) },
     '../services/receiving-push.js': dispatcher,
     '../models/receiving-push-schema.js': { ensurePushTables: async () => { ensures++; await blocked; } },
-    '../models/receiving-documents.model.js': { getExpectedItems: async () => { discoveries++; } }
+    '../models/receiving-documents.model.js': { getExpectedItems: async () => { discoveries++; } },
+    '../models/receiving-followups-store.js': { closeSettledOverdueFollowups: async () => { closes++; } }
   }, { setInterval: (fn) => { intervalTick = fn; return { unref() {} }; }, clearInterval() {} });
   const stop = job.initReceivingPushJob();
   await intervalTick(); assert.equal(ensures, 1);
   unblock(); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(discoveries, 1); assert.equal(issueDiscoveries, 1);
+  assert.equal(discoveries, 1); assert.equal(issueDiscoveries, 1); assert.equal(closes, 1);
   await intervalTick(); assert.equal(discoveries, 2); stop();
 });
 

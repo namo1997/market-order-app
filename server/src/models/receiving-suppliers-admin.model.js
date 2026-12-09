@@ -53,7 +53,7 @@ const unitText = value => {
 const itemCodeInput = value => {
   if (value == null || (typeof value === 'string' && !value.trim())) return null;
   const code = normalizeItemCode(value);
-  if (!code) fail('รหัสสินค้าในบิลต้องเป็นรหัสสั้น (ตัวอักษร/ตัวเลข ไม่เกิน 40 ตัว) ห้ามใส่เลขบัญชี เลขภาษี หรือเบอร์โทร');
+  if (!code) fail('รหัสสินค้าในบิลต้องเป็นรหัสสั้น (ตัวอักษร/ตัวเลข 3–40 ตัว ไม่ใช่เลขลำดับบรรทัด 1–3 หลัก) ห้ามใส่เลขบัญชี เลขภาษี หรือเบอร์โทร');
   return code;
 };
 const note = (value, field) => {
@@ -539,7 +539,12 @@ export async function updateSupplierAlias(db, { user, key, aliasId, body }) {
     const codeValue = 'item_code' in next ? next.item_code : current.item_code || null;
     const codeChanged = codeValue !== (current.item_code || null);
     if (billValue === current.bill_text && unitValue === (current.unit_text || '') && !productChanged && !codeChanged) return;
-    const normalizedBill = normalizeMatchText(billValue), normalizedUnit = normalizeMatchText(unitValue);
+    // A learned code alias is keyed `#code:<code>` with an empty unit (settlement learns it that way), not
+    // by its display text. Editing it keeps that key (following a changed code), so changing the product
+    // never turns it into a text alias or collides with a text alias of the same wording.
+    const codeKeyed = String(current.normalized_bill_text || '').startsWith('#code:') && Boolean(codeValue);
+    const normalizedBill = codeKeyed ? '#code:' + codeValue : normalizeMatchText(billValue);
+    const normalizedUnit = codeKeyed ? String(current.normalized_unit_text ?? '') : normalizeMatchText(unitValue);
     const mirrors = await lockedMirrors(connection, current, keys);
     await assertFree(connection, keys, normalizedBill, normalizedUnit, mirrors.map(row => Number(row.id)));
     if (codeChanged) await assertCodeFree(connection, keys, codeValue, mirrors.map(row => Number(row.id)));

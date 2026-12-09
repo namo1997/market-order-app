@@ -11,6 +11,7 @@ import {
 } from './supplier.model.js';
 import { ensureWithdrawSourceMappingTable } from './withdraw-source-mapping.model.js';
 import { withDeadlockRetry } from '../utils/deadlock-retry.js';
+import { expectedArrival, supplierLeadMap } from './receiving-lead-time.js';
 
 export const ensureOrderTransferColumns = async () => {
   const columns = [
@@ -2223,7 +2224,8 @@ const autoReceivePendingItemsForNextDayOnce = async ({
   try {
     await connection.beginTransaction();
     const selectPending = confirmedReceiptFilter => connection.query(
-      `SELECT oi.id AS order_item_id, oi.quantity, o.order_date
+      `SELECT oi.id AS order_item_id, oi.quantity, o.order_date,
+              pg_auto.id AS product_group_id, p.supplier_master_id AS product_supplier_master_id
        FROM order_items oi
        JOIN orders o ON oi.order_id = o.id
        JOIN users u ON o.user_id = u.id
@@ -2296,6 +2298,17 @@ ${confirmedReceiptFilter}
       if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
       [rows] = await selectPending(''); // receiving-documents tables not deployed yet
     }
+    // Supplier lead time: an item is due on order_date + lead_days (same rule and shop key as the
+    // receiving queue). Auto-receive only after that day's cutoff, so a delivery arriving on its
+    // expected day can still be counted against the order. Lead 0/unknown = the order date (as before).
+    let leads = [];
+    try { [leads] = await connection.query('SELECT supplier_key, lead_days FROM receiving_supplier_leads'); }
+    catch (error) { if (error?.code !== 'ER_NO_SUCH_TABLE') throw error; }
+    const leadMap = supplierLeadMap(leads || []);
+    rows = rows.filter(row => {
+      const { due_date: dueDate } = expectedArrival(row, leadMap);
+      return !dueDate || dueDate <= cutoffDate;
+    });
 
     let updated = 0;
     for (const row of rows) {

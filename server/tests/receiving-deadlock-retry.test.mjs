@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import * as orderInput from '../src/utils/order-input.js';
 import * as receivingGroupSql from '../src/models/receiving-group-sql.js';
+import * as receivingLeadTime from '../src/models/receiving-lead-time.js';
 import { lockBalanceRow } from '../src/models/inventory-balance-lock.js';
 import * as deadlockRetry from '../src/utils/deadlock-retry.js';
 
@@ -156,6 +157,7 @@ async function receivingHarness({ deadlockAttempts = [1] } = {}) {
       getMappedSourceDepartmentByProductGroup: async () => null
     };
     if (specifier.endsWith('/withdraw-source-mapping.model.js')) return { ensureWithdrawSourceMappingTable: noop };
+    if (specifier.endsWith('/receiving-lead-time.js')) return receivingLeadTime;
   });
 
   const notifications = [];

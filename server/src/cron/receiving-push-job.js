@@ -4,12 +4,16 @@ import { createFcm } from '../services/receiving-fcm.js';
 import { createPushDispatcher } from '../services/receiving-push.js';
 import { ensurePushTables } from '../models/receiving-push-schema.js';
 import { getExpectedItems } from '../models/receiving-documents.model.js';
+import { closeSettledOverdueFollowups } from '../models/receiving-followups-store.js';
 
 export function initReceivingPushJob() {
   let busy = false;
   const dispatcher = createPushDispatcher({ db: pool, fcm: createFcm(),
     discoverOverdue: async () => {
       await getExpectedItems({ user: { role: 'super_admin', name: 'ระบบตามของ' } });
+      // B10: overdue reminders whose items were all received close themselves.
+      try { await closeSettledOverdueFollowups(pool); }
+      catch { console.warn('[receiving-followups] auto-close deferred'); }
       try { await discoverIssueFollowups(pool); }
       catch { console.warn('[receiving-issues] reminders deferred'); }
     } });

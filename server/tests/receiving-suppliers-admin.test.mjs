@@ -747,3 +747,28 @@ test('UI3 branch mapping: rejects duplicate shop/branch, missing/invalid branch 
   h.db.state.failBranchUnique = false;
   for (const role of ['user']) assert.equal((await h.call('/suppliers/sm:1/profile', { role, method: 'PUT', body: { branch_codes: [{ code: 'AP-X', branch_id: 1 }] } })).status, 403);
 });
+
+// B4: a learned code alias is keyed `#code:<code>` with an empty unit; editing it must keep that key.
+test('B4 editing a code-keyed alias keeps its #code key: product change neither becomes a text alias nor conflicts', async () => {
+  const db = createDb();
+  const base = { supplier_key: 'sm:1', unit_multiplier: '1.0000', last_unit_price: null, confirm_count: 2, is_active: 1,
+    updated_at: new Date('2026-10-18T05:00:00Z'), updated_by_user_id: null };
+  db.state.aliases.push({ ...base, id: 20, bill_text: 'ไข่เบอร์ 1', normalized_bill_text: '#code:5002', unit_text: '', normalized_unit_text: '',
+    product_id: 10, item_code: '5002' });
+  db.state.aliases.push({ ...base, id: 21, bill_text: 'ไข่เบอร์ 1', normalized_bill_text: ocr.normalizeMatchText('ไข่เบอร์ 1'), unit_text: '',
+    normalized_unit_text: '', product_id: 11, item_code: null });
+  const h = await api(db);
+  const put = body => h.call('/suppliers/sm:1/aliases/20', { role: 'accounting', method: 'PUT', body });
+  const moved = await put({ product_id: 11 });
+  assert.equal(moved.status, 200, moved.text);
+  const row = () => db.state.aliases.find(alias => alias.id === 20);
+  assert.deepEqual([row().normalized_bill_text, row().normalized_unit_text, row().product_id, row().item_code], ['#code:5002', '', 11, '5002']);
+  assert.equal(db.state.aliases.find(alias => alias.id === 21).normalized_bill_text, ocr.normalizeMatchText('ไข่เบอร์ 1'), 'text alias untouched');
+  // Display text edits keep the code key as well; a new code moves the key with it.
+  assert.equal((await put({ bill_text: 'ไข่ไก่เบอร์ 1' })).status, 200);
+  assert.equal(row().normalized_bill_text, '#code:5002');
+  assert.equal((await put({ item_code: 'syn-6001' })).status, 200);
+  assert.deepEqual([row().normalized_bill_text, row().item_code], ['#code:SYN-6001', 'SYN-6001']);
+  // Short codes are refused by the admin page too (B3).
+  assert.equal((await put({ item_code: '12' })).status, 422);
+});

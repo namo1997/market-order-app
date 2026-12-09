@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as queuePolicy from '../../src/models/receiving-queue-policy.js';
+import * as leadTime from '../../src/models/receiving-lead-time.js';
 import * as receivingValue from '../../src/utils/receiving-value.js';
 import * as bangkokDate from '../../src/utils/bangkok-date.js';
 import * as issuePolicy from '../../src/models/receiving-issues-policy.js';
@@ -56,7 +57,7 @@ export const makeJpegDataUrl = (width = 640, height = 480, extraPayloadBytes = 0
 };
 
 // Shared SQL fake and VM loader. Kept together as requested for R3-2.
-export async function createReceivingHarness({ logCalls = [], beforeModuleEvaluate = () => {}, testDate, queueLeads = [], saveQueueFollowup = async () => ({ created: true }), queryHook = () => {}, serializeTransactions = false, prepareCount = true, afterReceivingConfirm = async () => {}, sendReceivingNotification = async () => {} } = {}) {
+export async function createReceivingHarness({ logCalls = [], beforeModuleEvaluate = () => {}, testDate, queueLeads = [], saveQueueFollowup = async () => ({ created: true }), queryHook = () => {}, serializeTransactions = false, prepareCount = true, billImage = true, afterReceivingConfirm = async () => {}, sendReceivingNotification = async () => {} } = {}) {
   ocrService.resetOcrRateLimit();
   const today = testDate || bangkokDate.getBangkokDateKey();
   // Business clock for row timestamps (created/confirmed/voided/counted). With testDate pinned they land on
@@ -79,6 +80,7 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
     failOnAliasLookupAfterClaim: false,
     simulateMissingTables: false,
     delayBeforeDocInsertMs: 0,
+    twinPairs: [],
     users: [{id:12,department_id:10,is_active:true},{id:22,department_id:20,is_active:true},{id:32,department_id:30,is_active:true}],
     orders: [],
     mirrors: [],
@@ -311,7 +313,8 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
         && state.documents.find(d => d.id === l.document_id)?.status === 'confirmed'));
       if (q.includes('AND d.branch_id = ?')) rows = rows.filter(oi => oi.branch_id === params[1]);
       else if (q.includes('AND o.user_id = ?')) rows = rows.filter(oi => oi.user_id === params[1]);
-      return [rows.map(oi => ({order_item_id: oi.id, quantity:oi.quantity, order_date:oi.order_date}))];
+      return [rows.map(oi => ({order_item_id: oi.id, quantity:oi.quantity, order_date:oi.order_date,
+        product_group_id: oi.product_group_id ?? null, product_supplier_master_id: oi.product_supplier_master_id ?? null}))];
     }
     if (q.startsWith('SELECT id FROM users WHERE department_id = ?')) return [state.users.filter(u => u.department_id === Number(params[0]) && u.is_active).sort((a,b) => Number(b.id === Number(params[1])) - Number(a.id === Number(params[1])) || a.id-b.id).slice(0,1)];
     if (q.startsWith('INSERT INTO orders (order_number, user_id')) {
@@ -399,10 +402,16 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
     }
     if (q.startsWith('SELECT pg.id, pg.name FROM product_groups')) {
       const id = Number(params[0]);
-      return [[3, 4].includes(id) ? [{ id, name: id === 4 ? 'สโตร์กลางสันกำแพง' : 'ตลาดสดสันกำแพง' }] : []];
+      // 12 = split catch-all group (config/receiving-split-suppliers.js) used by split-shop tests.
+      return [[3, 4, 12].includes(id) ? [{ id, name: id === 4 ? 'สโตร์กลางสันกำแพง' : id === 12 ? 'ซัพอื่นๆ (ครัวสันกำแพง)' : 'ตลาดสดสันกำแพง' }] : []];
     }
     if (q.startsWith('SELECT sm.id, sm.name FROM supplier_masters')) {
       return [Number(params[0]) === 8 ? [{ id: 8, name: 'บจก. ซัพพลายเออร์หลัก' }] : []];
+    }
+    if (q.startsWith('SELECT p.id FROM products p WHERE p.supplier_master_id = ?')) {
+      const [master, group] = params.map(Number);
+      return [state.products.filter(p => Number(p.supplier_master_id) === master && (Number(p.product_group_id) === group
+        || state.orderItems.some(oi => oi.product_id === p.id && Number(oi.source_product_group_id) === group))).slice(0, 1).map(p => ({ id: p.id }))];
     }
     if (q.startsWith('SELECT name FROM product_groups WHERE id = ?')) {
       const pgId = Number(params[0]);
@@ -537,6 +546,18 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
     }
 
     if (q === 'SELECT supplier_key, lead_days FROM receiving_supplier_leads') return [structuredClone(queueLeads)];
+    if (q.startsWith("SELECT MAX(id) AS id FROM receiving_document_audits WHERE document_id = ? AND action = 'blind_count'")) {
+      const ids = state.audits.filter(a => a.document_id === Number(params[0]) && a.action === 'blind_count').map(a => a.id);
+      return [[{ id: ids.length ? Math.max(...ids) : null }]];
+    }
+    if (q.startsWith('SELECT DISTINCT rdl.order_item_id FROM receiving_document_lines rdl JOIN receiving_documents rd')) {
+      const [docId, countAuditId, ...items] = params.map(Number);
+      return [[...new Set(state.lines.filter(l => items.includes(Number(l.order_item_id)) && l.document_id !== docId
+        && l.applied_order_received_quantity != null
+        && state.documents.some(d => d.id === l.document_id && d.status === 'confirmed')
+        && state.audits.some(a => a.document_id === l.document_id && a.action === 'confirm' && a.id > countAuditId))
+        .map(l => Number(l.order_item_id)))].map(order_item_id => ({ order_item_id }))];
+    }
 
     if (q.startsWith('SELECT SUM(history.quantity_received) AS last_quantity')) {
       const [branch, receivingScope, dept, supplier, group, name, product, unit, except] = params;
@@ -614,32 +635,37 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
       return [rows];
     }
 
-    // Duplicate bill check with branch_id and supplier filter (ข้อ 13)
+    // Same-shop twins (supplier master + product group with the same name), as the admin resolves them.
+    if (q.startsWith('SELECT sm.id AS master_id, pg.id AS group_id FROM supplier_masters sm JOIN product_groups pg')) {
+      assert.match(q, /COLLATE utf8mb4_unicode_ci/);
+      return [structuredClone(state.twinPairs)];
+    }
+    // Duplicate bill check with branch_id and supplier filter (ข้อ 13, B9)
     if (q.startsWith('SELECT id FROM receiving_documents WHERE id <> ? AND branch_id = ? AND status <> \'void\'')) {
-      const [excludeId, branchId, docRef, total, supplierParam] = params;
+      const [excludeId, branchId, docRef, ...rest] = params;
+      const byTotal = q.includes('ABS(COALESCE(total, 0) - ?)');
+      const [amountOrDate, windowDays] = byTotal ? [rest.shift()] : [rest.shift(), rest.shift()];
+      const dayMs = 86400000;
       const dup = state.documents.find((d) => {
         if (
           d.id === Number(excludeId) ||
           d.branch_id !== Number(branchId) ||
           d.status === 'void' ||
-          String(d.doc_ref || '').trim() !== String(docRef || '').trim() ||
-          Math.abs(Number(d.total || 0) - Number(total)) >= 0.01
+          String(d.doc_ref || '').trim() !== String(docRef || '').trim()
         ) {
           return false;
         }
-        if (q.includes('AND supplier_master_id = ?')) {
-          return Number(d.supplier_master_id) === Number(supplierParam);
-        }
-        if (q.includes('AND product_group_id = ?')) {
-          return Number(d.product_group_id) === Number(supplierParam);
-        }
+        if (byTotal && Math.abs(Number(d.total || 0) - Number(amountOrDate)) >= 0.01) return false;
+        if (!byTotal && Math.abs(Date.parse(String(d.delivery_date).slice(0, 10)) - Date.parse(amountOrDate)) / dayMs > Number(windowDays)) return false;
         if (q.includes('LOWER(TRIM(supplier_name_text))')) {
           return (
             String(d.supplier_name_text || '').trim().toLowerCase() ===
-            String(supplierParam || '').trim().toLowerCase()
+            String(rest[0] || '').trim().toLowerCase()
           );
         }
-        return false;
+        const masterCount = (q.match(/supplier_master_id IN \(([^)]*)\)/)?.[1].match(/\?/g) || []).length;
+        const masters = rest.slice(0, masterCount).map(Number), groups = rest.slice(masterCount).map(Number);
+        return masters.includes(Number(d.supplier_master_id)) || groups.includes(Number(d.product_group_id));
       });
       return [dup ? [{ id: dup.id }] : []];
     }
@@ -772,7 +798,7 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
     }
 
     // Atomic OCR claim lock with 2-minute stale pending recovery (ข้อ 2, ข้อ 5, R2-3)
-    if (q.startsWith('UPDATE receiving_documents SET ocr_status = \'pending\', ocr_attempt_count =')) {
+    if (q.startsWith('UPDATE receiving_documents SET ocr_status = \'pending\', ocr_last_requested_at = NOW()')) {
       const doc = state.documents.find((d) => d.id === Number(params[0]));
       if (!doc || doc.status !== 'draft') {
         return [{ affectedRows: 0 }];
@@ -784,9 +810,14 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
         }
       }
       doc.ocr_status = 'pending';
-      doc.ocr_attempt_count = Number(doc.ocr_attempt_count || 0) + 1;
       doc.ocr_last_requested_at = new Date().toISOString();
       return [{ affectedRows: 1 }];
+    }
+    // B7: one attempt per read the provider answered.
+    if (q === 'UPDATE receiving_documents SET ocr_attempt_count = COALESCE(ocr_attempt_count, 0) + 1 WHERE id = ?') {
+      const doc = state.documents.find((d) => d.id === Number(params[0]));
+      if (doc) doc.ocr_attempt_count = Number(doc.ocr_attempt_count || 0) + 1;
+      return [{ affectedRows: doc ? 1 : 0 }];
     }
 
     if (q.startsWith('UPDATE receiving_documents SET ocr_status = \'failed\'')) {
@@ -1757,6 +1788,7 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
       if (specifier.endsWith('/receiving-branch-ocr.js')) return synthetic(branchOcr);
       if (specifier.endsWith('/receiving-branch-policy.js')) return synthetic(branchPolicy);
       if (specifier.endsWith('/receiving-queue-policy.js')) return synthetic(queuePolicy);
+      if (specifier.endsWith('/receiving-lead-time.js')) return synthetic(leadTime);
       if (specifier.endsWith('/receiving-value.js')) return synthetic(receivingValue);
       if (specifier.endsWith('/receiving-issues-schema.js')) return synthetic({ ensureIssueTables: async () => {} });
       if (specifier.endsWith('/receiving-queue-schema.js')) return synthetic({ ensureQueueTables: async () => {} });
@@ -1880,6 +1912,13 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
         const undecided = grouped.filter(line => !line.review_decision);
         if (undecided.length) await invoke('updateDocument', { user, params, body: { lines: undecided.map(line => ({ id: line.id, review_decision: 'accept', remember_alias: true })) } });
       }
+    }
+    // Legacy fixtures sign bill drafts without photographing the bill; confirm now requires a page
+    // (BILL_IMAGE_REQUIRED). Stand in a synthetic page unless the test opts out with billImage: false.
+    const billDoc = handlerName === 'addSignature' ? state.documents.find(row => row.id === Number(params.id)) : null;
+    if (billImage && handlerName === 'addSignature' && billDoc?.kind === 'bill' && billDoc.status === 'draft' && !state.images.some(image => image.document_id === billDoc.id)) {
+      state.images.push({ id: state.nextImageId++, document_id: billDoc.id, page_no: 1, mime_type: 'image/jpeg', width: 640, height: 480,
+        size_bytes: 3, sha256: `synthetic-${billDoc.id}`, image_data: Buffer.from('jpg'), created_at: clockNow().toISOString() });
     }
     if (prepareCount && handlerName === 'updateDocument' && Array.isArray(body.lines)) body = { ...body, lines: body.lines.map(line => line && typeof line === 'object' ? { ...line, remember_alias: line.remember_alias ?? state.lines.find(row => row.id === Number(line.id))?.remember_alias ?? true, review_decision: line.review_decision ?? 'accept' } : line) };
     await controllerMod.namespace[handlerName](

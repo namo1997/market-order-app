@@ -13,6 +13,8 @@ export function numberError(value, key) {
   try {
     const places = key === 'unit_price' ? 6 : 2;
     const amount = scaledInteger(value, places);
+    // Quantities are stored to 2 places: a third decimal is shown on the field, never rounded silently.
+    if (key.startsWith('quantity_') && /\.\d{3,}$/.test(String(value).trim())) return 'ทศนิยมได้ 2 ตำแหน่ง';
     const limit = key.startsWith('quantity_') ? 9999999999n : key === 'unit_price' ? 999999999999n : key === 'amount' ? 99999999999n : 99999999999999n;
     return amount > limit ? 'ตัวเลขสูงเกินกำหนด' : '';
   } catch (error) { return error.message; }

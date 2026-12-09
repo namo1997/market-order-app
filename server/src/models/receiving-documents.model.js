@@ -3,7 +3,7 @@ import { receivingScope, aggregateBranchQueue, initialBranchAmounts } from './re
 import { resolveReceivingSupplier } from './receiving-supplier-catalog.js';
 import pool from '../config/database.js';
 import { findReceivingDraft } from './receiving-draft-reuse.js';
-import { groupQueue, lookbackDays, withReceiptSummary } from './receiving-queue-policy.js';
+import { groupQueue, lookbackDays, queueSupplierKey, withReceiptSummary } from './receiving-queue-policy.js';
 import { ensureQueueTables } from './receiving-queue-schema.js';
 import { saveFollowup } from './receiving-followups-store.js';
 import { getBangkokDateKey, isDateKey, addDaysToDateKey } from '../utils/bangkok-date.js';
@@ -11,6 +11,7 @@ import { ensureOrderReceivingColumns } from './order.model.js';
 import { ensureReceivingDocumentsTables } from './receiving-documents-schema.js';
 import {
   RECEIVING_DOCUMENT_SELECT_COLUMNS,
+  assertDeliveryDateInRange,
   assertDocumentAccess,
   fetchExpectedOrderItemsFlat,
   isAdminUser,
@@ -138,6 +139,111 @@ export const getExpectedItems = async ({
   })) }));
 };
 
+// Order-linked draft lines (create, and a resumed draft before its count). Branch drafts carry the
+// remaining quantity and weights per department; department drafts the ordered quantity.
+const insertOrderLines = async (connection, { documentId, branchScope, expectedItems, firstLineNo }) => {
+  const createdLines = [];
+  const branchAmounts = branchScope ? initialBranchAmounts(expectedItems) : null;
+  let lineNo = firstLineNo;
+  for (const item of expectedItems) {
+    const qtyOrdered = branchScope ? Math.max(0, ((Math.round(Number(item.quantity_ordered || 0) * 100) - Math.round(Number(item.received_quantity || 0) * 100)) / 100)) : roundQty2(item.quantity_ordered) ?? 0;
+    const unitPrice = toFiniteNumberOrNull(item.actual_price ?? item.requested_price);
+    const amount = branchScope ? branchAmounts.get(Number(item.order_item_id)) :
+      unitPrice !== null ? fromSatangInt(toSatangInt(qtyOrdered * unitPrice)) : null;
+
+    const [lineRes] = await connection.query(
+      `INSERT INTO receiving_document_lines (
+         document_id, line_no, bill_text, product_id, product_name,
+         order_item_id, unit, unit_text, unit_id, unit_multiplier,
+         quantity_billed, quantity_received, unit_price, base_unit_price, amount,
+         match_source, match_confidence, is_user_edited
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0000, ?, ?, ?, ?, ?, 'order', 1.0000, false)`,
+      [
+        documentId,
+        lineNo,
+        String(item.product_name || '').slice(0, 500),
+        Number(item.product_id),
+        String(item.product_name || '').slice(0, 255),
+        Number(item.order_item_id),
+        item.unit_name || null,
+        item.unit_name || null,
+        item.unit_id ? Number(item.unit_id) : null,
+        null,
+        qtyOrdered,
+        unitPrice,
+        unitPrice,
+        amount
+      ]
+    );
+
+    if (branchScope) await connection.query(
+      'UPDATE receiving_document_lines SET branch_weight = ?, branch_department_id = ?, branch_department_name = ? WHERE id = ?',
+      [item.quantity_ordered, item.department_id, item.department_name || '', lineRes.insertId]);
+    createdLines.push({
+      id: lineRes.insertId,
+      line_no: lineNo,
+      bill_text: String(item.product_name || ''),
+      product_id: Number(item.product_id),
+      product_name: String(item.product_name || ''),
+      order_item_id: Number(item.order_item_id),
+      unit_text: item.unit_name || null,
+      unit_id: item.unit_id ? Number(item.unit_id) : null,
+      unit_multiplier: 1,
+      quantity_billed: null,
+      quantity_received: qtyOrdered,
+      unit_price: unitPrice,
+      base_unit_price: unitPrice,
+      amount,
+      match_source: 'order',
+      match_confidence: 1
+    });
+    lineNo += 1;
+  }
+  return createdLines;
+};
+const assertSingleBranchShop = (branchScope, expectedItems, productGroupId) => {
+  if (!branchScope) return;
+  const suppliers = new Set(expectedItems.map(item => Number(item.product_group_id) || 0));
+  if (!expectedItems.length || suppliers.size !== 1 || (productGroupId && !suppliers.has(productGroupId))) {
+    throw createReceivingError('VALIDATION_FAILED', 'ใบรับทั้งสาขาต้องอ้างอิงรายการจากร้านเดียวกัน');
+  }
+};
+const cents = value => Math.round(Number(value || 0) * 100);
+
+// Resume of a draft that is still before its blind count: order items of this shop that became pending
+// after the draft was created (requested again in order_item_ids) are appended with the create insert
+// shape, so they are counted here instead of being auto-received at night or re-added as a no-order
+// ("RC-") line. Existing lines are never removed or changed; after the count the line set is final.
+// Request ids were already scope-checked by validateScopedOrderItemsForDocument.
+const appendPendingOrderLines = async (connection, documentId, { orderItemIds, branchScope, branchId, departmentId, productGroupId, scope }) => {
+  if (!orderItemIds.length) return;
+  const [docs] = await connection.query(`SELECT ${RECEIVING_DOCUMENT_SELECT_COLUMNS} FROM receiving_documents rd WHERE rd.id = ? FOR UPDATE`, [documentId]);
+  const doc = docs?.[0];
+  if (!doc || doc.status !== 'draft' || doc.counted_complete_at) return;
+  const [lines] = await connection.query('SELECT * FROM receiving_document_lines WHERE document_id = ? ORDER BY line_no ASC, id ASC FOR UPDATE', [documentId]);
+  const onDocument = new Set(lines.map(line => Number(line.order_item_id)).filter(id => id > 0));
+  const requested = orderItemIds.filter(id => !onDocument.has(id));
+  if (!requested.length) return;
+  const scopeFilter = { branchId, departmentId: branchScope ? null : departmentId };
+  const pending = (await fetchExpectedOrderItemsFlat(connection, { ...scopeFilter, orderItemIds: requested }))
+    .filter(item => cents(item.quantity_ordered) > cents(item.received_quantity));
+  if (!pending.length) return;
+  if (lines.length + pending.length > MAX_OCR_LINES) {
+    throw createReceivingError('VALIDATION_FAILED', `จำนวนรายการเกินกำหนด (สูงสุด ${MAX_OCR_LINES} รายการ)`);
+  }
+  if (branchScope) {
+    const linked = [...onDocument];
+    const current = linked.length ? await fetchExpectedOrderItemsFlat(connection, { ...scopeFilter, orderItemIds: linked }) : [];
+    assertSingleBranchShop(true, [...current, ...pending], productGroupId);
+  }
+  const firstLineNo = lines.reduce((max, line) => Math.max(max, Number(line.line_no) || 0), 0) + 1;
+  await insertOrderLines(connection, { documentId, branchScope, expectedItems: pending, firstLineNo });
+  const [allLines] = await connection.query('SELECT * FROM receiving_document_lines WHERE document_id = ? ORDER BY line_no ASC, id ASC', [documentId]);
+  await recalculateAndPersistWarnings(connection, { ...doc, department_id: branchScope ? null : doc.department_id }, allLines);
+  await recordAuditLog(connection, { documentId, action: 'resume_add_lines', actorUserId: scope.userId, actorName: scope.userName,
+    details: { order_item_ids: pending.map(item => Number(item.order_item_id)) } });
+};
+
 // 2. POST / (Create draft receiving document, idempotent by client_uuid)
 export const createReceivingDocument = async ({ user, body = {} } = {}) => {
   await ensureReceivingDocumentsTables();
@@ -205,6 +311,8 @@ export const createReceivingDocument = async ({ user, body = {} } = {}) => {
     const doc = await loadDocumentBundleById(pool, existingRows[0].id, { includeLines: true });
     return { document: doc, created: false };
   }
+  // After the idempotent client_uuid replay, so an offline retry still gets its existing document.
+  assertDeliveryDateInRange(deliveryDate);
 
   const supplierMasterId = validatePositiveIntOrNull(body.supplier_master_id, 'supplier_master_id');
   const productGroupId = validatePositiveIntOrNull(body.product_group_id, 'product_group_id');
@@ -245,10 +353,30 @@ export const createReceivingDocument = async ({ user, body = {} } = {}) => {
   }
 
   if (!orderItemIds.length && (supplierMasterId || productGroupId)) {
-    if (supplierMasterId && productGroupId) throw createReceivingError('VALIDATION_FAILED', 'กรุณาเลือกร้านจากทะเบียนเดียว');
-    const supplier = await resolveReceivingSupplier({ user, supplierKey: supplierMasterId ? `sm:${supplierMasterId}` : `pg:${productGroupId}`,
-      filters: { branch_id: targetBranchId, department_id: targetDepartmentId } });
-    supplierNameText = String(supplier.name).trim().slice(0, 255);
+    const filters = { branch_id: targetBranchId, department_id: targetDepartmentId };
+    if (supplierMasterId && productGroupId) {
+      // "รับสินค้าเพิ่มจากร้านนี้" on a split catch-all shop (`pg:<group>:sm:<supplier>`, same key as the
+      // queue) with nothing pending. Only a split group paired with a supplier that supplies products of
+      // that group (products.supplier_master_id, as the queue splits) is a shop; other pairs stay rejected.
+      const splitKey = `pg:${productGroupId}:sm:${supplierMasterId}`;
+      if (queueSupplierKey({ product_group_id: productGroupId, product_supplier_master_id: supplierMasterId }) !== splitKey) {
+        throw createReceivingError('VALIDATION_FAILED', 'กรุณาเลือกร้านจากทะเบียนเดียว');
+      }
+      await resolveReceivingSupplier({ user, supplierKey: `pg:${productGroupId}`, filters });
+      const supplier = await resolveReceivingSupplier({ user, supplierKey: `sm:${supplierMasterId}`, filters });
+      const [supplied] = await pool.query(
+        `SELECT p.id FROM products p
+         WHERE p.supplier_master_id = ?
+           AND (p.product_group_id = ?
+             OR EXISTS (SELECT 1 FROM product_group_links gl WHERE gl.product_id = p.id AND gl.product_group_id = ?)
+             OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.product_id = p.id AND oi.source_product_group_id = ?))
+         LIMIT 1`, [supplierMasterId, productGroupId, productGroupId, productGroupId]);
+      if (!supplied?.length) throw createReceivingError('VALIDATION_FAILED', 'กรุณาเลือกร้านจากทะเบียนเดียว');
+      supplierNameText = String(supplier.name).trim().slice(0, 255);
+    } else {
+      const supplier = await resolveReceivingSupplier({ user, supplierKey: supplierMasterId ? `sm:${supplierMasterId}` : `pg:${productGroupId}`, filters });
+      supplierNameText = String(supplier.name).trim().slice(0, 255);
+    }
   }
   if (branchScope && orderItemIds.length === 0) throw createReceivingError('VALIDATION_FAILED', 'ใบรับทั้งสาขาต้องเลือกรายการใบสั่งซื้อ');
   const connection = await pool.getConnection();
@@ -268,6 +396,8 @@ export const createReceivingDocument = async ({ user, body = {} } = {}) => {
         branchScope, deliveryDate, productGroupId, supplierMasterId, supplierNameText });
       if (existing) {
         assertDocumentAccess(scope, existing);
+        await appendPendingOrderLines(connection, Number(existing.id), { orderItemIds, branchScope,
+          branchId: targetBranchId, departmentId: targetDepartmentId, productGroupId, scope });
         await connection.commit();
         return { document: await loadDocumentBundleById(pool, existing.id, { includeLines: true }), created: false };
       }
@@ -303,69 +433,8 @@ export const createReceivingDocument = async ({ user, body = {} } = {}) => {
         departmentId: branchScope ? null : targetDepartmentId,
         orderItemIds
       });
-
-      if (branchScope) {
-        const suppliers = new Set(expectedItems.map(item => Number(item.product_group_id) || 0));
-        if (!expectedItems.length || suppliers.size !== 1 || (productGroupId && !suppliers.has(productGroupId))) {
-          throw createReceivingError('VALIDATION_FAILED', 'ใบรับทั้งสาขาต้องอ้างอิงรายการจากร้านเดียวกัน');
-        }
-      }
-      const branchAmounts = branchScope ? initialBranchAmounts(expectedItems) : null;
-      let lineNo = 1;
-      for (const item of expectedItems) {
-        const qtyOrdered = branchScope ? Math.max(0, ((Math.round(Number(item.quantity_ordered || 0) * 100) - Math.round(Number(item.received_quantity || 0) * 100)) / 100)) : roundQty2(item.quantity_ordered) ?? 0;
-        const unitPrice = toFiniteNumberOrNull(item.actual_price ?? item.requested_price);
-        const amount = branchScope ? branchAmounts.get(Number(item.order_item_id)) :
-          unitPrice !== null ? fromSatangInt(toSatangInt(qtyOrdered * unitPrice)) : null;
-
-        const [lineRes] = await connection.query(
-          `INSERT INTO receiving_document_lines (
-             document_id, line_no, bill_text, product_id, product_name,
-             order_item_id, unit, unit_text, unit_id, unit_multiplier,
-             quantity_billed, quantity_received, unit_price, base_unit_price, amount,
-             match_source, match_confidence, is_user_edited
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0000, ?, ?, ?, ?, ?, 'order', 1.0000, false)`,
-          [
-            documentId,
-            lineNo,
-            String(item.product_name || '').slice(0, 500),
-            Number(item.product_id),
-            String(item.product_name || '').slice(0, 255),
-            Number(item.order_item_id),
-            item.unit_name || null,
-            item.unit_name || null,
-            item.unit_id ? Number(item.unit_id) : null,
-            null,
-            qtyOrdered,
-            unitPrice,
-            unitPrice,
-            amount
-          ]
-        );
-
-        if (branchScope) await connection.query(
-          'UPDATE receiving_document_lines SET branch_weight = ?, branch_department_id = ?, branch_department_name = ? WHERE id = ?',
-          [item.quantity_ordered, item.department_id, item.department_name || '', lineRes.insertId]);
-        createdLines.push({
-          id: lineRes.insertId,
-          line_no: lineNo,
-          bill_text: String(item.product_name || ''),
-          product_id: Number(item.product_id),
-          product_name: String(item.product_name || ''),
-          order_item_id: Number(item.order_item_id),
-          unit_text: item.unit_name || null,
-          unit_id: item.unit_id ? Number(item.unit_id) : null,
-          unit_multiplier: 1,
-          quantity_billed: null,
-          quantity_received: qtyOrdered,
-          unit_price: unitPrice,
-          base_unit_price: unitPrice,
-          amount,
-          match_source: 'order',
-          match_confidence: 1
-        });
-        lineNo += 1;
-      }
+      assertSingleBranchShop(branchScope, expectedItems, productGroupId);
+      createdLines.push(...await insertOrderLines(connection, { documentId, branchScope, expectedItems, firstLineNo: 1 }));
     }
 
     await recalculateAndPersistWarnings(

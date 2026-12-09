@@ -92,13 +92,13 @@ test('#5 void role policy includes accounting day 7, rejects day 8/future, owner
   assert.equal(mayVoid(args), true);
   assert.equal(mayVoid({ ...args, referenceDay: '2026-10-12' }), false);
   assert.equal(mayVoid({ ...args, referenceDay: '2026-10-21' }), false);
-  assert.equal(mayVoid({ ...args, role: 'accountant' }), false);
+  assert.equal(mayVoid({ ...args, role: 'accountant' }), true, 'accountant is the same accounting role (A5 2026-12-09)');
   assert.equal(mayVoid({ ...args, role: 'user', isOwner: true }), false);
   assert.equal(mayVoid({ ...args, role: 'user', isOwner: true, referenceDay: date }), true);
   assert.equal(mayVoid({ ...args, isAdmin: true, referenceDay: '2020-01-01' }), true);
 });
-test('#5 accounting void day 7 restores stock and audits; day 8 or other branch cannot write', async () => {
-  for (const [day, actor, code] of [['2026-10-13',{ ...user, id: 13, role:'accounting' },200],['2026-10-12',{ ...user, role:'accounting' },403],['2026-10-13',{ ...user, branch_id:2, department_id:20, role:'accounting' },403]]) {
+test('#5 accounting void day 7 restores stock and audits; day 8 cannot write; accounting of another branch may void a confirmed receipt', async () => {
+  for (const [day, actor, code] of [['2026-10-13',{ ...user, id: 13, role:'accounting' },200],['2026-10-12',{ ...user, role:'accounting' },403],['2026-10-13',{ ...user, branch_id:2, department_id:20, role:'accounting' },200]]) {
     const h=await createReceivingHarness({testDate:date}); const id=await ready(h,'p-void');
     h.state.documents[0].confirmed_at=`${day}T05:00:00Z`;
     const before=settlementRows(h.state);

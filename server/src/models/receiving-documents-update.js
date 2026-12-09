@@ -8,6 +8,7 @@ import { ensureReceivingDocumentsTables } from './receiving-documents-schema.js'
 import {
   RECEIVING_DOCUMENT_SELECT_COLUMNS,
   assertBlindCountComplete,
+  assertDeliveryDateInRange,
   assertDocumentAccess,
   loadDocumentBundleById,
   recalculateAndPersistWarnings,
@@ -77,6 +78,13 @@ export const updateReceivingDocument = async ({ user, documentId, body = {} } = 
       await connection.commit();
       return loadDocumentBundleById(pool, docId, { includeLines: true });
     }
+    // The reverse under the same rule: a no-bill draft (tapped by mistake) becomes a bill again before the count.
+    if (!doc.counted_complete_at && body.kind === 'bill' && doc.kind === 'manual_receipt' && Object.keys(body).length === 1) {
+      await connection.query('UPDATE receiving_documents SET kind = ? WHERE id = ?', ['bill', docId]);
+      await recordAuditLog(connection, { documentId: docId, action: 'switch_to_bill', actorUserId: scope.userId, actorName: scope.userName, details: { from: 'manual_receipt', to: 'bill' } });
+      await connection.commit();
+      return loadDocumentBundleById(pool, docId, { includeLines: true });
+    }
 
     assertBlindCountComplete(doc);
 
@@ -103,6 +111,8 @@ export const updateReceivingDocument = async ({ user, documentId, body = {} } = 
     if (!nextDeliveryDate) {
       throw createReceivingError('VALIDATION_FAILED', 'วันที่รับของ (delivery_date) ไม่ถูกต้อง');
     }
+    // Only a changed date is range-checked, so re-saving an older draft's own date keeps working.
+    if (nextDeliveryDate !== toBangkokDateKey(doc.delivery_date)) assertDeliveryDateInRange(nextDeliveryDate);
 
     let nextDocDate = doc.doc_date ? toBangkokDateKey(doc.doc_date) : null;
     if (body.doc_date !== undefined) {

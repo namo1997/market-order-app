@@ -14,6 +14,7 @@ import {
   getOcrRateBucketCount,
   isSupportedImageBuffer,
   parseImageDataUrl,
+  refundOcrRateLimit,
   resetOcrRateLimit
 } from './receiving-ocr-rate-limit.js';
 
@@ -189,31 +190,22 @@ export const computeBaseUnitPrice = ({
   const price = toFiniteNumberOrNull(unitPrice);
   const amt = toFiniteNumberOrNull(amount);
   const qtyBilled = toFiniteNumberOrNull(quantityBilled);
-  const qtyRec = toFiniteNumberOrNull(quantityReceived);
   const mult = toFiniteNumberOrNull(unitMultiplier);
   const effectiveMultiplier = mult !== null && mult > 0 ? mult : 1;
+  // quantityReceived stays in the signature for callers but never prices a line (accounting B2):
+  // the base-unit price is a bill fact, so it matches reviewLedger and the AP export.
 
+  // Bill price / stored multiplier only. A pack size is never guessed from the count: received 10
+  // of a billed 5 at multiplier 1 is an over-receipt at the bill price, not a pack of 2.
   if (price !== null) {
-    if (effectiveMultiplier !== 1) {
-      return Math.round((price / effectiveMultiplier + Number.EPSILON) * 1000000) / 1000000;
-    }
-    if (
-      qtyBilled !== null &&
-      qtyBilled > 0 &&
-      qtyRec !== null &&
-      qtyRec > qtyBilled &&
-      Math.abs(qtyRec / qtyBilled - Math.round(qtyRec / qtyBilled)) < 0.0001
-    ) {
-      const inferredMult = Math.round(qtyRec / qtyBilled);
-      if (inferredMult >= 2 && amt !== null && Math.abs(qtyBilled * price - amt) <= 1) {
-        return Math.round((price / inferredMult + Number.EPSILON) * 1000000) / 1000000;
-      }
-    }
-    return Math.round((price + Number.EPSILON) * 1000000) / 1000000;
+    return Math.round((price / effectiveMultiplier + Number.EPSILON) * 1000000) / 1000000;
   }
 
-  if (amt !== null && qtyRec !== null && qtyRec > 0) {
-    return Math.round((amt / qtyRec + Number.EPSILON) * 1000000) / 1000000;
+  // Amount-only bill line: priced by the bill's own quantity (billed x multiplier), never by the
+  // received count, so a short receipt does not export the whole billed amount. No billed quantity
+  // means no known unit price (the ledger lists it as pending price).
+  if (amt !== null && qtyBilled !== null && qtyBilled > 0) {
+    return Math.round((amt / (qtyBilled * effectiveMultiplier) + Number.EPSILON) * 1000000) / 1000000;
   }
 
   return null;
@@ -231,12 +223,16 @@ export const normalizeMatchText = (value) =>
 
 // Supplier's own printed item/product code (not a tax id, phone or bank number). Short, alphanumeric,
 // compared case-insensitively. 9+ consecutive digits look like a phone/tax/bank number and are rejected.
+// A usable code has at least 3 characters and is not a bare 1-3 digit row number ("1", "12", "001"):
+// anything shorter is ignored for matching and never learned as a code alias (accounting B3).
+export const MIN_ITEM_CODE_LENGTH = 3;
 export const MAX_ITEM_CODE_LENGTH = 40;
 export const normalizeItemCode = (value) => {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) value = String(value);
   if (typeof value !== 'string') return null;
   const code = value.normalize('NFC').replace(/\s+/g, '').toUpperCase();
-  if (!code || code.length > MAX_ITEM_CODE_LENGTH) return null;
+  if (!code || code.length < MIN_ITEM_CODE_LENGTH || code.length > MAX_ITEM_CODE_LENGTH) return null;
+  if (/^\d{1,3}$/.test(code)) return null;
   if (!/^[A-Z0-9][A-Z0-9._\/-]*$/.test(code)) return null;
   if (/\d{9,}/.test(code.replace(/[-.\/_]/g, ''))) return null;
   return code;
@@ -571,9 +567,10 @@ export const normalizeOcrPayload = (raw = {}, modelName = null, { marketOrder = 
   let discount = statementReason ? null : clampHeaderMoney(source.discount);
   const vat = statementReason ? null : clampHeaderMoney(source.vat ?? source.tax);
   const total = statementReason ? null : clampHeaderMoney(source.total ?? source.grand_total ?? source.net_total);
-  // Printed discount rows only fill a missing header discount (never added on top of it).
+  // Printed discount rows only fill a missing or zero header discount (never added on top of a
+  // non-zero one; a differing non-zero header keeps the header and the total checks warn).
   const discountLinesSatang = discountLines.reduce((sum, line) => sum + (toSatangInt(line.amount) ?? 0), 0);
-  if (discount === null && discountLinesSatang > 0) discount = fromSatangInt(discountLinesSatang);
+  if ((discount === null || toSatangInt(discount) === 0) && discountLinesSatang > 0) discount = fromSatangInt(discountLinesSatang);
 
   let overallConfidence = clampConfidence(source.overall_confidence ?? source.confidence);
   if (overallConfidence === null) {
@@ -687,6 +684,7 @@ export {
   getOcrRateBucketCount,
   isSupportedImageBuffer,
   parseImageDataUrl,
+  refundOcrRateLimit,
   resetOcrRateLimit
 };
 

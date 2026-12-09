@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFcm } from '../src/services/receiving-fcm.js';
-import { currentPushUser, registerDevice, createPushDispatcher, tokenHash } from '../src/services/receiving-push.js';
+import { currentPushUser, registerDevice, createPushDispatcher, recipientKey, tokenHash } from '../src/services/receiving-push.js';
 import { PUSH_DDL, ensurePushTables } from '../src/models/receiving-push-schema.js';
 import { listFollowups, updateFollowup } from '../src/models/receiving-followups-store.js';
 
@@ -59,7 +59,7 @@ function dispatcherDb() {
       return [state.valid ? [{ id: 9 }] : []];
     }
     if (sql.startsWith('UPDATE receiving_push_deliveries SET state=?')) { state.rows.get(key).state = args[0]; return [{}]; }
-    if (sql.startsWith('DELETE')) { state.removed = true; return [{}]; }
+    if (sql.startsWith('DELETE')) { state.removed = true; state.jobs = state.jobs.filter(job => job.token_hash !== args[0]); return [{}]; }
     throw Error(`Unmocked SQL ${sql}`);
   } };
   return { db, state };
@@ -153,4 +153,26 @@ test('accounting inbox list/count/update are branch scoped; absent branch fails 
   await assert.rejects(updateFollowup(db, { user, id: 9, status: 'resolved' }), e => e.statusCode === 404);
   assert.equal(calls.length, 3);
   await assert.rejects(listFollowups(db, { user: { ...user, branch_id: null } }), e => e.statusCode === 403);
+});
+
+// B10: deliveries are deduplicated per follow-up and recipient user, so an FCM token rotation does not
+// re-push follow-ups that user already received (no schema change: the token_hash column holds the user key).
+test('push dedupe survives token rotation: one delivery per follow-up and user', async () => {
+  const { db, state } = dispatcherDb(); let sends = 0;
+  const fcm = { configured: () => true, send: async () => { sends++; return { sent: true }; } };
+  await createPushDispatcher({ db, fcm }).tick();
+  assert.equal(sends, 1);
+  assert.deepEqual([...state.rows.keys()], [`9:${recipientKey(7)}`]);
+  assert.equal(recipientKey(7), tokenHash('user:7'));
+  const rotated = token + '-rotated';
+  state.jobs = [{ ...state.jobs[0], token: rotated, token_hash: tokenHash(rotated) }];
+  for (let i = 0; i < 3; i++) await createPushDispatcher({ db, fcm }).tick();
+  assert.equal(sends, 1, 'the new token of the same user is not pushed the same follow-up again');
+  const jobSql = state.queries.find(q => q.sql.startsWith('SELECT f.id,f.branch_id')).sql;
+  assert.match(jobSql, /x\.token_hash=SHA2\(CONCAT\('user:', p\.user_id\), 256\)/);
+  assert.match(jobSql, /legacy\.token_hash=p\.token_hash AND legacy\.state IN \('sent','failed'\)/, 'rows written per device before this change still count');
+  // A different user on the same follow-up is a separate delivery.
+  state.jobs = [{ ...state.jobs[0], user_id: 8 }];
+  await createPushDispatcher({ db, fcm }).tick();
+  assert.equal(sends, 2);
 });

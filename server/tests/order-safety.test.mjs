@@ -1,5 +1,6 @@
 import { lockBalanceRow } from '../src/models/inventory-balance-lock.js';
 import * as receivingGroupSql from '../src/models/receiving-group-sql.js';
+import * as receivingLeadTime from '../src/models/receiving-lead-time.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -99,6 +100,7 @@ async function orderHarness(items = [row()], extra = {}) {
       getMappedSourceDepartmentByProductGroup: async () => null
     };
     if (specifier.endsWith('/withdraw-source-mapping.model.js')) return { ensureWithdrawSourceMappingTable: noop };
+    if (specifier.endsWith('/receiving-lead-time.js')) return receivingLeadTime;
   }, extra);
   return { model, state, queries };
 }

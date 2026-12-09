@@ -1,6 +1,6 @@
 import { scaledInteger, decimalString } from './receiving-utils.js';
 import { billedBaseQuantity } from '../../../../server/src/utils/receiving-value.js';
-import { lineErrors } from './receiving-validation.js';
+import { lineErrors, normalizeNumberEntry, numberError } from './receiving-validation.js';
 import { normalizeReceivingUnit } from './receiving-status.js';
 
 export function initialReviewStep(doc) {
@@ -11,6 +11,19 @@ export function initialReviewStep(doc) {
 export function validCount(value) {
   try { return /^\d+(?:\.\d{1,2})?$/.test(String(value ?? '').trim()) && scaledInteger(value) <= 9999999999n; }
   catch { return false; }
+}
+// A typed (non-empty) count the field rejects, e.g. three decimals. Empty is "not counted yet", not an error.
+export function countEntryError(value) {
+  const text = normalizeNumberEntry(String(value ?? '').trim());
+  return text ? numberError(text, 'quantity_received') : '';
+}
+// First count row whose typed value cannot be saved: the footer points at it instead of "N left to count".
+export function countProblem(lines, counts) {
+  for (const line of lines) {
+    const reason = countEntryError(counts[line.id]);
+    if (reason) return { line, id: `count-${line.id}`, reason };
+  }
+  return null;
 }
 export function billAlias(line, doc) {
   const raw = String(line.bill_text || '').trim();
@@ -51,7 +64,7 @@ export function orderDifference(line) {
 export function rowDecision(line, doc) {
   try {
   if (line.counted_quantity === null && !line._countConfirmed) return { kind: 'invalid', invalid: true, label: 'กรอกจำนวนหลังเปิดบิล', action: 'ตรวจข้อมูลก่อนรับ' };
-  if (!validCount(line.quantity_received)) return { kind: 'invalid', invalid: true, label: 'กรอกจำนวนรับให้ครบ', action: 'ตรวจข้อมูลก่อนรับ' };
+  if (!validCount(line.quantity_received)) return { kind: 'invalid', invalid: true, label: countEntryError(line.quantity_received) || 'กรอกจำนวนรับให้ครบ', action: 'ตรวจข้อมูลก่อนรับ' };
   if (doc?.kind === 'bill' && doc.ocr?.status !== 'done' && !line.bill_entered_manually && !line._billEntered) return { kind: 'waiting_bill', invalid: true, label: 'รออ่านบิล', action: 'อ่านบิลหรือกรอกจำนวนบิลก่อน' };
   const hasQuantity = line.quantity_billed != null && line.quantity_billed !== '';
   if ((!hasQuantity || scaledInteger(line.quantity_billed) === 0n) && scaledInteger(line.quantity_received) === 0n && scaledInteger(line.counted_quantity ?? 0) === 0n) return { kind: 'not_delivered', label: 'ไม่ได้มาส่ง', action: 'ไม่ได้มาส่ง · ค้างตามใบสั่ง (ตามของ)' };
@@ -65,7 +78,9 @@ export function rowDecision(line, doc) {
   if (unitMismatch) return { kind: 'wrong_product', label: 'ตรวจหน่วย', action: 'ยืนยันหน่วยและรับ' };
   if (delta < 0n) return { kind: 'short', label: 'ขาด (จากบิล)', action: `รับ ${qtyText(line.quantity_received)} ${line.unit_text || line.ordered_unit || 'หน่วย'} · แจ้งร้านขาด ${qtyText(decimalString(-delta))} ${line.unit_text || line.ordered_unit || 'หน่วย'}` };
   if (delta > 0n) return { kind: 'over', label: 'เกิน', action: `รับ ${qtyText(line.quantity_received)} เป็นของเกิน` };
-  const overOrder = line.quantity_ordered != null && line.quantity_ordered !== '' && counted > scaledInteger(line.quantity_ordered);
+  // A follow-up delivery is over the order when it exceeds what is still outstanding (ordered - previous receipts).
+  const partial = partialDelivery(line);
+  const overOrder = line.quantity_ordered != null && line.quantity_ordered !== '' && counted > (partial ? partial.remaining : scaledInteger(line.quantity_ordered));
   if (line.ordered_price != null && line.unit_price != null && line.unit_price !== '' && scaledInteger(line.ordered_price, 6) !== scaledInteger(line.unit_price, 6)) return { kind: 'price_review', label: `ตรง · ราคาไม่ตรง${overOrder ? ' · เกินใบสั่ง' : ''}`, action: overOrder ? `ยืนยันรับเกินใบสั่ง ${qtyText(line.quantity_received)} ${line.unit_text || line.ordered_unit || 'หน่วย'} และส่งตรวจราคา` : `รับ ${qtyText(line.quantity_received)} และส่งตรวจราคา` };
   if (overOrder) return { kind: 'over_order', label: 'ตรงบิล · เกินใบสั่ง', action: `ยืนยันรับเกินใบสั่ง ${qtyText(line.quantity_received)} ${line.unit_text || line.ordered_unit || 'หน่วย'}` };
   return { kind: 'accept', label: 'ตรง', action: `ยืนยันรับ ${qtyText(line.quantity_received)}` };

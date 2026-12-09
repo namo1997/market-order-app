@@ -1,7 +1,9 @@
 import * as model from '../models/receiving-documents.model.js';
 import { createReceivingError, ERROR_STATUS_BY_CODE } from '../services/receiving-ocr.service.js';
 
-const KNOWN_ERROR_CODES = new Set(Object.keys(ERROR_STATUS_BY_CODE));
+// Document-lifecycle codes carry their own status (createReceivingError third argument):
+// RECEIVING_ORDER_CHANGED 409 (confirm after another document received the order), BILL_IMAGE_REQUIRED 422.
+const KNOWN_ERROR_CODES = new Set([...Object.keys(ERROR_STATUS_BY_CODE), 'RECEIVING_ORDER_CHANGED', 'BILL_IMAGE_REQUIRED']);
 
 // แก้ข้อ 6, R2-5, R2-10, R2-11:
 // - แปลง JSON เสียจาก body-parser เป็น 422 VALIDATION_FAILED
