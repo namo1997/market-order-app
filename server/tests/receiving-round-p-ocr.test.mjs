@@ -109,11 +109,12 @@ test('#8 receiving product search validates context and uses bound literal searc
   for (const q of ['สินค้านอกใบสั่ง', 'P-77', '885123', 'QR-77', "x%' OR 1=1 --_"]) {
     const rows = await h.catalog.searchReceivingProducts({ user, filters: { q }, db });
     assert.equal(rows[0].id, 77); assert.equal(rows[0].unit_name, 'กก.');
-    const call = captured.at(-1);
+    const call = captured.findLast(item => item.sql.includes('p.qr_code LIKE ?'));
     for (const field of ['name', 'code', 'barcode', 'qr_code']) assert.ok(call.sql.includes(`p.${field} LIKE ?`));
     assert.equal(call.sql.includes(q), false);
     const pattern = `%${q.replace(/[!%_]/g, c => `!${c}`)}%`;
-    assert.deepEqual(Array.from(call.args), [pattern, pattern, pattern, pattern, 1]);
+    // branch scope, then the department twice for products this department stocks (2026-12-09).
+    assert.deepEqual(Array.from(call.args), [pattern, pattern, pattern, pattern, 1, user.department_id, user.department_id]);
     assert.doesNotMatch(call.sql, /gs.department_id/);
     assert.match(call.sql, /gs.branch_id = \?/);
     assert.match(call.sql, /p.is_active = true/);
@@ -128,7 +129,7 @@ test('#8 receiving product search validates context and uses bound literal searc
   assert.equal(ok.statusCode, 200); assert.equal(ok.headers['cache-control'], 'private, no-store');
   const admin = { ...user, role: 'admin' };
   await h.catalog.searchReceivingProducts({ user: admin, filters: { q: 'x', branch_id: 1, department_id: 30 }, db });
-  assert.equal(captured.at(-1).args.at(-1), 1);
+  assert.deepEqual(Array.from(captured.findLast(item => item.sql.includes('p.qr_code LIKE ?')).args).slice(-3), [1, 30, 30]);
 });
 
 test('#8 actual SELECT bypasses department only, filters foreign/inactive products, bounds results and treats SQL wildcards literally', async () => {
@@ -141,6 +142,9 @@ test('#8 actual SELECT bypasses department only, filters foreign/inactive produc
       CREATE TABLE products(id INTEGER, name TEXT, code TEXT, barcode TEXT, qr_code TEXT, unit_id INTEGER, product_group_id INTEGER, is_active INTEGER);
       CREATE TABLE product_group_links(product_id INTEGER, product_group_id INTEGER);
       CREATE TABLE product_group_scopes(product_group_id INTEGER, branch_id INTEGER, department_id INTEGER);
+      CREATE TABLE product_groups(id INTEGER, is_active INTEGER);
+      CREATE TABLE product_group_withdraw_sources(product_group_id INTEGER, source_department_id INTEGER);
+      INSERT INTO product_groups VALUES(3,1),(4,1);
       INSERT INTO departments VALUES(10,1),(30,1),(20,2);
       INSERT INTO units VALUES(2,'ถุง');
       INSERT INTO products VALUES(7,'น้ำแข็งกาแฟ','ICE-7','885001','QR-ICE',2,3,1),

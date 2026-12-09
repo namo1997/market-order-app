@@ -16,9 +16,10 @@ function catalogDb() {
     CREATE TABLE supplier_masters(id INTEGER, name TEXT, code TEXT, is_active INTEGER);
     CREATE TABLE product_groups(id INTEGER, name TEXT, code TEXT, is_active INTEGER);
     CREATE TABLE product_supplier_master_links(product_id INTEGER, supplier_master_id INTEGER);
-    CREATE TABLE products(id INTEGER, is_active INTEGER);
+    CREATE TABLE products(id INTEGER, is_active INTEGER, product_group_id INTEGER DEFAULT NULL);
     CREATE TABLE product_group_links(product_id INTEGER, product_group_id INTEGER);
     CREATE TABLE product_group_scopes(product_group_id INTEGER, branch_id INTEGER, department_id INTEGER);
+    CREATE TABLE product_group_withdraw_sources(product_group_id INTEGER, source_department_id INTEGER);
     INSERT INTO departments VALUES(10,1),(20,2);
     INSERT INTO supplier_masters VALUES(1,'ร้านน้ำแข็ง vic','SYN-SM-ICE-VIC',1);
     INSERT INTO product_groups VALUES(3,' ร้านน้ำแข็ง vic ','SYN-ICE-VIC',1),
@@ -54,7 +55,7 @@ test('N1 actual catalog SQL prefers visible master over duplicate legacy name, i
 test('N1 hidden/inactive master cannot suppress a visible legacy shop; foreign legacy code cannot reveal a master', async () => {
   const h = await createReceivingHarness(); const db = catalogDb();
   try {
-    db.db.exec(`INSERT INTO products VALUES(7,1); INSERT INTO product_supplier_master_links VALUES(7,1);
+    db.db.exec(`INSERT INTO products(id,is_active) VALUES(7,1); INSERT INTO product_supplier_master_links VALUES(7,1);
       INSERT INTO product_group_links VALUES(7,9); INSERT INTO product_group_scopes VALUES(9,2,20);`);
     let rows = plain(await h.catalog.searchReceivingSuppliers({ user, filters: { q: 'vic' }, db }));
     assert.ok(rows.some(r => r.supplier_key === 'pg:3')); assert.ok(!rows.some(r => r.supplier_master_id));

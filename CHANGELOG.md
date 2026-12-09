@@ -2,6 +2,15 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
+## 2026-12-09 — ระบบสต็อกเครื่องดื่ม: สโตร์รับซื้อเข้าตามบิล — สถานะ: **Local (branch `market/beverage-stock-20261209`) ยังไม่ขึ้น staging/Production**
+
+- เจ้าของตอบข้อกำหนดใหม่ 9 ธ.ค. 69 (ไม่ให้แก้ด้วยตั้งค่า scope บน Production): รับเข้าสโตร์ก่อนเสมอ, รายการเครื่องดื่มชุดเดียวทุกสาขา, รับตามบิลไม่ต้องมีใบสั่ง, ขนาดลังตั้งเองทีหลัง, บาร์สั่ง→สโตร์ส่ง, ตัดขายจาก POS, บาร์นับปิดร้านทุกวัน, รอบแรก น้ำอัดลม/โซดา/น้ำดื่ม เบียร์ เหล้า/โซจู/สปาย (ไม่รวมน้ำแข็ง)
+- โมดูลใหม่ `server/src/models/stock-source.model.js`: "สโตร์ต้นทาง" = แผนกใน `product_group_withdraw_sources` ของกลุ่มหลักหรือกลุ่มที่ผูกของสินค้า (กลุ่มต้อง active) + ตาราง `product_purchase_packs` (ขนาดบรรจุตอนซื้อ แยกจาก `product_pack_sizes` ของสติกเกอร์ผลิต)
+- แอปรับสินค้า: สโตร์ค้นเห็นสินค้าที่ตัวเองเป็นต้นทาง (`receiving-supplier-catalog.js`); ใบรับไม่มีใบสั่งของสโตร์บันทึกใต้กลุ่มที่สโตร์นั้นเป็นต้นทาง → `receive` เข้าสโตร์เสมอ ไม่กลายเป็นโอนจากสโตร์อีกสาขา (`receiving-manual-order.js`); บรรทัดมี `stock_purchase` (ไม่ถามเหตุผลนอกใบสั่ง) และ `pack` (นับเป็นลัง+เศษ `PackCountField.jsx`/`pack-count.js`) — ทั้งสองเป็นข้อมูลระดับตัวตนจึงผ่านการซ่อนตอนนับ blind
+- หน้า `/admin/settings/purchase-packs` "ขนาดลังตอนรับของ" (ผู้ดูแลเท่านั้น, API `GET/PUT /api/purchase-packs`) แสดงสินค้าที่เก็บในสโตร์ทุกกลุ่มที่มีแผนกต้นทาง ตั้ง 1 ลัง = N หน่วย เว้นว่าง = ไม่ใช้ลัง
+- นับปิดร้าน: บาร์/ร้านกาแฟนับด้วยหน้าเช็คสต็อกเดิม (blind) แล้ว cron ตัดขายกลางคืนลงยอดนับของวันนั้น+วันก่อนให้เองหลังตัดขายสำเร็จ (`close-count.model.js`, ไม่ลงซ้ำรายการที่ลงแล้ว, ล้มไม่กระทบสถานะตัดขาย) เฉพาะแผนกใน `system_settings.stock_close_count_department_ids` (ว่าง = ไม่ทำอะไร); หน้า `/inventory/close-variance` "ส่วนต่างนับปิดร้าน" แบบมือถือ (ผู้ดูแล)
+- สคริปต์ข้อมูล (dry-run เป็นค่าเริ่มต้น): `beverage-catalog-links.mjs` (ผูกเครื่องดื่มทุกตัวเข้ากลุ่ม 13+14 เพิ่ม 23 ลิงก์), `beverage-pos-recipes.mjs` + `data/beverage-pos-recipes.json` (สูตร POS ใหม่ 30 แก้ 2 รอเจ้าของ 3), `beverage-close-count-setup.mjs` (แม่แบบนับ + เปิดลงยอดอัตโนมัติ); ผล dry-run กับ Production SSD `reports/beverage-stock-20261209/`
+- เทสต์ใหม่ `server/tests/beverage-stock-source.test.mjs`, `server/tests/beverage-close-count.test.mjs`, `client/tests/close-count-variance.test.mjs`, `client/tests/receiving-pack-count.test.mjs`; ปรับเทสต์ที่ตรวจลำดับพารามิเตอร์ SQL เดิม (fix-m, fix-n, round-p-ocr, supplier-products harness, receiving-fake-db)
 ## 2026-12-09 — แก้บั๊กรับสินค้า (ระบบใหม่) 5 ข้อ — สถานะ: **Staging (deployment 3de1b61b จาก 9dd8faa4) · Production ยังไม่ขึ้น**
 
 - ที่มา: เจ้าของสั่ง "ค้นหาบั๊ก" หน้า `/receiving` แล้วสั่ง "แก้ 5 ข้อแรก"; ฐาน = `market/production-base` 6aebd6cf

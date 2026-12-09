@@ -19,7 +19,8 @@
 - Master data: `branches`, `departments`, `users`, `units`, `products`, `product_groups`, `supplier_masters`
 - สั่งซื้อประจำวัน: `orders`, `order_items`
 - เดินซื้อ/สินค้านอกใบสั่ง: ตารางกลุ่ม `purchase_walk_*`
-- คลัง: `inventory_transactions`, `inventory_balance`
+- คลัง: `inventory_transactions`, `inventory_balance`, `product_purchase_packs` (ขนาดลังตอนซื้อ 1 ลัง = N หน่วยฐาน, 2026-12-09)
+- สโตร์ต้นทางของสินค้า = `product_group_withdraw_sources.source_department_id` ของกลุ่มหลักหรือกลุ่มที่ผูก (`product_group_links`); นับปิดร้านลงยอดอัตโนมัติเฉพาะแผนกใน `system_settings.stock_close_count_department_ids`
 - เช็คสต็อก: `stock_checks`, `stock_templates`, `stock_categories`
 - PO คลัง: `purchase_orders`, `purchase_order_items`, `purchase_order_receipts`
 - PR/PO ทั่วไป: `general_purchase_orders`, `general_purchase_order_items`, `general_purchase_order_logs`

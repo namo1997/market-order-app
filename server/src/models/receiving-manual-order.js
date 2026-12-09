@@ -1,6 +1,7 @@
 import { createPurchaseWalkMirrorForManualReceiving } from './order.model.js';
 import { createReceivingError } from '../services/receiving-ocr.service.js';
 import { toBangkokDateKey } from '../utils/bangkok-date.js';
+import { resolveStockGroupForDepartment } from './stock-source.model.js';
 
 // The document row is locked by settlement. Its deterministic order number and
 // line links are committed together with inventory, so retries cannot add orders.
@@ -21,7 +22,12 @@ export async function createDocumentManualOrderItems(connection, doc, lines) {
   for (const line of unlinked) {
     const [products] = await connection.query('SELECT id, product_group_id FROM products WHERE id = ? LIMIT 1', [line.product_id]);
     if (!products.length) throw createReceivingError('VALIDATION_FAILED', 'ไม่พบสินค้าสำหรับบันทึกใบสั่ง');
-    const groupId = doc.product_group_id || products[0].product_group_id || null;
+    // 2026-12-09: a store receiving goods it stocks records them under the group it is the withdraw
+    // source of. Using the product's primary group could name the other branch's store as the source
+    // and turn this purchase into a transfer out of that store.
+    const stockGroupId = doc.product_group_id ? null
+      : await resolveStockGroupForDepartment(connection, { productId: line.product_id, departmentId: doc.department_id });
+    const groupId = doc.product_group_id || stockGroupId || products[0].product_group_id || null;
     if (!groupId) throw createReceivingError('VALIDATION_FAILED', 'กรุณากำหนดกลุ่มสินค้าเพื่อบันทึกรายการเดินซื้อ');
     const [item] = await connection.query(
       `INSERT INTO order_items (order_id, product_id, source_product_group_id, quantity, requested_price, notes)

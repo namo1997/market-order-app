@@ -22,7 +22,8 @@ async function loadSyncJob({ syncUsageToInventory, getSetting, setSetting, now }
   const deps = {
     'node-cron': { default: { schedule: (_pattern, fn) => { callbacks.push(fn); return { stop() {} }; } } },
     '../controllers/recipe.controller.js': { syncUsageToInventory },
-    '../models/settings.model.js': { getSetting, setSetting }
+    '../models/settings.model.js': { getSetting, setSetting },
+    '../models/close-count.model.js': { applyCloseCountsAfterSalesSync: async () => ({ department_ids: [], dates: [], results: [] }) }
   };
   await mod.link((specifier) => {
     assert.ok(Object.hasOwn(deps, specifier), `Unexpected dependency: ${specifier}`);
