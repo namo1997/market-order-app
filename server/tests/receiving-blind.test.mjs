@@ -207,6 +207,32 @@ test('scan-first: a bill draft switches to no-bill before the count with a kind-
   const counted = await count(); assert.equal(counted.statusCode, 200);
   assert.ok(h.state.lines.every(line => line.review_decision === 'missing_bill'));
 });
+test('no-bill tapped by mistake: a manual draft switches back to a bill before the count with a kind-only update', async () => {
+  const { h, params, count } = await setup();
+  assert.equal((await h.invoke('updateDocument', { user, params, body: { kind: 'manual_receipt' } })).statusCode, 200);
+  for (const body of [{ kind: 'bill', total: '10' }, { kind: 'bill', lines: [] }])
+    assert.equal((await h.invoke('updateDocument', { user, params, body })).statusCode, 409, JSON.stringify(body));
+  const before = structuredClone(h.state.lines);
+  const back = await h.invoke('updateDocument', { user, params, body: { kind: 'bill' } });
+  assert.equal(back.statusCode, 200, JSON.stringify(back.body));
+  assert.equal(back.body.data.kind, 'bill'); assert.equal(back.body.data.blind, true); assert.equal(back.body.data.counted_complete_at ?? null, null);
+  assert.deepEqual(h.state.lines, before);
+  assert.equal(h.state.audits.at(-1).action, 'switch_to_bill'); assert.deepEqual(h.state.audits.at(-1).details, { from: 'manual_receipt', to: 'bill' });
+  // Already a bill: refused. After the count neither direction is a kind-only switch.
+  assert.equal((await h.invoke('updateDocument', { user, params, body: { kind: 'bill' } })).statusCode, 409);
+  assert.equal((await count()).statusCode, 200);
+  h.state.documents[0].kind = 'manual_receipt';
+  await h.invoke('updateDocument', { user, params, body: { kind: 'bill' } });
+  assert.equal(h.state.audits.filter(audit => audit.action === 'switch_to_bill').length, 1, 'no kind-only switch after the count');
+});
+test('no-bill switch back needs document access and a draft', async () => {
+  const { h, params } = await setup();
+  h.state.documents[0].kind = 'manual_receipt';
+  assert.equal((await h.invoke('updateDocument', { user: { ...user, department_id: 30 }, params, body: { kind: 'bill' } })).statusCode, 403);
+  h.state.documents[0].status = 'confirmed';
+  assert.equal((await h.invoke('updateDocument', { user, params, body: { kind: 'bill' } })).statusCode, 409);
+  assert.equal(h.state.documents[0].kind, 'manual_receipt');
+});
 test('scan-first: the pre-count switch needs document access and a draft', async () => {
   const { h, params } = await setup();
   assert.equal((await h.invoke('updateDocument', { user: { ...user, department_id: 30 }, params, body: { kind: 'manual_receipt' } })).statusCode, 403);

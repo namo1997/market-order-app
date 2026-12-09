@@ -53,7 +53,8 @@ export async function startReceiving({ api, storage = pendingStorage, group, kin
     clearPending(key, storage);
   }
   // No-bill request on a draft that is still a blind bill: switch it (before the count).
-  if (kind === 'manual_receipt' && document.status === 'draft' && document.kind === 'bill' && !document.counted_complete_at) {
+  // A draft that already holds scanned pages opens as it is; staff choose no-bill inside if they mean it.
+  if (kind === 'manual_receipt' && document.status === 'draft' && document.kind === 'bill' && !document.counted_complete_at && !document.images?.length) {
     document = await api.update(document.id, { kind: 'manual_receipt' });
   }
   return { document, reused };

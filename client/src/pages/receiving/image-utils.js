@@ -5,6 +5,9 @@ export const MAX_SOURCE_BYTES = 25 * 1024 * 1024;
 export const MAX_PAGES = 10;
 export const MAX_TOTAL_BYTES = 15 * 1024 * 1024;
 
+// A page marked unclear waits for "ถ่ายใหม่" or "ใช้ภาพนี้" before any automatic upload (scan-first included).
+export const qualityUnresolved = pending => pending.some(page => page.quality?.warnings.length && !page.qualityAccepted);
+
 export function assignPageNumbers(saved, pending) {
   let highest = Math.max(0, ...saved.map((page) => page.page_no), ...pending.map((page) => page.pageNo || 0));
   const pages = pending.map((page) => ({ ...page, pageNo: page.pageNo || ++highest }));

@@ -38,6 +38,8 @@ export const canVoid = (doc, user, date = new Date()) => {
     || (Number(doc.receiver_user_id) === Number(user?.id) && days === 0));
 };
 
+export const isOrderChanged = failure => failure?.response?.data?.code === 'RECEIVING_ORDER_CHANGED';
+
 export function errorText(error) {
   if (!error.response) return 'การเชื่อมต่อขัดข้อง ยังไม่ทราบผลการส่ง กรุณาตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง';
   const code = error.response.data?.code;
@@ -51,7 +53,10 @@ export function errorText(error) {
     SIGNATURE_REQUIRED: 'กรุณาเซ็นชื่อผู้รับก่อนยืนยัน',
     IMAGE_TOO_LARGE: 'รูปมีขนาดเกิน 3 MB กรุณาเลือกรูปใหม่',
     VALIDATION_FAILED: 'ข้อมูลยังไม่ถูกต้อง ตรวจจำนวน ราคา สินค้า และวันที่อีกครั้ง',
+    RECEIVING_ORDER_CHANGED: 'ใบสั่งนี้มีการรับของจากใบอื่นหลังนับ · โหลดใบใหม่แล้วตรวจอีกครั้ง',
   };
+  // The server words this one for the situation (which order changed); show it as sent.
+  if (code === 'RECEIVING_ORDER_CHANGED') return error.response.data?.message || messages.RECEIVING_ORDER_CHANGED;
   return messages[code] || ({ 401: 'กรุณาเข้าสู่ระบบใหม่', 429: messages.RATE_LIMITED,
     409: messages.NOT_DRAFT, 503: 'ระบบยังไม่พร้อม กรุณาลองใหม่ภายหลัง' })[error.response.status]
     || 'ส่งข้อมูลไม่สำเร็จ กรุณาตรวจข้อมูลแล้วลองใหม่';

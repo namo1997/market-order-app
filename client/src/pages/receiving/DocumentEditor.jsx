@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { receivingDocumentsAPI as api } from '../../api/receiving-documents';
-import { errorText, documentBody, canVoid, warningText, thaiUnit } from './receiving-utils';
+import { errorText, documentBody, canVoid, warningText, thaiUnit, isOrderChanged } from './receiving-utils';
 import { ReceivingIllustration } from './ReceivingIllustration';
 import { BillReadingProgress } from './BillReadingProgress';
 import { ImagePages } from './ImagePages';
@@ -15,9 +15,9 @@ import { StatementNotice, isStatementDocument } from './StatementNotice';
 import { headerErrors, normalizeLineEntry, numberError, focusField, focusCountField } from './receiving-validation';
 import { flaggedCountLines, activeCountFlags } from './count-warning';
 import { reviewWarnings } from './receiving-review';
-import { validCount, billAlias, initialReviewStep, canBulkAccept, reviewMilestones } from './review-a';
+import { validCount, billAlias, initialReviewStep, canBulkAccept, reviewMilestones, countProblem } from './review-a';
 import { receiptEvidence } from './receiving-status';
-import { assignPageNumbers } from './image-utils';
+import { assignPageNumbers, qualityUnresolved } from './image-utils';
 import { matchBillToCount } from './counted-bill-match';
 import { useReceivingDirty } from './use-receiving-dirty';
 import { useReceivingBack } from './use-receiving-back';
@@ -68,6 +68,8 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
   const camera = useRef(null);
   const scanner = useRef(null);
   const scanStarted = useRef(false);
+  // Scan-first, or a no-bill draft switched back to a bill: open the scanner and upload straight to the count.
+  const [scanBill, setScanBill] = useState(scanFirst);
   // Owner 2026-10-21: read a scanned bill at once; the blind count gains product names only.
   const [earlyRead, setEarlyRead] = useState(initialDocument.early_read || null);
   const earlyReadKeys = useRef(new Set());
@@ -300,8 +302,7 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
   // The server could not be asked about a failed early read: ask again once the connection is back.
   useEffect(() => { if (online && blind && earlyUnknown.current) void checkEarlyRead(doc.id); }, [online]);
   useEffect(() => {
-    if (step !== 'images' || manual || blind || !draft || !online || disabled || dirty || !pending.length ||
-      pending.some(page => page.quality?.warnings.length && !page.qualityAccepted)) return;
+    if (step !== 'images' || manual || blind || !draft || !online || disabled || dirty || !pending.length || qualityUnresolved(pending)) return;
     const keys = pending.map(page => `${doc.id}:${page.key}`);
     if (keys.every(key => autoUpload.current.has(key))) return;
     keys.forEach(key => autoUpload.current.add(key));
@@ -309,19 +310,21 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
   }, [step, doc.id, manual, blind, draft, online, disabled, dirty, pending]);
   // Scan-first: open the scanner once as soon as the bill step shows for a fresh draft, then
   // upload the scanned pages and move to the blind count. Cancelling leaves the choices below.
-  const scanEmpty = scanFirst && draft && blind && !manual && !doc.images.length && !pending.length;
+  const scanEmpty = scanBill && draft && blind && !manual && !doc.images.length && !pending.length;
   useEffect(() => {
     if (!scanEmpty || scanStarted.current || step !== 'images' || !online || !scanner.current) return;
     scanStarted.current = true; scanner.current();
   });
   useEffect(() => {
-    if (!scanFirst || step !== 'images' || manual || !blind || !draft || !online || disabled || dirty || !pending.length || doc.images.length) return;
+    if (!scanBill || step !== 'images' || manual || !blind || !draft || !online || disabled || dirty || !pending.length || doc.images.length || qualityUnresolved(pending)) return;
     const keys = pending.map(page => `${doc.id}:${page.key}`);
     if (keys.every(key => autoUpload.current.has(key))) return;
     keys.forEach(key => autoUpload.current.add(key));
     act(uploadBill);
-  }, [scanFirst, step, doc.id, manual, blind, draft, online, disabled, dirty, pending, doc.images.length]);
+  }, [scanBill, step, doc.id, manual, blind, draft, online, disabled, dirty, pending, doc.images.length]);
   const switchToNoBill = () => act(async () => { adopt(await api.update(doc.id, { kind: 'manual_receipt' })); setStep('count'); });
+  // No-bill tapped by mistake: back to a bill before the count (typed counts stay), then scan.
+  const switchToBill = () => act(async () => { const next = await api.update(doc.id, { kind: 'bill' }); absorb(next); onChanged?.(next); scanStarted.current = false; setScanBill(true); setStep('images'); });
   // Reserve once per document + saved image set before starting the paid write.
   // Failures require the existing explicit retry/recovery action, never an effect loop.
   useEffect(() => {
@@ -356,7 +359,14 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
   });
   const confirm = () => act(async () => {
     try { const next = await api.confirm(doc.id); adopt(next); if (next.status === 'confirmed') setStep('summary'); }
-    catch (failure) { if (!failure.response || failure.response.status >= 500) { uncertain.current = true; setRecovery('confirm'); } throw failure; }
+    catch (failure) {
+      // Another receipt took this order after the count: show the server's message and the current figures.
+      if (isOrderChanged(failure)) {
+        try { adopt(await api.get(doc.id)); setSignature(''); setCourierSignature(''); setStep('summary'); }
+        catch { /* the message still tells staff to reload */ }
+      } else if (!failure.response || failure.response.status >= 500) { uncertain.current = true; setRecovery('confirm'); }
+      throw failure;
+    }
   });
   // In-app Thai dialog instead of the system confirm (its buttons read CANCEL / OK on Android).
   const reload = (force = false) => {
@@ -411,6 +421,7 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
     setCountWarnings(null);
   };
   const incomplete = doc.lines.filter(line => !validCount(counts[line.id])).length;
+  const countIssue = countProblem(doc.lines, counts);
   const undecided = doc.lines.filter(line => !line.review_decision).length;
   const blocked = pending.length > 0 || processing || Object.values(headerErrors(doc)).some(Boolean) || !doc.lines.length;
   const actionReason = !online ? 'ออฟไลน์ · เชื่อมต่อก่อนบันทึกหรือยืนยัน' : recovery ? 'ยังไม่ทราบผล · ตรวจผลล่าสุดก่อนทำต่อ'
@@ -460,6 +471,7 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
         <button type="button" disabled={disabled || !dirty} onClick={() => act(async () => save(doc))}>บันทึกหัวบิล</button>
       </div></details>}
     </div></details>}
+    {manual && blind && draft && step === 'count' && <button type="button" className="rc-text-action" disabled={disabled} onClick={switchToBill}>มีบิล · สแกนบิล</button>}
     {manual && !success && <p>{blind ? 'ใบรับไม่มีบิล' : doc.lines.some(line => line.order_item_id) ? 'ใบรับไม่มีบิล · นับของจริง แล้วตรวจสรุปเทียบใบสั่งก่อนเซ็นรับ' : 'ใบรับไม่มีบิล · นับของจริง แล้วตรวจสรุปก่อนเซ็นรับ'}</p>}
     {manual && !blind && !success && <details><summary>รูปของ (ไม่บังคับ)</summary><ImagePages doc={doc} blind={false} showHint={false} pending={pending} setPending={setPending} busy={disabled} setProcessing={setProcessing} inputRef={camera} /><button type="button" disabled={disabled || !draft} onClick={() => camera.current?.click()}>เพิ่มรูปของ</button>{pending.length > 0 && <button type="button" disabled={disabled} onClick={() => act(upload)}>บันทึกรูปของ</button>}</details>}
     {error && <Toast status={/ข้อมูลยังไม่ถูกต้อง|กรอก|ส่วนลด/.test(error) ? 'review' : 'error'}>{error}</Toast>}
@@ -474,6 +486,7 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
         <button type="button" className="ra-capture-primary" disabled={disabled} onClick={() => scanner.current?.()}>สแกนบิลอีกครั้ง</button>
         <button type="button" className="ra-secondary-action" disabled={disabled} onClick={switchToNoBill}>รับแบบไม่มีบิล</button>
       </div> : <button type="button" className={!doc.images.length && !pending.length ? 'ra-capture-primary' : ''} disabled={disabled || !draft} onClick={() => camera.current?.click()}>ถ่าย / เพิ่มรูปบิล</button>}
+      {!scanEmpty && blind && draft && <button type="button" className="rc-text-action" disabled={disabled || pending.length > 0} onClick={switchToNoBill}>รับแบบไม่มีบิล</button>}
       <ImagePages doc={doc} blind={blind} showBlindHint={false} pending={pending} setPending={setPending} busy={disabled} setProcessing={setProcessing} inputRef={camera} scanRef={scanner} />
       <footer className="ra-footer"><p id="receiving-action-reason">{actionReason || (blind ? 'แนบรูปแล้วไปนับของจริง โดยยังไม่เปิดบิล' : 'กลับไปตรวจรายการบิล')}</p>{primary(blind ? 'ไปนับของจริง' : 'กลับเทียบบิล', uploadBill)}</footer>
     </>}
@@ -500,7 +513,7 @@ export function DocumentEditor({ initialDocument, user, onBack, onChanged, onDir
       {doc.scope !== 'branch' && <button type="button" disabled={disabled} onClick={() => setAdding(true)}>เพิ่มสินค้าที่มาส่ง</button>}
       {adding && <ProductSearchSheet id="blind-add-product" title="เพิ่มสินค้าที่มาส่ง" disabled={disabled} branchId={doc.branch_id} departmentId={doc.department_id} existingLines={doc.lines} history={supplierHistory}
         onClose={() => setAdding(false)} onAdd={addCountProduct} onExisting={line => { focusAfterSearch.current = `count-${line.id}`; setAdding(false); }} />}
-      <footer className="ra-footer" hidden={adding} aria-describedby="count-progress"><p id="count-progress" role="status">{!doc.lines.length ? 'ยังไม่มีสินค้าให้นับ' : incomplete ? `เหลือ ${incomplete} รายการที่ต้องนับ` : 'นับครบทุกสินค้าแล้ว'}</p>
+      <footer className="ra-footer" hidden={adding} aria-describedby="count-progress"><p id="count-progress" role="status">{countIssue ? <button type="button" className="rc-text-action" onClick={() => focusCountField(countIssue.id)}>{countIssue.line.product_name || countIssue.line.bill_name || 'รายการจากบิล'} · {countIssue.reason}</button> : !doc.lines.length ? 'ยังไม่มีสินค้าให้นับ' : incomplete ? `เหลือ ${incomplete} รายการที่ต้องนับ` : 'นับครบทุกสินค้าแล้ว'}</p>
         {primary(manual ? 'ยืนยันการนับ' : 'ยืนยันการนับและเทียบบิล', async () => {
           if (earlyUnknown.current && await syncCount()) return;
           let checked;

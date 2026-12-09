@@ -163,7 +163,8 @@ export function ImagePages({ doc, pending, setPending, busy, setProcessing, rend
     </section>
     {!blind && viewerPage !== null && <BillViewer documentId={doc.id} pages={[...doc.images, ...pending]} initialPage={viewerPage} onClose={() => setViewerPage(null)} />}
     {renderActions?.({ choose: () => inputRef.current.click(), processing })}
-    {!blind && reviewPage && <Sheet open title="ตรวจความชัดของภาพ" onDismiss={() => setReviewKey('')} className="rc-quality-sheet"
+    {/* Shown during the blind count too: only the photo and the advice, never anything read from the bill. */}
+    {reviewPage && <Sheet open title="ตรวจความชัดของภาพ" onDismiss={() => setReviewKey('')} className="rc-quality-sheet"
       actions={<><PrimaryAction icon="camera" disabled={busy || processing || !!reviewPage.pageNo} onClick={retake}>ถ่ายใหม่</PrimaryAction>
         <button type="button" className="rc-text-action" disabled={busy || processing} onClick={accept}>ใช้ภาพนี้</button></>}>
       <input ref={retakeInput} className="rc-file" type="file" tabIndex={-1} aria-label="ถ่ายบิลใหม่แทนหน้าเดิม" accept="image/*" capture="environment"
