@@ -46,7 +46,7 @@ export function productDb() {
     if (q.startsWith('SELECT sm.id, sm.name FROM supplier_masters')) return [suppliers.filter(s => s.id === args[0])];
     if (q.startsWith('SELECT COUNT(*) AS total FROM information_schema')) return [[{ total: 1 }]];
     if (q.startsWith('SELECT product_id FROM department_products')) return [state.departments.filter(d => d[0] === args[0]).map(d => ({ product_id: d[1] }))];
-    if (q.startsWith('SELECT p.id, p.name, p.unit_id, u.name AS unit_name FROM products p')) return [state.products.filter(p => state.aliases.some(a => a.product_id === p.id && a.supplier_key === args[2])).map(p => ({ ...p, unit_name: units[0].name }))];
+    if (q.startsWith('SELECT p.id, p.name, p.unit_id, u.name AS unit_name FROM products p')) return [state.products.filter(p => state.aliases.some(a => a.product_id === p.id && a.supplier_key === args.find(arg => typeof arg === 'string' && /^(sm|pg):/.test(arg)))).map(p => ({ ...p, unit_name: units[0].name }))];
     if (q.startsWith('SELECT p.id, p.name, p.code, p.barcode, p.qr_code, p.unit_id')) return [state.products.filter(p => p.name.includes(args[0].slice(1, -1))).map(p => ({ ...p, unit_name: units[0].name }))];
     if (q.startsWith('SELECT p.id, p.name, p.code, p.supplier_item_id')) return [state.products];
     if (q.startsWith('SELECT st.id, st.department_id')) return [state.stock.filter(s => s[0] === args[0]).map(s => ({ product_id: s[1], product_name: state.products.find(p => p.id === s[1]).name }))];

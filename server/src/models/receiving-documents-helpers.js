@@ -1,6 +1,7 @@
 import { RECEIVING_GROUP_SQL } from './receiving-group-sql.js';
 import { aggregateBranchLines, canReceiveBranch } from './receiving-branch-policy.js';
 import { toBangkokDateKey } from '../utils/bangkok-date.js';
+import { fetchStockedProductIds, getPurchasePackMap } from './stock-source.model.js';
 import {
   computeDocumentWarnings,
   createReceivingError,
@@ -687,6 +688,7 @@ export const loadDocumentBundleById = async (db, documentId, { includeLines = tr
     lines: docRow.receiving_scope === 'branch' ? aggregateBranchLines(lineRows) : lineRows,
     includeLines
   });
+  if (includeLines && bundle.lines?.length) bundle.lines = await withStockLineInfo(db, docRow, bundle.lines);
   if (docRow.status === 'draft' && !docRow.counted_complete_at) return redactBlindDocument(bundle);
   if (includeLines) {
     const expected = await fetchExpectedOrderItemsFlat(db, { branchId: docRow.branch_id,
@@ -708,6 +710,26 @@ export const loadDocumentBundleById = async (db, documentId, { includeLines = tr
   return bundle;
 };
 
+// 2026-12-09: identity-level stock info per line (never counts/prices, so it survives the blind redaction):
+// stock_purchase = the receiving department stocks this product (store buying for its own stock),
+// pack = purchase pack (ลัง/แพ็ค) so the counter can enter cases. Lookup failures degrade to no info.
+const withStockLineInfo = async (db, docRow, lines) => {
+  const productIds = lines.map(line => line.product_id).filter(Boolean);
+  if (!productIds.length) return lines;
+  let stocked = new Set();
+  let packs = new Map();
+  try {
+    if (docRow.receiving_scope !== 'branch') stocked = await fetchStockedProductIds(db, docRow.department_id, productIds);
+    packs = await getPurchasePackMap(db, productIds);
+  } catch (error) {
+    console.error('[receiving] stock line info failed', error?.message || error);
+  }
+  return lines.map(line => {
+    const pack = line.product_id ? packs.get(Number(line.product_id)) : null;
+    return { ...line, ...(stocked.has(Number(line.product_id)) ? { stock_purchase: true } : {}), ...(pack ? { pack } : {}) };
+  });
+};
+
 export const assertBlindCountComplete = doc => {
   if (!doc.counted_complete_at && doc.status === 'draft') {
     throw createReceivingError('NOT_DRAFT', 'ต้องนับของจริงครบทั้งใบก่อนเปิดบิลและดำเนินการต่อ');
@@ -722,4 +744,5 @@ export const redactBlindDocument = doc => ({ ...doc, blind: true, doc_ref: null,
   lines: doc.lines?.map(line => ({ id: line.id, line_no: line.line_no, product_id: line.product_id,
     product_name: line.product_name, order_item_id: line.order_item_id, unit_text: line.unit_text,
     unit_id: line.unit_id, counted_quantity: line.counted_quantity, counted_at: line.counted_at,
-    counted_by: line.counted_by, ...(line.product_id ? {} : { bill_name: line.bill_name ?? (line.bill_text || null) }) })) });
+    counted_by: line.counted_by, ...(line.stock_purchase ? { stock_purchase: true } : {}), ...(line.pack ? { pack: line.pack } : {}),
+    ...(line.product_id ? {} : { bill_name: line.bill_name ?? (line.bill_text || null) }) })) });

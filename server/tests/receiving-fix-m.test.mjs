@@ -63,7 +63,8 @@ test('M2 recommendations accept only scoped existing master/group IDs, union ali
   const query = calls.find(c => c.sql.startsWith('SELECT p.id, p.name'));
   assert.match(query.sql, /a.confirm_count >= 1/); assert.match(query.sql, /d.status = 'confirmed'/);
   assert.match(query.sql, /d.branch_id = \? AND d.department_id = \?/); assert.match(query.sql, /LIMIT 20/);
-  assert.deepEqual(Array.from(query.params), [1, 1, 'sm:1', 1, 1, 1]);
+  // branch/department scope, then the receiving department twice for the stock-source rule (2026-12-09).
+  assert.deepEqual(Array.from(query.params), [1, 1, 1, 1, 'sm:1', 1, 1, 1]);
   for (const key of ['', 'name:vic', 'sm:-1', 'sm:1 OR 1=1', 'sm:9007199254740992']) assert.equal((await request(app, `/api/receiving-documents/supplier-products?supplier_key=${encodeURIComponent(key)}`, undefined, session)).status, 422);
   assert.equal((await request(app, '/api/receiving-documents/supplier-products?supplier_key=sm:999', undefined, session)).status, 404);
   assert.equal((await request(app, '/api/receiving-documents/supplier-products?supplier_key=pg:999', undefined, session)).status, 404);

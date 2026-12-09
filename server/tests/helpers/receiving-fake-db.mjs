@@ -258,6 +258,32 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
   const query = async (sql, params = []) => {
     const q = sql.replace(/\s+/g, ' ').trim();
     await queryHook(q, params, state);
+    // 2026-12-09 stock source (store purchases) + purchase packs. Defaults keep old behaviour:
+    // no withdraw sources and no packs unless a test seeds state.withdrawSources / state.purchasePacks.
+    if (q.startsWith('SELECT ws.product_group_id FROM product_group_withdraw_sources ws')) {
+      const [productId, departmentId] = params.map(Number);
+      const product = state.products.find(p => p.id === productId);
+      const links = (state.productGroupLinks || []).filter(l => Number(l.product_id) === productId).map(l => Number(l.product_group_id));
+      const groups = (state.withdrawSources || []).filter(ws => Number(ws.source_department_id) === departmentId
+        && (Number(ws.product_group_id) === Number(product?.product_group_id) || links.includes(Number(ws.product_group_id))))
+        .map(ws => Number(ws.product_group_id))
+        .sort((a, b) => Number(b === Number(product?.product_group_id)) - Number(a === Number(product?.product_group_id)) || a - b);
+      return [groups.length ? [{ product_group_id: groups[0] }] : []];
+    }
+    if (q.startsWith('SELECT p.id FROM products p WHERE p.id IN (')) {
+      const departmentId = Number(params[params.length - 1]);
+      const ids = params.slice(0, -2).map(Number);
+      return [ids.filter(id => {
+        const product = state.products.find(p => p.id === id);
+        const links = (state.productGroupLinks || []).filter(l => Number(l.product_id) === id).map(l => Number(l.product_group_id));
+        return (state.withdrawSources || []).some(ws => Number(ws.source_department_id) === departmentId
+          && (Number(ws.product_group_id) === Number(product?.product_group_id) || links.includes(Number(ws.product_group_id))));
+      }).map(id => ({ id }))];
+    }
+    if (q.startsWith('CREATE TABLE IF NOT EXISTS product_purchase_packs')) return [[]];
+    if (q.startsWith('SELECT product_id, pack_size, pack_unit_label FROM product_purchase_packs WHERE product_id IN')) {
+      return [(state.purchasePacks || []).filter(pack => params.map(Number).includes(Number(pack.product_id)))];
+    }
     if (q.startsWith('SELECT issue_id FROM receiving_issue_stock_returns')) return [state.stockReturns.filter(row => Number(row.document_id) === Number(params[0]))];
     if (q.startsWith('SELECT p.id, p.name, p.code, p.barcode, p.qr_code, p.unit_id, u.name AS unit_name')) return [[]];
     if (q === 'SELECT id, name FROM branches ORDER BY id') return [[{ id: 1, name: 'สันกำแพง' }, { id: 2, name: 'คำเที่ยง' }]];
@@ -303,7 +329,8 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
       const id = 1000 + state.orderItems.length;
       state.orderItems.push({id,order_id,product_id,source_product_group_id:group_id,product_group_id:group_id,
         product_name:product.name,product_group_name:'SYNTHETIC supplier',unit_id:product.unit_id,unit_name:'กก.',
-        is_internal: group_id === 4,is_countable:!!product.is_countable,allow_pending_carryover:false,
+        is_internal: group_id === 4 || (state.withdrawSources || []).some(ws => Number(ws.product_group_id) === Number(group_id)),
+        is_countable:!!product.is_countable,allow_pending_carryover:false,
         quantity:0,received_quantity:null,actual_price:null,is_received:false,notes,
         department_id:dept.id,branch_id:dept.branch_id,department_name:'ครัว',branch_name:'สาขา',order_status:order.status,order_date:order.order_date});
       return [{insertId:id}];
@@ -1687,6 +1714,7 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
     { context }
   );
   const supplierCatalogMod = new vm.SourceTextModule(await read('../src/models/receiving-supplier-catalog.js'), { context });
+  const stockSourceMod = new vm.SourceTextModule(await read('../src/models/stock-source.model.js'), { context });
   const controllerMod = new vm.SourceTextModule(
     await read('../src/controllers/receiving-documents.controller.js'),
     { context }
@@ -1745,7 +1773,10 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
           ensureSupplierScopeTable: async () => {},
           // ข้อ 3: รองรับการโอนคลังภายในเมื่อ productGroupId === 4 (สโตร์กลางสันกำแพง แผนก 30)
           getMappedSourceDepartmentByProductGroup: async ({ productGroupId }) =>
-            Number(productGroupId) === 4
+            (state.withdrawSources || []).some(ws => Number(ws.product_group_id) === Number(productGroupId))
+              ? { product_group_id: Number(productGroupId), is_internal: 1,
+                source_department_id: Number(state.withdrawSources.find(ws => Number(ws.product_group_id) === Number(productGroupId)).source_department_id) }
+              : Number(productGroupId) === 4
               ? {
                   product_group_id: 4,
                   source_department_id: 30,
@@ -1773,6 +1804,7 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
       if (specifier.endsWith('/receiving-documents-alias.js')) return aliasMod;
       if (specifier.endsWith('/receiving-documents-update.js')) return updateMod;
       if (specifier.endsWith('/receiving-supplier-catalog.js')) return supplierCatalogMod;
+      if (specifier.endsWith('/stock-source.model.js')) return stockSourceMod;
       if (specifier.endsWith('/receiving-documents.model.js')) return modelMod;
       throw new Error(`Unexpected specifier: ${specifier}`);
     });
