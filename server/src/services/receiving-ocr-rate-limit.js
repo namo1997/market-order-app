@@ -210,5 +210,19 @@ export const checkOcrRateLimit = (
   }
   if (!dryRun) {
     ocrRateBuckets.set(bucketKey, [...history, nowMs]);
+    return nowMs;
   }
+  return null;
+};
+
+// Give back one quota slot taken by checkOcrRateLimit (a request rejected before it read anything).
+export const refundOcrRateLimit = (key, stamp) => {
+  const bucketKey = String(key || '').trim();
+  const history = ocrRateBuckets.get(bucketKey);
+  if (stamp == null || !history) return;
+  const index = history.lastIndexOf(stamp);
+  if (index < 0) return;
+  const next = [...history.slice(0, index), ...history.slice(index + 1)];
+  if (next.length) ocrRateBuckets.set(bucketKey, next);
+  else ocrRateBuckets.delete(bucketKey);
 };

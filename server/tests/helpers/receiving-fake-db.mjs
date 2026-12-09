@@ -80,6 +80,7 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
     failOnAliasLookupAfterClaim: false,
     simulateMissingTables: false,
     delayBeforeDocInsertMs: 0,
+    twinPairs: [],
     users: [{id:12,department_id:10,is_active:true},{id:22,department_id:20,is_active:true},{id:32,department_id:30,is_active:true}],
     orders: [],
     mirrors: [],
@@ -607,32 +608,37 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
       return [rows];
     }
 
-    // Duplicate bill check with branch_id and supplier filter (ข้อ 13)
+    // Same-shop twins (supplier master + product group with the same name), as the admin resolves them.
+    if (q.startsWith('SELECT sm.id AS master_id, pg.id AS group_id FROM supplier_masters sm JOIN product_groups pg')) {
+      assert.match(q, /COLLATE utf8mb4_unicode_ci/);
+      return [structuredClone(state.twinPairs)];
+    }
+    // Duplicate bill check with branch_id and supplier filter (ข้อ 13, B9)
     if (q.startsWith('SELECT id FROM receiving_documents WHERE id <> ? AND branch_id = ? AND status <> \'void\'')) {
-      const [excludeId, branchId, docRef, total, supplierParam] = params;
+      const [excludeId, branchId, docRef, ...rest] = params;
+      const byTotal = q.includes('ABS(COALESCE(total, 0) - ?)');
+      const [amountOrDate, windowDays] = byTotal ? [rest.shift()] : [rest.shift(), rest.shift()];
+      const dayMs = 86400000;
       const dup = state.documents.find((d) => {
         if (
           d.id === Number(excludeId) ||
           d.branch_id !== Number(branchId) ||
           d.status === 'void' ||
-          String(d.doc_ref || '').trim() !== String(docRef || '').trim() ||
-          Math.abs(Number(d.total || 0) - Number(total)) >= 0.01
+          String(d.doc_ref || '').trim() !== String(docRef || '').trim()
         ) {
           return false;
         }
-        if (q.includes('AND supplier_master_id = ?')) {
-          return Number(d.supplier_master_id) === Number(supplierParam);
-        }
-        if (q.includes('AND product_group_id = ?')) {
-          return Number(d.product_group_id) === Number(supplierParam);
-        }
+        if (byTotal && Math.abs(Number(d.total || 0) - Number(amountOrDate)) >= 0.01) return false;
+        if (!byTotal && Math.abs(Date.parse(String(d.delivery_date).slice(0, 10)) - Date.parse(amountOrDate)) / dayMs > Number(windowDays)) return false;
         if (q.includes('LOWER(TRIM(supplier_name_text))')) {
           return (
             String(d.supplier_name_text || '').trim().toLowerCase() ===
-            String(supplierParam || '').trim().toLowerCase()
+            String(rest[0] || '').trim().toLowerCase()
           );
         }
-        return false;
+        const masterCount = (q.match(/supplier_master_id IN \(([^)]*)\)/)?.[1].match(/\?/g) || []).length;
+        const masters = rest.slice(0, masterCount).map(Number), groups = rest.slice(masterCount).map(Number);
+        return masters.includes(Number(d.supplier_master_id)) || groups.includes(Number(d.product_group_id));
       });
       return [dup ? [{ id: dup.id }] : []];
     }
@@ -765,7 +771,7 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
     }
 
     // Atomic OCR claim lock with 2-minute stale pending recovery (ข้อ 2, ข้อ 5, R2-3)
-    if (q.startsWith('UPDATE receiving_documents SET ocr_status = \'pending\', ocr_attempt_count =')) {
+    if (q.startsWith('UPDATE receiving_documents SET ocr_status = \'pending\', ocr_last_requested_at = NOW()')) {
       const doc = state.documents.find((d) => d.id === Number(params[0]));
       if (!doc || doc.status !== 'draft') {
         return [{ affectedRows: 0 }];
@@ -777,9 +783,14 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
         }
       }
       doc.ocr_status = 'pending';
-      doc.ocr_attempt_count = Number(doc.ocr_attempt_count || 0) + 1;
       doc.ocr_last_requested_at = new Date().toISOString();
       return [{ affectedRows: 1 }];
+    }
+    // B7: one attempt per read the provider answered.
+    if (q === 'UPDATE receiving_documents SET ocr_attempt_count = COALESCE(ocr_attempt_count, 0) + 1 WHERE id = ?') {
+      const doc = state.documents.find((d) => d.id === Number(params[0]));
+      if (doc) doc.ocr_attempt_count = Number(doc.ocr_attempt_count || 0) + 1;
+      return [{ affectedRows: doc ? 1 : 0 }];
     }
 
     if (q.startsWith('UPDATE receiving_documents SET ocr_status = \'failed\'')) {

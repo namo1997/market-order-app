@@ -29,10 +29,25 @@ import {
   formatQuantity,
   matchOcrLinesToCatalog,
   mergeOcrLinesPreservingUserEdits,
+  normalizeItemCode,
+  normalizeMatchText,
   parseImageDataUrl,
+  refundOcrRateLimit,
   toFiniteNumberOrNull,
   validatePositiveIntOrNull
 } from '../services/receiving-ocr.service.js';
+
+// B1: rows an earlier read inserted for bill lines it could not match (no order line, matched by
+// nothing or only an AI guess). A re-read recognises them by the bill wording (+ printed code when both
+// reads have one) instead of inserting another copy.
+const isOcrInsertedUnmatched = row => !row.order_item_id && ['none', 'ai'].includes(row.match_source);
+const sameUnmatchedBillLine = (row, bill) => {
+  if (row.order_item_id || !(isOcrInsertedUnmatched(row) || row.is_user_edited)) return false;
+  const text = normalizeMatchText(bill.bill_text);
+  if (!text || normalizeMatchText(row.bill_text) !== text) return false;
+  const billCode = normalizeItemCode(bill.item_code), rowCode = normalizeItemCode(row.item_code);
+  return !billCode || !rowCode || billCode === rowCode;
+};
 
 // 3. POST /:id/images (แก้ข้อ 10, 11, 17: FOR UPDATE lock, ON DUPLICATE KEY UPDATE, jpeg/webp เท่านั้น)
 // The printed supplier code is a bill fact: stored only when it changes, so lines without one cost no query.
@@ -221,35 +236,43 @@ export const runDocumentOcr = async ({ user, documentId, ocrOptions = {} } = {})
     ? `user:${scope.userId}`
     : `scope:${doc.branch_id}:${doc.department_id}`;
   const docRateKey = `doc:${docId}`;
+  // B7: the per-user/per-document quota is checked and taken before the claim (synchronously, so no
+  // other request interleaves). A RATE_LIMITED request therefore changes nothing: no pending claim, no
+  // attempt. A claim that then fails gives the quota back.
   checkOcrRateLimit(userRateKey, { dryRun: true });
   checkOcrRateLimit(docRateKey, { dryRun: true });
+  const quota = [[userRateKey, checkOcrRateLimit(userRateKey)], [docRateKey, checkOcrRateLimit(docRateKey)]];
+  const refundQuota = () => quota.forEach(([key, stamp]) => refundOcrRateLimit(key, stamp));
 
   // R2-3: ให้ claim ใหม่ได้เมื่อ ocr_status <> 'pending' หรือค้าง pending เกิน 2 นาที
-  const [claimRes] = await pool.query(
-    `UPDATE receiving_documents
-     SET ocr_status = 'pending',
-         ocr_attempt_count = COALESCE(ocr_attempt_count, 0) + 1,
-         ocr_last_requested_at = NOW()
-     WHERE id = ?
-       AND status = 'draft'
-       AND (
-         ocr_status <> 'pending'
-         OR ocr_last_requested_at IS NULL
-         OR ocr_last_requested_at < NOW() - INTERVAL 2 MINUTE
-       )`,
-    [docId]
-  );
+  // The claim itself is not an attempt: ocr_attempt_count only counts reads the provider answered.
+  let claimRes;
+  try {
+    [claimRes] = await pool.query(
+      `UPDATE receiving_documents
+       SET ocr_status = 'pending',
+           ocr_last_requested_at = NOW()
+       WHERE id = ?
+         AND status = 'draft'
+         AND (
+           ocr_status <> 'pending'
+           OR ocr_last_requested_at IS NULL
+           OR ocr_last_requested_at < NOW() - INTERVAL 2 MINUTE
+         )`,
+      [docId]
+    );
+  } catch (error) {
+    refundQuota();
+    throw error;
+  }
 
   if (claimRes && Number(claimRes.affectedRows) === 0) {
+    refundQuota();
     throw createReceivingError(
       'NOT_DRAFT',
       'เอกสารกำลังอ่านบิลอยู่ หรือไม่อยู่ในสถานะร่าง (draft)'
     );
   }
-
-  // R2-10: หักโควตาเฉพาะหลังจาก claim สำเร็จแล้วเท่านั้น
-  checkOcrRateLimit(userRateKey, { dryRun: false });
-  checkOcrRateLimit(docRateKey, { dryRun: false });
 
   // R2-3: ครอบทุกขั้นตอนหลัง claim ด้วย try/catch เดียว เพื่อไม่ให้ค้างสถานะ pending ถาวรหากขั้นตอนใดล้มเหลว
   let connection = null;
@@ -296,8 +319,17 @@ export const runDocumentOcr = async ({ user, documentId, ocrOptions = {} } = {})
       document: doc,
       ...ocrOptions,
       expectedItems: ocrExpectedItems,
-      knownAliases: ocrOptions.knownAliases ?? knownAliases
+      knownAliases: ocrOptions.knownAliases ?? knownAliases,
+      // B8: only real order lines make this a market order; counted lines of a no-order delivery
+      // note are reading context, so a price-less note is not capped at low confidence.
+      marketOrder: linkedIds.length > 0
     });
+    // B7: the provider answered (a bill, or a definitive "not a bill"): this is one attempt. Timeouts,
+    // network and provider failures throw above and are not counted, so they never lock the document.
+    await pool.query(
+      'UPDATE receiving_documents SET ocr_attempt_count = COALESCE(ocr_attempt_count, 0) + 1 WHERE id = ?',
+      [docId]
+    );
 
     const supplierNameCandidate =
       String(doc.supplier_name_text || '').trim() ||
@@ -374,31 +406,33 @@ export const runDocumentOcr = async ({ user, documentId, ocrOptions = {} } = {})
     const nextSupplierNameText = preserveHeader
       ? String(lockedDoc.supplier_name_text || '')
       : supplierNameCandidate.slice(0, 255);
+    // B6: a new successful read replaces the bill header facts wholesale (a value the new bill does not
+    // show stays null instead of keeping the previous bill's). Only values a human typed survive:
+    // is_header_edited marks a manual header edit, and its non-empty values are kept.
     const nextDocRef =
       preserveHeader && lockedDoc.doc_ref
         ? lockedDoc.doc_ref
-        : (ocrResult.doc_ref ?? lockedDoc.doc_ref ?? null);
+        : (ocrResult.doc_ref ?? null);
     const nextDocDate =
       preserveHeader && lockedDoc.doc_date
         ? toBangkokDateKey(lockedDoc.doc_date)
-        : (ocrResult.warnings.includes('DOC_DATE_INVALID') ? null : ocrResult.doc_date ??
-          (lockedDoc.doc_date ? toBangkokDateKey(lockedDoc.doc_date) : null));
+        : (ocrResult.warnings.includes('DOC_DATE_INVALID') ? null : ocrResult.doc_date ?? null);
     const nextSubtotal =
       preserveHeader && lockedDoc.subtotal != null
         ? toFiniteNumberOrNull(lockedDoc.subtotal)
-        : (ocrResult.subtotal ?? toFiniteNumberOrNull(lockedDoc.subtotal));
+        : (ocrResult.subtotal ?? null);
     const nextDiscount =
       preserveHeader && lockedDoc.discount != null
         ? toFiniteNumberOrNull(lockedDoc.discount)
-        : (ocrResult.discount ?? toFiniteNumberOrNull(lockedDoc.discount));
+        : (ocrResult.discount ?? null);
     const nextVat =
       preserveHeader && lockedDoc.vat != null
         ? toFiniteNumberOrNull(lockedDoc.vat)
-        : (ocrResult.vat ?? toFiniteNumberOrNull(lockedDoc.vat));
+        : (ocrResult.vat ?? null);
     const nextTotal =
       preserveHeader && lockedDoc.total != null
         ? toFiniteNumberOrNull(lockedDoc.total)
-        : (ocrResult.total ?? toFiniteNumberOrNull(lockedDoc.total));
+        : (ocrResult.total ?? null);
     const nextModel = String(ocrResult.model || DEFAULT_OCR_MODEL).slice(0, 100);
     const { warningCodes: mergedWarningCodes } = computeDocumentWarnings({
       document: { subtotal: nextSubtotal, discount: nextDiscount, vat: nextVat, total: nextTotal },
@@ -474,10 +508,12 @@ export const runDocumentOcr = async ({ user, documentId, ocrOptions = {} } = {})
       const billAmount = raw ? raw.amount : bill.amount;
       const target = existingLineRows.find(row => !used.has(Number(row.id)) &&
         ((bill.order_item_id && Number(row.order_item_id) === Number(bill.order_item_id)) ||
-         (bill.product_id && Number(row.product_id) === Number(bill.product_id))));
+         (bill.product_id && Number(row.product_id) === Number(bill.product_id)))) ||
+        (bill.order_item_id ? null : existingLineRows.find(row => !used.has(Number(row.id)) && sameUnmatchedBillLine(row, bill)));
       if (target) {
         used.add(Number(target.id));
-        if (target.is_user_edited) continue;
+        // B1: the same bill line read again. A human-edited or counted copy is left exactly as it is.
+        if (target.is_user_edited || (isOcrInsertedUnmatched(target) && target.counted_quantity != null)) continue;
         await connection.query(`UPDATE receiving_document_lines SET bill_text = ?, quantity_billed = ?, unit_multiplier = ?, unit_price = ?, base_unit_price = NULL, amount = ?, match_source = ?, match_confidence = ?, review_decision = NULL WHERE id = ? AND document_id = ?`,
           [bill.bill_text || '', billQuantity, billMultiplier(bill),
             billPrice, billAmount, bill.match?.source || bill.match_source || 'order', bill.match?.confidence ?? bill.match_confidence ?? null, target.id, docId]);
@@ -497,7 +533,19 @@ export const runDocumentOcr = async ({ user, documentId, ocrOptions = {} } = {})
         await setLineItemCode(connection, docId, insertedLine?.insertId, bill.item_code, null);
       }
     }
-    for (const target of existingLineRows.filter(row => !used.has(Number(row.id)) && !row.is_user_edited)) {
+    // B1: an earlier read's unmatched row that is no longer on the bill disappears, but only when no
+    // human ever counted, received or edited it; every other row keeps its count and only loses bill facts.
+    const staleIds = existingLineRows.filter(row => !used.has(Number(row.id)) && isOcrInsertedUnmatched(row) &&
+      !row.is_user_edited && row.counted_quantity == null && Number(row.quantity_received || 0) === 0)
+      .map(row => Number(row.id));
+    if (staleIds.length) {
+      await connection.query(
+        `DELETE FROM receiving_document_lines WHERE document_id = ? AND id IN (${staleIds.map(() => '?').join(', ')})`,
+        [docId, ...staleIds]
+      );
+    }
+    for (const target of existingLineRows.filter(row => !used.has(Number(row.id)) && !row.is_user_edited &&
+      !staleIds.includes(Number(row.id)))) {
       await connection.query(`UPDATE receiving_document_lines SET bill_text = ?, quantity_billed = ?, unit_multiplier = ?, unit_price = ?, base_unit_price = NULL, amount = ?, match_source = ?, match_confidence = ?, review_decision = NULL WHERE id = ? AND document_id = ?`,
         ['', null, 1, null, null, target.match_source || 'order', target.match_confidence, target.id, docId]);
       await setLineItemCode(connection, docId, target.id, null, target.item_code);

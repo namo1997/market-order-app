@@ -137,3 +137,55 @@ test('expected real model: lead config applied, automatically records overdue on
   assert.equal(result.body.data[0].status,'overdue'); assert.equal(events.length,1); assert.equal(events[0].source,'overdue');
   await h.invoke('getExpected',{user,query:{date:addDaysToDateKey(h.today,-1)}}); assert.equal(events.length,1);
 });
+
+// B10: one automatic follow-up per shop + branch/department + delivery date; it follows the overdue set
+// and closes itself once nothing in it is pending. SYNTHETIC rows only.
+const overdueGroup = (rows) => groupQueue(rows, today)[0];
+test('B10 overdue follow-up: one row per shop and delivery date, item list updated in place', async () => {
+  const {db,state} = queueDb();
+  const first = await store.saveFollowup(db,{group:overdueGroup([row(1,{order_date:'2026-10-16'})]),source:'overdue',now});
+  assert.equal(first.created,true);
+  // Another item of the same delivery becomes overdue, then one is received: same row, new list.
+  const grown = await store.saveFollowup(db,{group:overdueGroup([row(1,{order_date:'2026-10-16'}),row(2,{order_date:'2026-10-16',product_group_id:1})]),source:'overdue',now});
+  assert.equal(grown.created,false); assert.equal(grown.followup.id,first.followup.id);
+  assert.deepEqual(grown.followup.pending_items.map(item => item.order_item_id),[1,2]);
+  const shrunk = await store.saveFollowup(db,{group:overdueGroup([row(2,{order_date:'2026-10-16',product_group_id:1})]),source:'overdue',now:new Date(now.getTime()+7200000)});
+  assert.equal(shrunk.followup.id,first.followup.id); assert.deepEqual(shrunk.followup.pending_items.map(item => item.order_item_id),[2]);
+  assert.equal(state.rows.length,1);
+  // A different delivery date of the same shop is its own follow-up.
+  await store.saveFollowup(db,{group:overdueGroup([row(1,{order_date:'2026-10-16'}),row(3,{order_date:'2026-10-15',product_group_id:1})]),source:'overdue',now:new Date(now.getTime()+7200000)});
+  assert.equal(state.rows.length,2);
+  assert.deepEqual(state.rows.map(r => JSON.parse(r.pending_items_json).map(item => item.order_date)), [['2026-10-16'],['2026-10-15']]);
+});
+
+test('B10 overdue follow-up adopts an open row of the old key format for the same delivery', async () => {
+  const {db,state} = queueDb();
+  const g = overdueGroup([row(1,{order_date:'2026-10-16'})]);
+  state.rows.push({ id: 50, supplier_key: g.supplier_key, supplier_name: g.supplier_name, branch_id: 1, department_id: 10,
+    pending_items_json: JSON.stringify(g.items), source: 'overdue', auto_key: 'f'.repeat(64), status: 'acknowledged',
+    created_at: '2026-10-15 05:30:00.000', updated_at: '2026-10-15 05:30:00.000', actor_user_id: null, actor_name: 'ระบบ', note: '' });
+  const result = await store.saveFollowup(db,{group:g,source:'overdue',now});
+  assert.equal(result.created,false); assert.equal(state.rows.length,1); assert.notEqual(state.rows[0].auto_key,'f'.repeat(64));
+  assert.equal(state.rows[0].status,'acknowledged','a person\'s acknowledgement is kept');
+});
+
+test('B10 overdue follow-up closes itself when its items are received and reopens if they become pending again', async () => {
+  const {db,state} = queueDb();
+  const g = overdueGroup([row(1,{order_date:'2026-10-16'}),row(2,{order_date:'2026-10-16',product_group_id:1})]);
+  const created = await store.saveFollowup(db,{group:g,source:'overdue',now});
+  await store.saveFollowup(db,{group:g,actor,now:new Date(now.getTime()+7200000)}); // manual request: closed by people only
+  const manualId = state.rows.find(r => r.source === 'manual').id;
+  state.rows.push({ id: 90, supplier_key: 'issue:4', supplier_name: 'x', branch_id: 1, department_id: 10, status: 'open', source: 'overdue',
+    auto_key: 'e'.repeat(64), pending_items_json: JSON.stringify([{ issue_id: 4, order_item_id: -4 }]), created_at: '', updated_at: '' });
+  state.orderItems = [{ id: 1, quantity: 0.3, received_quantity: 0.3, order_status: 'submitted' }, { id: 2, quantity: 0.3, received_quantity: 0, order_status: 'submitted' }];
+  assert.deepEqual(await store.closeSettledOverdueFollowups(db,{now}),{closed:0},'one item still pending');
+  state.orderItems[1].order_status = 'cancelled';
+  assert.deepEqual(await store.closeSettledOverdueFollowups(db,{now}),{closed:1});
+  const auto = state.rows.find(r => r.id === created.followup.id);
+  assert.equal(auto.status,'resolved'); assert.equal(auto.updated_by_user_id,null);
+  assert.equal(state.rows.find(r => r.id === manualId).status,'open'); assert.equal(state.rows.find(r => r.id === 90).status,'open');
+  // A voided receipt makes the delivery overdue again: the system-closed row reopens, nothing new is created.
+  const count = state.rows.length;
+  await store.saveFollowup(db,{group:overdueGroup([row(1,{order_date:'2026-10-16'})]),source:'overdue',now});
+  assert.equal(state.rows.length,count); assert.equal(auto.status,'open');
+});

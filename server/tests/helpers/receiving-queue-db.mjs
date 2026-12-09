@@ -1,7 +1,7 @@
 // Purpose-built SQL double: rejects unknown statements and models lock/rollback.
 // This verifies application decisions, not MySQL engine semantics.
 export function queueDb() {
-  const state = { rows: [], leads: [], queries: [], failInsert: false };
+  const state = { rows: [], leads: [], queries: [], failInsert: false, orderItems: [] };
   let tail = Promise.resolve();
   let nextId = 1;
   async function query(sql, params = []) {
@@ -18,7 +18,8 @@ export function queueDb() {
     if (q.startsWith('SELECT COUNT(*)')) return [[{ pending_count: state.rows.filter(row => row.status !== 'resolved').length }]];
     if (q.startsWith('SELECT *, DATE_FORMAT')) {
       let rows = state.rows;
-      if (q.includes('WHERE branch_id = ?')) rows = rows.filter(row => row.branch_id === params[0] && row.department_id === params[1] && row.supplier_key === params[2] && row.created_at > params[3]);
+      if (q.includes("AND source = 'overdue' AND status IN ('open','acknowledged')")) rows = rows.filter(row => row.branch_id === params[0] && row.department_id === params[1] && row.supplier_key === params[2] && row.source === 'overdue' && ['open','acknowledged'].includes(row.status));
+      else if (q.includes('WHERE branch_id = ?')) rows = rows.filter(row => row.branch_id === params[0] && row.department_id === params[1] && row.supplier_key === params[2] && row.created_at > params[3]);
       else if (q.includes('WHERE auto_key = ?')) rows = rows.filter(row => row.auto_key === params[0]);
       else if (q.includes('WHERE id = ?')) rows = rows.filter(row => row.id === Number(params[0]));
       else if (q.includes('WHERE status IN')) rows = rows.filter(row => params.includes(row.status));
@@ -35,6 +36,21 @@ export function queueDb() {
       state.rows.push(row); return [{ insertId: row.id }];
     }
     if (q.startsWith('UPDATE receiving_followups SET auto_key')) { state.rows.find(row => row.id === params[1]).auto_key = params[0]; return [{ affectedRows: 1 }]; }
+    if (q.startsWith('UPDATE receiving_followups SET pending_items_json')) {
+      Object.assign(state.rows.find(row => row.id === params[3]), { pending_items_json: params[0], status: params[1], updated_at: params[2] });
+      return [{ affectedRows: 1 }];
+    }
+    if (q.startsWith('SELECT id, pending_items_json FROM receiving_followups')) {
+      return [structuredClone(state.rows.filter(row => row.source === 'overdue' && ['open','acknowledged'].includes(row.status) && row.auto_key && !String(row.supplier_key).startsWith('issue:')))];
+    }
+    if (q.startsWith('SELECT oi.id FROM order_items oi JOIN orders o')) {
+      return [state.orderItems.filter(item => params.includes(item.id) && ['submitted','confirmed','completed'].includes(item.order_status) && Number(item.quantity || 0) > Number(item.received_quantity || 0)).map(item => ({ id: item.id }))];
+    }
+    if (q.startsWith("UPDATE receiving_followups SET status = 'resolved'")) {
+      const row = state.rows.find(item => item.id === params[1] && ['open','acknowledged'].includes(item.status));
+      if (row) Object.assign(row, { status: 'resolved', updated_at: params[0], updated_by_user_id: null });
+      return [{ affectedRows: row ? 1 : 0 }];
+    }
     if (q.startsWith('UPDATE receiving_followups SET status')) {
       Object.assign(state.rows.find(row => row.id === params[3]), { status: params[0], updated_at: params[1], updated_by_user_id: params[2] });
       return [{ affectedRows: 1 }];

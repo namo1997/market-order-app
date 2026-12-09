@@ -188,7 +188,7 @@ test('background job ownership is opt-in; disabled/unowned processes do not init
 });
 
 test('push worker coalesces overlapping ticks and still discovers followups without configured FCM', async () => {
-  let intervalTick, unblock, ensures = 0, discoveries = 0, issueDiscoveries = 0;
+  let intervalTick, unblock, ensures = 0, discoveries = 0, issueDiscoveries = 0, closes = 0;
   const blocked = new Promise(resolve => { unblock = resolve; });
   const dispatcher = await load('../src/services/receiving-push.js', {
     'node:crypto': { createHash },
@@ -201,12 +201,13 @@ test('push worker coalesces overlapping ticks and still discovers followups with
     '../services/receiving-fcm.js': { createFcm: () => ({ configured: () => false }) },
     '../services/receiving-push.js': dispatcher,
     '../models/receiving-push-schema.js': { ensurePushTables: async () => { ensures++; await blocked; } },
-    '../models/receiving-documents.model.js': { getExpectedItems: async () => { discoveries++; } }
+    '../models/receiving-documents.model.js': { getExpectedItems: async () => { discoveries++; } },
+    '../models/receiving-followups-store.js': { closeSettledOverdueFollowups: async () => { closes++; } }
   }, { setInterval: (fn) => { intervalTick = fn; return { unref() {} }; }, clearInterval() {} });
   const stop = job.initReceivingPushJob();
   await intervalTick(); assert.equal(ensures, 1);
   unblock(); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(discoveries, 1); assert.equal(issueDiscoveries, 1);
+  assert.equal(discoveries, 1); assert.equal(issueDiscoveries, 1); assert.equal(closes, 1);
   await intervalTick(); assert.equal(discoveries, 2); stop();
 });
 

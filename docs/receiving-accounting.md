@@ -22,7 +22,7 @@
 ## 3-way match (ใบสั่ง – ใบรับของ – บิล)
 ใช้ `threeWayMatch({ order_items, receiving_documents, bill_items })` ใน AP ledger โดย `itemKey` = `order_item_id` เดียวกันทั้งสามฝั่ง:
 - ใบสั่ง: `order_items` (quantity, หน่วย, ราคาที่สั่ง)
-- ใบรับของ: บรรทัดเอกสารรับของที่ confirmed (`quantity_received`, `unit_price` ฐาน)
+- ใบรับของ: บรรทัดเอกสารรับของที่ confirmed (`quantity_received`, `unit_price` ฐาน) — ราคาฐาน = ราคาบิล ÷ `unit_multiplier` ที่เก็บไว้ (บรรทัดยอดอย่างเดียว = `amount ÷ (quantity_billed × unit_multiplier)`) ไม่เดาจากจำนวนรับ จึงเท่ากับมูลค่ารับใน ledger และ AP export
 - บิล: ผล OCR ที่คนแก้แล้ว (`quantity_billed`, `unit_price`, `amount`)
 ส่วนต่างจำนวน/ราคา/หน่วย → สถานะ `pending` + รายการส่วนต่างให้ฝ่ายบัญชีตรวจ ก่อนนับเป็นยอดเจ้าหนี้ที่รับรอง
 

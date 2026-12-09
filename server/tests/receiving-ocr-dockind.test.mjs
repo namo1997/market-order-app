@@ -89,8 +89,9 @@ async function createHarness() {
       if (q.startsWith('SELECT') && q.includes('FROM receiving_document_lines')) return [lines.map((l) => ({ ...l }))];
       if (q.startsWith('SELECT') && (q.includes('FROM order_items oi') || q.includes('FROM units'))) return [[]];
       if (q.startsWith('UPDATE receiving_documents SET ocr_status = \'pending\'')) {
-        row.ocr_status = 'pending'; row.ocr_attempt_count++; return [{ affectedRows: 1 }];
+        row.ocr_status = 'pending'; return [{ affectedRows: 1 }];
       }
+      if (q.startsWith('UPDATE receiving_documents SET ocr_attempt_count')) { row.ocr_attempt_count++; return [{ affectedRows: 1 }]; }
       if (q.startsWith('UPDATE receiving_documents SET supplier_name_text')) {
         const fields = ['supplier_name_text', 'doc_ref', 'doc_date', 'subtotal', 'discount', 'vat', 'total',
           'ocr_model', 'ocr_confidence', 'ocr_images_hash', 'ocr_result_json'];
