@@ -187,3 +187,27 @@ export const listStockedProductsWithPacks = async ({ groupId = null, db } = {}) 
     }))
   };
 };
+
+// ---------------- ใบรับเบิกภายใน (2026-12-09) ----------------
+// ใบรับของกลุ่มสินค้าภายใน (product_groups.is_internal) ที่แผนกผู้รับไม่ใช่สโตร์ต้นทางของกลุ่ม
+// = ย้ายของจากสโตร์/ครัวผลิตของเราเอง ไม่มีบิลซัพ ไม่เป็นเจ้าหนี้ จึงไม่ขอบิลและไม่รอราคาให้บัญชี
+// (สโตร์รับกลุ่มของตัวเองจากซัพ = ซื้อเข้า ยังเป็นใบรับปกติ)
+export const internalTransferDocSql = (alias = 'rd') => `EXISTS (
+    SELECT 1 FROM product_groups itg
+    JOIN product_group_withdraw_sources itws ON itws.product_group_id = itg.id
+    WHERE itg.id = ${alias}.product_group_id AND COALESCE(itg.is_internal, 0) = 1
+      AND itws.source_department_id <> COALESCE(${alias}.department_id, 0))`;
+
+// คืน true/false; อ่านไม่ได้ (ตารางเก่า/ทดสอบ) = false เพื่อคงพฤติกรรมเดิม (ใบรับปกติ)
+export const isInternalTransferDocument = async (db, documentId) => {
+  const id = positiveId(documentId);
+  if (!id) return false;
+  try {
+    const [rows] = await db.query(
+      `SELECT ${internalTransferDocSql('rd')} AS internal_transfer FROM receiving_documents rd WHERE rd.id = ?`, [id]);
+    return Boolean(Number(rows?.[0]?.internal_transfer));
+  } catch (error) {
+    console.error('[receiving] internal transfer check failed', error?.message || error);
+    return false;
+  }
+};

@@ -2,6 +2,14 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
+## 2026-12-09 — ใบรับเบิกภายในไม่ขึ้น "รอบิล" — สถานะ: **Staging 9 ธ.ค. 2569 (deployment 6e99bf5d จาก branch รวม `market/staging-internal-receipt-20261209` eb58784d) · Production: รออนุมัติ (branch ปล่อย `market/release-internal-receipt-20261209` บนฐาน ba0f3bcc)**
+
+- เจ้าของสั่ง "แก้ใบรับเบิกภายในไม่ให้ขึ้นรอบิล" หลังทดสอบบน staging: บาร์รับเบิกเครื่องดื่มจากสโตร์ (#324) ขึ้น "รอบิล · รอราคา / ต้องขอบิล 1 ใบ" และระบบเปิดงาน "ขอบิลเพิ่ม 2 รายการ" ให้บัญชี ทั้งที่ไม่มีบิลซัพ
+- กฎ (`stock-source.model.js` `internalTransferDocSql`/`isInternalTransferDocument`): ใบรับของกลุ่มภายใน (`product_groups.is_internal`) ที่แผนกผู้รับไม่ใช่แผนกต้นทางของกลุ่ม = เบิกภายใน (สโตร์รับกลุ่มของตัวเองจากซัพยังเป็นซื้อเข้า); อ่านไม่ได้ = ใบรับปกติ
+- ผล: ใบรับมี `internal_transfer`; หน้าสำเร็จ "เบิกภายใน · ไม่ต้องมีบิล" ไม่มีบรรทัดรอบัญชี; สรุปไม่มี "ต้องขอบิล 1 ใบ"/รายละเอียดมูลค่า; ไม่สร้างงานติดตามขอบิล (ขาด/คืนยังสร้างตามเดิม); ไม่ส่งออกเป็นหลักฐานเจ้าหนี้ (`/api/receiving-export/ap`); ทะเบียนใบรับบัญชีไม่นับรอราคา/มูลค่า และติดป้าย "เบิกภายใน"
+- เทสต์ใหม่ `server/tests/internal-transfer-receipt.test.mjs`, `client/tests/receiving-internal-transfer.test.mjs`
+- Staging: ร้านกาแฟ (27) รับเบิกเครื่องดื่มจากสโตร์สันกำแพง (30) ใบ #326 — หน้าสรุป/สำเร็จ "เบิกภายใน · ไม่ต้องมีบิล", ไม่มีงานติดตาม, ยอด transfer 30→27 ถูก, ทะเบียนบัญชีติดป้ายและไม่นับรอราคา (#320/#322 ซื้อเข้ายังคิดมูลค่า); ส่งออกเจ้าหนี้ตรวจไม่ได้บน staging (ปิดการส่งออก 503) ยืนยันด้วยเทสต์; #324 มีงาน "ขอบิลเพิ่ม" ค้างจากก่อนแก้ (ข้อมูลทดสอบ)
+
 ## 2026-12-09 — แก้บั๊กรองรับสินค้า (ระบบใหม่) 21 ข้อ — สถานะ: **Staging (deployment f8384fa5 จาก branch รวม `claude/staging-receiving-beverage-20261209` cd4c4c8c = 8e658256 + เครื่องดื่ม 55d81faa) · **Production 9 ธ.ค. 2569 (deployment `a72142cd-7368-4dcd-a409-1313528078ca`, commit `8e9ebe07`)**
 
 - ปล่อย Production ตามเจ้าของสั่ง "ขึ้น Production": merge `market/production-base` def6ae3e (เครื่องดื่ม d9324f0f) เข้า branch → `8e9ebe07` (runtime เท่ากับ staging cd4c4c8c ต่างแค่ลำดับฟังก์ชันใน receiving-documents-helpers.js); FASTCHECK OK 8e9ebe07 สองรอบ (server 829, client 914, pilot 55); GitHub `claude/receiving-bugfix-20261209` = 8e9ebe07 ก่อน deploy; สำรอง `backups/pre-release-market-20261209T0857Z` (607 MB, 145 ตาราง, ~9 นาที); กุญแจ `market-order/production`; build ผ่านครั้งแรก; hash server/src+client/src ในคอนเทนเนอร์ = worktree (`d02025be…`); `/health` 200, `/health/db` ต่อฐานได้, log เริ่มไม่มี error

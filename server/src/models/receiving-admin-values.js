@@ -1,5 +1,6 @@
 import { reviewLedger, decimalString } from '../utils/receiving-value.js';
 import { aggregateBranchLines } from './receiving-branch-policy.js';
+import { internalTransferDocSql } from './stock-source.model.js';
 
 // Keep missing line coverage unknown. In particular, an old header without
 // lines cannot establish that the supplier delivered goods worth zero baht.
@@ -17,6 +18,8 @@ function valuation(doc) {
   }
 }
 export function receiptValue(doc) {
+  // 2026-12-09: internal transfer = no supplier value to check (not a payable, never "รอราคา").
+  if (Number(doc.internal_transfer) === 1 || doc.internal_transfer === true) return null;
   const ledger = valuation(doc);
   if (!ledger) return null;
   return { received_known: decimalString(ledger.received), received_net: decimalString(ledger.receivedNet),
@@ -29,7 +32,7 @@ const columns = `line.id, line.product_id, line.unit_id, line.branch_weight, lin
 
 export async function confirmedValues(db, filters) {
   const [rows] = await db.query(`SELECT rd.id AS ledger_document_id, rd.receiving_scope, rd.total, rd.discount, rd.vat,
-    ${columns} FROM receiving_documents rd
+    ${internalTransferDocSql('rd')} AS internal_transfer, ${columns} FROM receiving_documents rd
     LEFT JOIN receiving_document_lines line ON line.document_id = rd.id
     ${filters.where} AND rd.status = 'confirmed' ORDER BY rd.id, line.id`, filters.params);
   const docs = new Map();
@@ -40,6 +43,7 @@ export async function confirmedValues(db, filters) {
   }
   let known = 0n, net = 0n, pending = 0, unknown = 0;
   for (const doc of docs.values()) {
+    if (Number(doc.internal_transfer) === 1) continue;
     const ledger = valuation(doc);
     if (!ledger) { unknown++; continue; }
     known += ledger.received; net += ledger.receivedNet; pending += ledger.pendingPrices.length;

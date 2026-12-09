@@ -1,7 +1,7 @@
 import { RECEIVING_GROUP_SQL } from './receiving-group-sql.js';
 import { aggregateBranchLines, canReceiveBranch } from './receiving-branch-policy.js';
 import { addDaysToDateKey, getBangkokDateKey, toBangkokDateKey } from '../utils/bangkok-date.js';
-import { fetchStockedProductIds, getPurchasePackMap } from './stock-source.model.js';
+import { fetchStockedProductIds, getPurchasePackMap, isInternalTransferDocument } from './stock-source.model.js';
 import {
   computeDocumentWarnings,
   createReceivingError,
@@ -735,6 +735,8 @@ export const loadDocumentBundleById = async (db, documentId, { includeLines = tr
     includeLines
   });
   if (includeLines && bundle.lines?.length) bundle.lines = await withStockLineInfo(db, docRow, bundle.lines);
+  // 2026-12-09: เบิกจากสโตร์/ครัวผลิตของเราเอง — ไม่มีบิลซัพ ไม่รอบิล/ราคาให้บัญชี
+  if (await isInternalTransferDocument(db, docRow.id)) bundle.internal_transfer = true;
   if (docRow.status === 'draft' && !docRow.counted_complete_at) return redactBlindDocument(bundle);
   if (includeLines) {
     const expected = await fetchExpectedOrderItemsFlat(db, { branchId: docRow.branch_id,

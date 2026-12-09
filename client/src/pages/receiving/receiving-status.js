@@ -82,7 +82,10 @@ export function priceCompleteness(lines) {
 }
 
 // Receiving confirmation proves receipt only; evidence still needs accounting review.
+// 2026-12-09: a withdrawal from our own store/kitchen (doc.internal_transfer) has no supplier bill,
+// so it never waits for a bill or a price.
 export function receiptEvidence(doc) {
+  if (doc.internal_transfer) return { waitingBill: false, waitingPrice: false, label: 'เบิกภายใน · ไม่ต้องมีบิล', nextAction: '' };
   const received = (doc.lines || []).filter(line => Number(line.quantity_received) > 0);
   const waitingBill = doc.kind === 'manual_receipt' || received.some(line => line.review_decision === 'missing_bill');
   const waitingPrice = doc.kind === 'manual_receipt' || received.some(line => !hasLinePrice(line) || line.review_decision === 'price_review');

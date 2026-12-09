@@ -1,4 +1,5 @@
 import { bangkokTimestamp, exportDocument } from './receiving-ap-export-values.js';
+import { internalTransferDocSql } from './stock-source.model.js';
 
 const invalid = () => { throw Object.assign(new Error('พารามิเตอร์ส่งออกไม่ถูกต้อง'), { code: 'VALIDATION_FAILED' }); };
 const epoch = value => String(new Date(value).getTime() / 1000);
@@ -40,7 +41,8 @@ export async function listApDocuments(db, filters, now = new Date()) {
     await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
     started = true;
-    const clauses = ["d.status IN ('confirmed','void')"], params = [];
+    // 2026-12-09: internal transfers are not supplier payables (no bill, no supplier).
+    const clauses = ["d.status IN ('confirmed','void')", `NOT ${internalTransferDocSql('d')}`], params = [];
     if (filters.since !== null) { clauses.push('d.updated_at >= FROM_UNIXTIME(?)'); params.push(filters.since); }
     if (filters.after) {
       clauses.push('(d.updated_at > FROM_UNIXTIME(?) OR (d.updated_at = FROM_UNIXTIME(?) AND d.id > ?))');
