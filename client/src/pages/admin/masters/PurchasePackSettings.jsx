@@ -5,50 +5,52 @@ import { purchasePacksAPI } from '../../../api/purchase-packs';
 
 // ขนาดบรรจุตอนซื้อ (ลัง/แพ็ค) ของสินค้าที่เก็บในสโตร์ (2026-12-09)
 // ใช้ตอนนับรับของ: กรอก "2 ลัง + 3" แล้วระบบคิดเป็นหน่วยฐาน สต็อกยังเก็บเป็นหน่วยฐานเสมอ
-// มือถือ: ชื่อเต็มบรรทัด แล้วช่องลังอยู่บรรทัดล่าง · จอกว้าง: บรรทัดเดียว; ชื่อกลุ่มแสดงเฉพาะตอนดูทุกกลุ่ม
+// กดน้อย อ่านน้อย (เจ้าของ 9 ธ.ค. 69): เลือกหน่วยบรรจุจากรายการ, พิมพ์จำนวนแล้วบันทึกเองเมื่อออกจากช่อง, ✓ เมื่อบันทึกแล้ว
+// มือถือ: ชื่อเต็มบรรทัด แล้วช่องอยู่บรรทัดล่าง · จอกว้าง: บรรทัดเดียว; ชื่อกลุ่มแสดงเฉพาะตอนดูทุกกลุ่ม
+const PACK_LABELS = ['ลัง', 'แพ็ค', 'กล่อง', 'โหล'];
 const PackRow = ({ product, showGroup, onSaved }) => {
-  const [size, setSize] = useState(product.pack ? String(product.pack.pack_size) : '');
-  const [label, setLabel] = useState(product.pack?.pack_unit_label || 'ลัง');
+  const savedSize = product.pack ? String(product.pack.pack_size) : '';
+  const savedLabel = product.pack?.pack_unit_label || 'ลัง';
+  const [size, setSize] = useState(savedSize);
+  const [label, setLabel] = useState(savedLabel);
   const [state, setState] = useState('');
-  const dirty = size !== (product.pack ? String(product.pack.pack_size) : '') || (size !== '' && label !== (product.pack?.pack_unit_label || 'ลัง'));
-  const save = async () => {
+  const save = async (nextSize, nextLabel) => {
+    if (nextSize === savedSize && (nextSize === '' || nextLabel === savedLabel)) return;
     setState('saving');
     try {
-      const response = await purchasePacksAPI.save(product.product_id, size === '' ? null : size, label.trim() || 'ลัง');
+      const response = await purchasePacksAPI.save(product.product_id, nextSize === '' ? null : nextSize, nextLabel);
       onSaved(product.product_id, response?.data || null);
       setState('saved');
     } catch (error) {
       setState(error?.response?.data?.message || 'บันทึกไม่สำเร็จ');
     }
   };
+  const labels = PACK_LABELS.includes(label) ? PACK_LABELS : [...PACK_LABELS, label];
   return (
     <li className="border-b border-gray-100 py-3 sm:flex sm:items-center sm:gap-3">
       <div className="min-w-0 sm:flex-1">
         <p className="font-medium text-gray-900">{product.name}</p>
         {showGroup && <p className="text-xs text-gray-500">{product.group_names}</p>}
       </div>
-      <div className="mt-2 flex items-center gap-2 sm:mt-0">
-        <label className="flex flex-1 items-center gap-1 text-sm text-gray-700 sm:flex-none">
-          1
-          <input aria-label={`ชื่อหน่วยบรรจุ ${product.name}`} value={label} maxLength={30}
-            onChange={(event) => { setLabel(event.target.value); setState(''); }}
-            className="w-16 rounded-lg border border-gray-300 px-2 py-2 text-center" />
-          =
-          <input aria-label={`จำนวนต่อ${label || 'ลัง'} ${product.name}`} inputMode="decimal" value={size} placeholder="ไม่ใช้"
-            onChange={(event) => { setSize(event.target.value.trim()); setState(''); }}
-            className="w-20 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 py-2 text-right sm:flex-none" />
-          <span className="whitespace-nowrap">{product.unit_name || 'หน่วย'}</span>
-        </label>
-        <button type="button" disabled={!dirty || state === 'saving'} onClick={save}
-          className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm text-white disabled:bg-gray-200 disabled:text-gray-500">
-          {state === 'saving' ? 'กำลังบันทึก' : 'บันทึก'}
-        </button>
+      <div className="mt-2 flex items-center gap-2 text-sm text-gray-700 sm:mt-0">
+        <select aria-label={`หน่วยบรรจุ ${product.name}`} value={label}
+          onChange={(event) => { setLabel(event.target.value); if (size !== '') save(size, event.target.value); }}
+          className="rounded-lg border border-gray-300 bg-white px-2 py-2">
+          {labels.map((item) => <option key={item} value={item}>{item}</option>)}
+        </select>
+        ละ
+        <input aria-label={`จำนวนต่อ${label} ${product.name}`} inputMode="decimal" enterKeyHint="done" value={size} placeholder="-"
+          onChange={(event) => { setSize(event.target.value.trim()); setState(''); }}
+          onBlur={() => save(size, label)}
+          onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+          className="w-20 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 py-2 text-right sm:flex-none" />
+        <span className="whitespace-nowrap">{product.unit_name || 'หน่วย'}</span>
+        <span role="status" aria-label={state === 'saved' ? 'บันทึกแล้ว' : undefined}
+          className={`w-5 shrink-0 text-center ${state === 'saved' ? 'text-emerald-600' : 'text-gray-400'}`}>
+          {state === 'saving' ? '…' : state === 'saved' ? '✓' : ''}
+        </span>
       </div>
-      {state && state !== 'saving' && (
-        <p role="status" className={`mt-1 text-xs sm:mt-0 ${state === 'saved' ? 'text-emerald-700' : 'text-red-600'}`}>
-          {state === 'saved' ? 'บันทึกแล้ว' : state}
-        </p>
-      )}
+      {state && !['saving', 'saved'].includes(state) && <p role="alert" className="mt-1 text-xs text-red-600">{state}</p>}
     </li>
   );
 };
