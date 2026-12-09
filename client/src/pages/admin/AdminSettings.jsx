@@ -195,6 +195,13 @@ export const AdminSettings = () => {
             color: 'bg-rose-100 text-rose-600'
         },
         {
+            title: 'ขนาดลังตอนรับของ',
+            icon: 'calculator',
+            path: '/admin/settings/purchase-packs',
+            color: 'bg-orange-100 text-orange-600',
+            description: 'สโตร์นับรับของเป็นลัง/แพ็คได้ สต็อกยังเป็นหน่วยเดิม'
+        },
+        {
             title: 'รายงานใช้วัตถุดิบ',
             icon: 'chart',
             path: '/admin/settings/usage-report',

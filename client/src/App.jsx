@@ -72,6 +72,10 @@ const UnitConversionManagement = lazyNamed(
   () => import('./pages/admin/masters/UnitConversionManagement'),
   'UnitConversionManagement'
 );
+const PurchasePackSettings = lazyNamed(
+  () => import('./pages/admin/masters/PurchasePackSettings'),
+  'PurchasePackSettings'
+);
 const WithdrawSourceMappingManagement = lazyNamed(
   () => import('./pages/admin/masters/WithdrawSourceMappingManagement'),
   'WithdrawSourceMappingManagement'
@@ -444,6 +448,11 @@ const App = () => {
         <Route path="/admin/settings/unit-conversions" element={
           <ProtectedRoute requireAdmin>
             <UnitConversionManagement />
+          </ProtectedRoute>
+        } />
+        <Route path="/admin/settings/purchase-packs" element={
+          <ProtectedRoute requireAdmin>
+            <PurchasePackSettings />
           </ProtectedRoute>
         } />
         <Route path="/admin/settings/withdraw-source-mappings" element={

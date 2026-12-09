@@ -143,3 +143,47 @@ export const savePurchasePack = async ({ productId, packSize, packUnitLabel, use
   );
   return { status: 'ok', pack: { product_id: id, ...checked.pack } };
 };
+
+// รายการสินค้าที่เก็บในสโตร์ (มีกลุ่มที่มีแผนกต้นทาง) พร้อมขนาดลังปัจจุบัน สำหรับหน้าตั้งค่า
+// groupId ว่าง = ทุกกลุ่มสโตร์
+export const listStockedProductsWithPacks = async ({ groupId = null, db } = {}) => {
+  db = db || await defaultDb();
+  await ensurePurchasePackTable(db);
+  const group = positiveId(groupId);
+  const [groups] = await db.query(
+    `SELECT pg.id, pg.name, d.name AS source_department_name
+     FROM product_group_withdraw_sources ws
+     JOIN product_groups pg ON pg.id = ws.product_group_id AND pg.is_active = true
+     JOIN departments d ON d.id = ws.source_department_id
+     ORDER BY pg.name, pg.id`
+  );
+  const [rows] = await db.query(
+    `SELECT p.id, p.name, u.name AS unit_name, pp.pack_size, pp.pack_unit_label,
+       GROUP_CONCAT(DISTINCT sg.name ORDER BY sg.name SEPARATOR ', ') AS group_names
+     FROM products p
+     LEFT JOIN units u ON u.id = p.unit_id
+     LEFT JOIN product_purchase_packs pp ON pp.product_id = p.id
+     JOIN (
+       SELECT p2.id AS product_id, ws.product_group_id FROM products p2
+       JOIN product_group_withdraw_sources ws ON ws.product_group_id = p2.product_group_id
+       UNION
+       SELECT gl.product_id, ws.product_group_id FROM product_group_links gl
+       JOIN product_group_withdraw_sources ws ON ws.product_group_id = gl.product_group_id
+     ) stocked ON stocked.product_id = p.id
+     JOIN product_groups sg ON sg.id = stocked.product_group_id AND sg.is_active = true
+     WHERE p.is_active = true ${group ? 'AND stocked.product_group_id = ?' : ''}
+     GROUP BY p.id, p.name, u.name, pp.pack_size, pp.pack_unit_label
+     ORDER BY p.name, p.id`,
+    group ? [group] : []
+  );
+  return {
+    groups: (groups || []).map((row) => ({ id: Number(row.id), name: row.name, source_department_name: row.source_department_name })),
+    products: (rows || []).map((row) => ({
+      product_id: Number(row.id),
+      name: row.name,
+      unit_name: row.unit_name || '',
+      group_names: row.group_names || '',
+      pack: row.pack_size == null ? null : toPack(row)
+    }))
+  };
+};
