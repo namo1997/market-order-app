@@ -3,6 +3,7 @@ import { ensureIssueTables } from '../models/receiving-issues-schema.js';
 import { ensureQueueTables } from '../models/receiving-queue-schema.js';
 import { createIssue, history, locked, transaction } from '../models/receiving-issues-store.js';
 import { discrepancies, stamp, iso, units, decimal } from '../models/receiving-issues-policy.js';
+import { isInternalTransferDocument } from '../models/stock-source.model.js';
 const system = {role:'super_admin',name:'ระบบติดตามปัญหา'};
 // Freeze a single bill request per receipt; shortages/returns keep line keys.
 export function groupBillRequests(candidates) {
@@ -21,6 +22,9 @@ export function groupBillRequests(candidates) {
     note:`ขอบิลเพิ่ม ${items.length} รายการ: ${items.map(item => `${item.product_name} ${item.quantity.replace(/\.00$/, '')} ${item.unit_text}`).join(', ')}`.slice(0,1000)};
   return candidates.flatMap(issue => issue === requests[0] ? [group] : requests.includes(issue) ? [] : [issue]);
 }
+// 2026-12-09: an internal transfer (withdrawal from our own store/kitchen) has no supplier bill, so it
+// never asks accounting for one. Shortages/returns still become follow-ups.
+export const isBillRequest = issue => issue.type === 'wrong_item' && (issue.review_decision === 'missing_bill' || issue.note?.startsWith('ไม่มีในบิล'));
 export async function scanConfirmedIssues(db, documentId, now=new Date()) {
   await ensureIssueTables(db);
   const [docs]=await db.query('SELECT id,status FROM receiving_documents WHERE id=?',[documentId]);
@@ -31,7 +35,9 @@ export async function scanConfirmedIssues(db, documentId, now=new Date()) {
   const candidates=audits.length ? JSON.parse(audits[0].details_json).issue_candidates : null;
   // Older confirmations have no frozen count: compare the bill only, never today's order balance.
   const [lines]=candidates ? [[]] : await db.query('SELECT id,bill_text,product_name,quantity_billed,quantity_received,unit_price FROM receiving_document_lines WHERE document_id=? ORDER BY id',[documentId]);
-  for(const issue of groupBillRequests(candidates || discrepancies(lines))) {
+  const internal = await isInternalTransferDocument(db, documentId);
+  const found = candidates || discrepancies(lines);
+  for(const issue of groupBillRequests(internal ? found.filter(issue => !isBillRequest(issue)) : found)) {
     const key=issue.request_items ? `auto-${documentId}-bill-request` : `auto-${documentId}-${issue.line_id}-${issue.type}`;
     await createIssue(db,system,{...issue,document_id:documentId,client_uuid:key},now,key);
   }

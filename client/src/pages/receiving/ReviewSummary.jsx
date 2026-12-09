@@ -20,9 +20,9 @@ export function ReviewSummary({ doc, compact = false, expanded = false, onChange
       {ledger.missingPrice && <div><dt>รายการรอราคา ({ledger.pendingPrices.length})</dt><dd>รอตรวจราคา</dd>{ledger.pendingPrices.map(row => <p key={row.id}>{row.name} · {qtyText(row.quantity)} {row.unit} · {row.outsideBill ? 'ไม่มีในบิล' : 'รอราคาจากบิล'}</p>)}</div>}
     </dl>
     <p className="ra-coverage">ทราบราคา {knownCount} จาก {receivedCount} รายการที่รับ · {ledger.missingPrice ? 'ยังไม่ทราบมูลค่ารับทั้งหมด' : 'คำนวณมูลค่ารับจากข้อมูลราคาที่มีแล้ว'}</p>
-    <p className="ra-accounting-next">รอบัญชีตรวจราคาและยอดชำระ</p>
+    {!doc.internal_transfer && <p className="ra-accounting-next">รอบัญชีตรวจราคาและยอดชำระ</p>}
     <div className="ra-summary-details">{!expanded && <details><summary>รายละเอียดสรุป</summary><p>รวมรายการสุทธิ {formatBaht(ledger.net)} บาท</p><p>ส่วนลด {formatBaht(ledger.discount)} บาท</p><p>ภาษี {formatBaht(ledger.vat)} บาท</p></details>}{expanded && <p>รวมรายการสุทธิ {formatBaht(ledger.net)} บาท</p>}</div><p>มูลค่ารับใช้ราคาบิลและส่วนลด/ภาษีเดิม บัญชีตรวจราคาและยอดชำระต่อ</p>
-    <details className="ra-line-details"><summary>ดูรายการรับและข้อแตกต่าง</summary><div className="rc-stack">    {doc.lines.filter(line => line.review_decision !== 'accept').map(line => <article className="ra-card" key={line.id}><strong className="receiving-bill-text">{line.product_name}</strong><p>{receiptDecisionText(line)}</p></article>)}
+    <details className="ra-line-details"><summary>ดูรายการรับและข้อแตกต่าง</summary><div className="rc-stack">    {doc.lines.filter(line => line.review_decision !== 'accept').map(line => <article className="ra-card" key={line.id}><strong className="receiving-bill-text">{line.product_name}</strong><p>{receiptDecisionText(line, { internal: !!doc.internal_transfer })}</p></article>)}
     {doc.scope === 'branch' && doc.lines.map(line => <DepartmentAllocation key={line.id} line={line} showProduct />)}
 </div></details>
   </section>;

@@ -2,6 +2,13 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
+## 2026-12-09 — ใบรับเบิกภายในไม่ขึ้น "รอบิล" — สถานะ: **Local (branch `market/internal-receipt-no-bill-20261209`)**
+
+- เจ้าของสั่ง "แก้ใบรับเบิกภายในไม่ให้ขึ้นรอบิล" หลังทดสอบบน staging: บาร์รับเบิกเครื่องดื่มจากสโตร์ (#324) ขึ้น "รอบิล · รอราคา / ต้องขอบิล 1 ใบ" และระบบเปิดงาน "ขอบิลเพิ่ม 2 รายการ" ให้บัญชี ทั้งที่ไม่มีบิลซัพ
+- กฎ (`stock-source.model.js` `internalTransferDocSql`/`isInternalTransferDocument`): ใบรับของกลุ่มภายใน (`product_groups.is_internal`) ที่แผนกผู้รับไม่ใช่แผนกต้นทางของกลุ่ม = เบิกภายใน (สโตร์รับกลุ่มของตัวเองจากซัพยังเป็นซื้อเข้า); อ่านไม่ได้ = ใบรับปกติ
+- ผล: ใบรับมี `internal_transfer`; หน้าสำเร็จ "เบิกภายใน · ไม่ต้องมีบิล" ไม่มีบรรทัดรอบัญชี; สรุปไม่มี "ต้องขอบิล 1 ใบ"/รายละเอียดมูลค่า; ไม่สร้างงานติดตามขอบิล (ขาด/คืนยังสร้างตามเดิม); ไม่ส่งออกเป็นหลักฐานเจ้าหนี้ (`/api/receiving-export/ap`); ทะเบียนใบรับบัญชีไม่นับรอราคา/มูลค่า และติดป้าย "เบิกภายใน"
+- เทสต์ใหม่ `server/tests/internal-transfer-receipt.test.mjs`, `client/tests/receiving-internal-transfer.test.mjs`
+
 ## 2026-12-09 — ระบบสต็อกเครื่องดื่ม: สโตร์รับซื้อเข้าตามบิล — สถานะ: **Production 9 ธ.ค. 2569 (deployment `d9324f0f-ee2b-47f4-a0f4-92a561316d6a`, commit `dfa704e2`)**
 
 - ปล่อย Production ตามเจ้าของสั่ง "ขึ้น Production" และ "ทำต่อได้เลย ไม่ต้องรอผม": deployment ก่อนหน้า 115f484c (ฐาน 6aebd6cf) ไม่เปลี่ยนตั้งแต่ 27 พ.ย.; FASTCHECK OK dfa704e2 สองรอบ (server 779, client 882, pilot 55); GitHub `market/beverage-stock-20261209` = dfa704e2 ก่อน deploy; กุญแจ `market-order/production`; build ผ่านครั้งแรก; hash server/src+client/src ในคอนเทนเนอร์ = worktree (`adfadf3d…`); หน้าเว็บ/API ตอบ 200, log เริ่มไม่มี error, cron ตัดขายตั้งเวลาครบ; ไม่รวมงานแก้บั๊กรับของของ session อื่น (`claude/receiving-bugfix-20261209` ยังอยู่แค่ staging)

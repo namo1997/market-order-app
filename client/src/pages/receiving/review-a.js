@@ -71,14 +71,14 @@ export function rowDecision(line, doc) {
 }
 export { reviewLedger } from './review-ledger.js';
 // Persisted decisions use the same wording in the app summary and accounting.
-export function receiptDecisionText(line) {
+export function receiptDecisionText(line, { internal = false } = {}) {
   const unit = line.unit_text || line.ordered_unit || 'หน่วย';
   const received = qtyText(line.quantity_received);
   switch (line.review_decision) {
     case 'not_delivered': return 'ไม่ได้มาส่ง · ค้างตามใบสั่ง (ตามของ)';
     case 'over_order': return `ยืนยันรับเกินใบสั่ง ${received} ${unit}`;
     case 'not_received': return `ไม่รับ · คืนร้าน ${qtyText(line.counted_quantity)} ${unit} · ${line.return_status === 'collected' ? 'ร้านมารับแล้ว · รอหลักฐาน' : 'รอร้านมารับ'}`;
-    case 'missing_bill': return `รับ ${received} ${unit} · ให้บัญชีขอบิลจากร้าน`;
+    case 'missing_bill': return internal ? `รับ ${received} ${unit}` : `รับ ${received} ${unit} · ให้บัญชีขอบิลจากร้าน`;
     case 'wrong_product': return `รับ ${received} ${unit} · ตรวจสินค้า/หน่วยแล้ว`;
     case 'price_review': return `รับ ${received} ${unit} · ให้บัญชีตรวจราคา`;
     case 'over': return `รับ ${received} เป็นของเกิน`;
@@ -114,7 +114,7 @@ export function signSummaryText(doc) {
   const head = `รับ ${received} จาก ${doc.lines.length} รายการ`;
   if (doc.kind === 'manual_receipt') {
     const differing = doc.lines.filter(lineDiffersFromOrder).length;
-    return `${head} · ${differing ? `${differing} รายการไม่ตรงใบสั่ง` : 'ตรงใบสั่งทุกรายการ'} · ต้องขอบิล 1 ใบ`;
+    return `${head} · ${differing ? `${differing} รายการไม่ตรงใบสั่ง` : 'ตรงใบสั่งทุกรายการ'}${doc.internal_transfer ? '' : ' · ต้องขอบิล 1 ใบ'}`;
   }
   return `${head} · ${doc.lines.filter(line => line.review_decision !== 'accept').length} ข้อแตกต่าง`;
 }

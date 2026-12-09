@@ -4,6 +4,7 @@ import { createReceivingError, normalizeBillDate, formatQuantity } from '../serv
 import { getBangkokDateKey } from '../utils/bangkok-date.js';
 import { confirmedValues, pageValues, receiptValue } from './receiving-admin-values.js';
 import { adminAudit } from './receiving-admin-history.js';
+import { internalTransferDocSql } from './stock-source.model.js';
 
 export function assertLedgerReader(user) {
   if (!canReadReceivingLedger(user)) throw createReceivingError('FORBIDDEN', 'เฉพาะบัญชีหรือผู้ดูแล');
@@ -75,7 +76,8 @@ export async function listLedger(db, { user, query = {}, today = getBangkokDateK
     COALESCE(SUM(rd.status = 'confirmed' AND rd.total IS NULL), 0) AS unknown_total_count
     FROM receiving_documents rd ${f.where}`, [today, ...f.params]);
   const [rows] = await db.query(`SELECT ${RECEIVING_DOCUMENT_SELECT_COLUMNS},
-    b.name AS branch_name, d.name AS department_name, ${discrepancy} AS has_discrepancy
+    b.name AS branch_name, d.name AS department_name, ${discrepancy} AS has_discrepancy,
+    ${internalTransferDocSql('rd')} AS internal_transfer
     FROM receiving_documents rd ${names} ${f.where}
     ORDER BY rd.delivery_date DESC, rd.id DESC LIMIT ? OFFSET ?`, [...f.params, f.pageSize, f.offset]);
   const values = await pageValues(db, rows);
@@ -86,6 +88,7 @@ export async function listLedger(db, { user, query = {}, today = getBangkokDateK
     const mapped = mapReceivingDocumentRow(row, { includeLines: false });
     return { ...(locked ? redactBlindDocument(mapped) : mapped), ...displayNames(row),
       has_discrepancy: locked ? null : Boolean(Number(row.has_discrepancy)),
+      ...(Number(row.internal_transfer) === 1 ? { internal_transfer: true } : {}),
       receipt_value: locked ? null : values.get(Number(row.id)) ?? null };
   }),
   pagination: { page: f.page, page_size: f.pageSize, total: Number(count.total_count || 0),
@@ -113,7 +116,8 @@ export async function ledgerDetail(db, { user, id }) {
   const documentId = integer(id, null);
   if (!documentId) throw createReceivingError('NOT_FOUND', 'ไม่พบเอกสารรับสินค้า');
   const [docs] = await db.query(`SELECT ${RECEIVING_DOCUMENT_SELECT_COLUMNS},
-    b.name AS branch_name, d.name AS department_name FROM receiving_documents rd ${names}
+    b.name AS branch_name, d.name AS department_name, ${internalTransferDocSql('rd')} AS internal_transfer
+    FROM receiving_documents rd ${names}
     WHERE rd.id = ? LIMIT 1`, [documentId]);
   if (!docs.length) throw createReceivingError('NOT_FOUND', 'ไม่พบเอกสารรับสินค้า');
   const [lines] = await db.query(`SELECT line.*, oi.quantity AS quantity_ordered,
@@ -130,6 +134,7 @@ export async function ledgerDetail(db, { user, id }) {
     FROM receiving_issues WHERE document_id = ? ORDER BY id DESC`, [documentId]);
   const document = mapReceivingDocumentRow(docs[0], { lines, images });
   const result = { ...document, ...displayNames(docs[0]), voided_at: docs[0].voided_at || null,
+    ...(Number(docs[0].internal_transfer) === 1 ? { internal_transfer: true } : {}),
     void_reason: docs[0].void_reason || null,
     lines: document.lines.map((line, index) => ({ ...line,
       // Older documents have no blind-count field: show unknown, do not infer a physical count.
