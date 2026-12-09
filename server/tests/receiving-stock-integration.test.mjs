@@ -85,7 +85,9 @@ test('first balance row is locked through upsert; two separate receipts cannot l
     queryHook: (sql, args) => { if (sql.includes('inventory_balance')) calls.push({ sql, args }); } });
   h.state.inventoryBalances.delete('7:10');
   const a = await receipt(h, { uuid: 'first-stock-row-1', lines: [{ product_id: 7, order_item_id: 50, quantity_received: '0.10' }] });
-  const b = await receipt(h, { uuid: 'first-stock-row-2', lines: [{ product_id: 7, order_item_id: 50, quantity_received: '0.20' }] });
+  // Second receipt is a no-order line of the same product/department: two documents counted before
+  // either confirm cannot both add to one order item any more (RECEIVING_ORDER_CHANGED).
+  const b = await receipt(h, { uuid: 'first-stock-row-2', items: [], lines: [{ product_id: 7, quantity_received: '0.20' }] });
   const results = await Promise.all([confirm(h, a), confirm(h, b)]);
   assert.deepEqual(results.map(r => r.statusCode), [200, 200]);
   assert.equal(stock(h), 0.3);

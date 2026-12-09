@@ -1,5 +1,5 @@
 import { ensureIssueTables } from './receiving-issues-schema.js';
-import { mayVoid, receiptNote, appendReceiptNote, removeReceiptNote, hasAutoReceiveNote, stripAutoReceiveNote, pickAutoReceiveNote } from './receiving-void-policy.js';
+import { isAccountingRole, mayVoid, receiptNote, appendReceiptNote, removeReceiptNote, hasAutoReceiveNote, stripAutoReceiveNote, pickAutoReceiveNote } from './receiving-void-policy.js';
 import { createDocumentManualOrderItems, voidDocumentManualOrder } from './receiving-manual-order.js';
 import { documentNotificationPayload } from '../services/receiving-notify-policy.js';
 import { enqueueReceivingNotification, dispatchReceivingNotification } from '../services/receiving-notification-outbox.js';
@@ -55,6 +55,38 @@ const lockLinkedOrderItems = async (connection, docId) => {
   for (const id of ids) {
     await connection.query('SELECT id FROM order_items WHERE id = ? FOR UPDATE', [id]);
   }
+};
+
+// Optimistic check at confirm (no schema change): a linked order item must not have been received by
+// ANOTHER receiving document after this one was counted (stale draft of another day, department vs
+// branch draft, a second phone). Ordering uses audit row ids (AUTO_INCREMENT: this document's
+// `blind_count` vs the other document's `confirm`), not order_items.received_at: received_at is a JS
+// Date rounded to whole seconds by MySQL while counted_complete_at is UTC_TIMESTAMP() truncated, so the
+// normal "count right after the previous bill was confirmed" case could look later than the count.
+// Only lines that actually wrote the order item count (applied_order_received_quantity set). The
+// nightly auto-receive writes no document, so its state stays replaceable as before.
+const assertOrderUnchangedSinceCount = async (connection, docId, lines) => {
+  const orderItemIds = [...new Set(lines.filter(line => line.order_item_id).map(line => Number(line.order_item_id)))];
+  if (!orderItemIds.length) return;
+  const [counts] = await connection.query(
+    `SELECT MAX(id) AS id FROM receiving_document_audits WHERE document_id = ? AND action = 'blind_count'`, [docId]);
+  const countAuditId = counts?.[0]?.id;
+  if (countAuditId == null) return; // counted before the blind-count audit existed: nothing to compare
+  const [changed] = await connection.query(
+    `SELECT DISTINCT rdl.order_item_id
+     FROM receiving_document_lines rdl
+     JOIN receiving_documents rd ON rd.id = rdl.document_id
+     JOIN receiving_document_audits ra ON ra.document_id = rd.id AND ra.action = 'confirm'
+     WHERE rdl.document_id <> ? AND rd.status = 'confirmed' AND ra.id > ?
+       AND rdl.applied_order_received_quantity IS NOT NULL
+       AND rdl.order_item_id IN (${orderItemIds.map(() => '?').join(', ')})`,
+    [docId, Number(countAuditId), ...orderItemIds]);
+  if (!changed?.length) return;
+  const ids = new Set(changed.map(row => Number(row.order_item_id)));
+  const names = [...new Set(lines.filter(line => ids.has(Number(line.order_item_id)))
+    .map(line => String(line.product_name || line.bill_text || `#${line.order_item_id}`).trim()))];
+  throw createReceivingError('RECEIVING_ORDER_CHANGED',
+    `ใบสั่งนี้มีการรับของจากใบอื่นหลังนับ · โหลดใบใหม่แล้วตรวจอีกครั้ง (${names.join(', ')})`, 409);
 };
 
 // 7. POST /:id/signatures
@@ -218,6 +250,17 @@ export const confirmReceivingDocument = async ({
       throw createReceivingError('VALIDATION_FAILED', 'กรุณายืนยันสินค้าที่ AI เสนอก่อนรับเข้าคลัง');
     }
     if ((lines || []).some(line => !line.review_decision)) throw createReceivingError('NOT_DRAFT', 'ต้องตัดสินใจทุกรายการก่อนยืนยัน');
+    // A bill receipt is evidence for accounts payable: at least one bill page. Without a bill the
+    // document is switched to manual_receipt (PUT kind), or every line is marked missing_bill /
+    // not_received (accounting then requests the bill through the missing-bill followup).
+    if (doc.kind === 'bill' && lines.some(line => !['missing_bill', 'not_received'].includes(line.review_decision))) {
+      const [pages] = await connection.query(
+        'SELECT id FROM receiving_document_images WHERE document_id = ? LIMIT 1', [docId]);
+      if (!pages?.length) {
+        throw createReceivingError('BILL_IMAGE_REQUIRED',
+          'ใบรับแบบมีบิลต้องมีรูปบิลอย่างน้อย 1 หน้า · ถ่ายรูปบิล หรือเปลี่ยนเป็นรับแบบไม่มีบิล', 422);
+      }
+    }
     const positiveLines = (lines || []).filter(
       (line) => (roundQty2(line.quantity_received) ?? 0) > 0
     );
@@ -259,6 +302,7 @@ export const confirmReceivingDocument = async ({
       supplierNameText: doc.supplier_name_text
     });
 
+    await assertOrderUnchangedSinceCount(connection, docId, lines || []);
     const notificationPayload = documentNotificationPayload(doc, lines, scopedItems);
     await createDocumentManualOrderItems(connection, doc, lines);
     const currentWarnings = parseJsonArraySafe(doc.warnings_json);
@@ -551,14 +595,19 @@ export const voidReceivingDocument = async ({
       [docId]
     );
     const doc = docRows?.[0];
-    assertDocumentAccess(scope, doc);
+    // Accounting (accounting/accountant) reverses CONFIRMED receipts of any branch/department within the
+    // 7-day window (mayVoid below); drafts and every other action keep the token's own scope.
+    assertDocumentAccess(isAccountingRole(user?.role) && doc?.status === 'confirmed' ? { ...scope, isAdmin: true } : scope, doc);
 
     if (doc.status === 'void') {
       throw createReceivingError('NOT_DRAFT', 'เอกสารนี้ถูกยกเลิกไปแล้ว');
     }
 
+    // Owner = the receiver who created the document or the user who confirmed it (confirmed_by_user_id).
+    const isOwner = [doc.receiver_user_id, doc.confirmed_by_user_id]
+      .some(id => id != null && Number(id) > 0 && Number(id) === Number(scope.userId));
     if (!mayVoid({ isAdmin: scope.isAdmin, role: user?.role,
-      isOwner: Number(doc.receiver_user_id) === Number(scope.userId),
+      isOwner,
       referenceDay: toBangkokDateKey(doc.confirmed_at || doc.created_at), today: getBangkokDateKey() })) {
       throw createReceivingError('FORBIDDEN', 'แก้ข้ามวันให้ฝ่ายบัญชีหรือแอดมิน (ฝ่ายบัญชีภายใน 7 วัน)');
     }

@@ -7,6 +7,7 @@ import * as lineLogin from '../src/utils/line-login.js';
 import * as orderInput from '../src/utils/order-input.js';
 import * as deadlockRetry from '../src/utils/deadlock-retry.js';
 import * as receivingGroupSql from '../src/models/receiving-group-sql.js';
+import * as receivingLeadTime from '../src/models/receiving-lead-time.js';
 import { lockBalanceRow } from '../src/models/inventory-balance-lock.js';
 import { buildBangkokDateRangeSql } from '../src/utils/stock-ledger.js';
 
@@ -88,7 +89,8 @@ async function orderModel(pool) {
     '../config/database.js': { default: pool },
     './inventory.model.js': { ensureInventoryTables: async () => {}, lockBalanceRow },
     './supplier.model.js': Object.fromEntries(['ensureSupplierColumns', 'ensureProductGroupWithdrawSourceTable', 'ensureSupplierScopeTable', 'getMappedSourceDepartmentByProductGroup'].map((key) => [key, async () => {}])),
-    './withdraw-source-mapping.model.js': { ensureWithdrawSourceMappingTable: async () => {} }
+    './withdraw-source-mapping.model.js': { ensureWithdrawSourceMappingTable: async () => {} },
+    './receiving-lead-time.js': receivingLeadTime
   });
 }
 

@@ -1,6 +1,6 @@
 import { RECEIVING_GROUP_SQL } from './receiving-group-sql.js';
 import { aggregateBranchLines, canReceiveBranch } from './receiving-branch-policy.js';
-import { toBangkokDateKey } from '../utils/bangkok-date.js';
+import { addDaysToDateKey, getBangkokDateKey, toBangkokDateKey } from '../utils/bangkok-date.js';
 import {
   computeDocumentWarnings,
   createReceivingError,
@@ -710,6 +710,18 @@ export const loadDocumentBundleById = async (db, documentId, { includeLines = tr
   return bundle;
 };
 
+// delivery_date becomes orders.order_date of the RC- orders a confirm creates: keep it within
+// 60 days back .. 7 days ahead of Bangkok today. `today` is injectable for tests.
+export const DELIVERY_DATE_MAX_PAST_DAYS = 60;
+export const DELIVERY_DATE_MAX_FUTURE_DAYS = 7;
+export const assertDeliveryDateInRange = (deliveryDate, today = getBangkokDateKey()) => {
+  const earliest = addDaysToDateKey(today, -DELIVERY_DATE_MAX_PAST_DAYS);
+  const latest = addDaysToDateKey(today, DELIVERY_DATE_MAX_FUTURE_DAYS);
+  if (!deliveryDate || deliveryDate < earliest || deliveryDate > latest) {
+    throw createReceivingError('VALIDATION_FAILED',
+      `วันที่รับของต้องอยู่ระหว่าง ${earliest} ถึง ${latest} (ย้อนหลังไม่เกิน ${DELIVERY_DATE_MAX_PAST_DAYS} วัน ล่วงหน้าไม่เกิน ${DELIVERY_DATE_MAX_FUTURE_DAYS} วัน)`);
+  }
+};
 export const assertBlindCountComplete = doc => {
   if (!doc.counted_complete_at && doc.status === 'draft') {
     throw createReceivingError('NOT_DRAFT', 'ต้องนับของจริงครบทั้งใบก่อนเปิดบิลและดำเนินการต่อ');

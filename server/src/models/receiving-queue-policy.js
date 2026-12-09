@@ -1,19 +1,8 @@
-import { addDaysToDateKey, toBangkokDateKey } from '../utils/bangkok-date.js';
 import { formatQuantity } from '../services/receiving-ocr.service.js';
-import { RECEIVING_SPLIT_BY_SUPPLIER_GROUP_IDS } from '../config/receiving-split-suppliers.js';
+import { expectedArrival, queueSupplierKey, splitSupplierId, supplierLeadMap } from './receiving-lead-time.js';
 
-// Shop identity in the queue: `pg:<group>`; catch-all groups split per real supplier
-// as `pg:<group>:sm:<supplier_master>` (see config/receiving-split-suppliers.js).
-const splitSupplierId = row => {
-  const groupId = Number(row?.product_group_id);
-  const supplierId = Number(row?.product_supplier_master_id);
-  return RECEIVING_SPLIT_BY_SUPPLIER_GROUP_IDS.has(groupId) && Number.isInteger(supplierId) && supplierId > 0 ? supplierId : null;
-};
-export const queueSupplierKey = row => {
-  if (!row?.product_group_id) return 'none';
-  const supplierId = splitSupplierId(row);
-  return `pg:${Number(row.product_group_id)}${supplierId ? `:sm:${supplierId}` : ''}`;
-};
+// Shop key and lead-time rule live in receiving-lead-time.js (shared with the nightly auto-receive job).
+export { queueSupplierKey };
 export const queueSupplierName = row => String((splitSupplierId(row) && row.product_supplier_name) || row?.product_group_name || 'ไม่ระบุซัพพลายเออร์').trim();
 
 export const lookbackDays = (value) => {
@@ -30,7 +19,7 @@ const hundredths = value => {
 export const isOptionalReceiving = row => row?.skip_receiving_required === true || Number(row?.skip_receiving_required ?? 0) === 1;
 const quantity = value => `${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
 export function groupQueue(rows, targetDate, leads = []) {
-  const leadMap = new Map(leads.map(row => [row.supplier_key, Number(row.lead_days)]));
+  const leadMap = supplierLeadMap(leads);
   const groups = new Map();
   const shopKey = row => `${row.branch_id}:${row.department_id}:${queueSupplierKey(row)}`;
   // Include fully received sibling orders when deciding if a shop is partially received.
@@ -41,10 +30,7 @@ export function groupQueue(rows, targetDate, leads = []) {
     if (ordered <= received) continue;
     const supplier_key = queueSupplierKey(row);
     const key = `${row.branch_id}:${row.department_id}:${supplier_key}`;
-    // A split shop falls back to its group's lead time until one is set for the shop itself.
-    const lead_days = leadMap.get(supplier_key) || leadMap.get(supplier_key.replace(/:sm:\d+$/, '')) || 0;
-    const order_date = toBangkokDateKey(row.order_date) || targetDate;
-    const due_date = addDaysToDateKey(order_date, lead_days);
+    const { lead_days, order_date, due_date } = expectedArrival(row, leadMap, targetDate);
     const optional = isOptionalReceiving(row);
     const due_status = due_date < targetDate ? (optional ? 'due_today' : 'overdue') : due_date === targetDate ? 'due_today' : 'upcoming';
     if (!groups.has(key)) groups.set(key, { supplier_key,

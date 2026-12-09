@@ -7,6 +7,7 @@ import express from 'express';
 import * as orderInput from '../src/utils/order-input.js';
 import * as deadlockRetry from '../src/utils/deadlock-retry.js';
 import * as groupSql from '../src/models/receiving-group-sql.js';
+import * as receivingLeadTime from '../src/models/receiving-lead-time.js';
 
 async function load(relativePath, dependencies = {}, globals = {}) {
   const context = vm.createContext({ console, process: { env: {} }, Date, Buffer, ...globals });
@@ -29,7 +30,8 @@ async function loadOrderModel(pool) {
     './receiving-group-sql.js': groupSql, '../config/database.js': { default: pool },
     './inventory.model.js': { ensureInventoryTables: async () => {}, lockBalanceRow: async () => {} },
     './supplier.model.js': Object.fromEntries(['ensureSupplierColumns', 'ensureProductGroupWithdrawSourceTable', 'ensureSupplierScopeTable', 'getMappedSourceDepartmentByProductGroup'].map((key) => [key, async () => {}])),
-    './withdraw-source-mapping.model.js': { ensureWithdrawSourceMappingTable: async () => {} }
+    './withdraw-source-mapping.model.js': { ensureWithdrawSourceMappingTable: async () => {} },
+    './receiving-lead-time.js': receivingLeadTime
   });
 }
 

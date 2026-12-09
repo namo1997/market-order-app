@@ -8,6 +8,7 @@ import { ensureReceivingDocumentsTables } from './receiving-documents-schema.js'
 import {
   RECEIVING_DOCUMENT_SELECT_COLUMNS,
   assertBlindCountComplete,
+  assertDeliveryDateInRange,
   assertDocumentAccess,
   loadDocumentBundleById,
   recalculateAndPersistWarnings,
@@ -103,6 +104,8 @@ export const updateReceivingDocument = async ({ user, documentId, body = {} } = 
     if (!nextDeliveryDate) {
       throw createReceivingError('VALIDATION_FAILED', 'วันที่รับของ (delivery_date) ไม่ถูกต้อง');
     }
+    // Only a changed date is range-checked, so re-saving an older draft's own date keeps working.
+    if (nextDeliveryDate !== toBangkokDateKey(doc.delivery_date)) assertDeliveryDateInRange(nextDeliveryDate);
 
     let nextDocDate = doc.doc_date ? toBangkokDateKey(doc.doc_date) : null;
     if (body.doc_date !== undefined) {
