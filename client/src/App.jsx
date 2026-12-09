@@ -106,6 +106,7 @@ const MyStockBalance = lazyNamed(() => import('./pages/inventory/MyStockBalance'
 const StockMovements = lazyNamed(() => import('./pages/inventory/StockMovements'), 'StockMovements');
 const StockCard = lazyNamed(() => import('./pages/inventory/StockCard'), 'StockCard');
 const StockVariance = lazyNamed(() => import('./pages/inventory/StockVariance'), 'StockVariance');
+const CloseCountVariance = lazyNamed(() => import('./pages/inventory/CloseCountVariance'), 'CloseCountVariance');
 const ReorderPoint = lazyNamed(() => import('./pages/inventory/ReorderPoint'), 'ReorderPoint');
 const ProductionTransform = lazyNamed(
   () => import('./pages/production/ProductionTransform'),
@@ -549,6 +550,11 @@ const App = () => {
         <Route path="/inventory/my-stock" element={
           <ProtectedRoute>
             <MyStockBalance />
+          </ProtectedRoute>
+        } />
+        <Route path="/inventory/close-variance" element={
+          <ProtectedRoute requireAdmin>
+            <CloseCountVariance />
           </ProtectedRoute>
         } />
         <Route path="/inventory/variance" element={

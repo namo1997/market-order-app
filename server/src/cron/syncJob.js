@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { syncUsageToInventory } from '../controllers/recipe.controller.js';
 import * as settingsModel from '../models/settings.model.js';
+import { applyCloseCountsAfterSalesSync } from '../models/close-count.model.js';
 
 const SALES_SYNC_TIMEZONE = process.env.SALES_SYNC_TIMEZONE || 'Asia/Bangkok';
 const SALES_SYNC_CRON = process.env.SALES_SYNC_CRON || '30 23 * * *';
@@ -201,6 +202,18 @@ const writeMinimalSuccessStatus = async ({ targetDate, source }) =>
         })
     );
 
+// นับปิดร้าน (2026-12-09): หลังตัดขายสำเร็จ ลงยอดนับของแผนกจุดขายที่เปิดไว้ ล้มก็ไม่กระทบสถานะตัดขาย
+const applyCloseCountsSafely = async ({ targetDate, userId, source }) => {
+    try {
+        const summary = await applyCloseCountsAfterSalesSync({ targetDate, userId });
+        if (summary.results.length) {
+            console.log(`[Cron] Close counts applied (${source}) date=${targetDate}`, JSON.stringify(summary.results));
+        }
+    } catch (error) {
+        console.error(`[Cron] Close count apply failed (${source}) date=${targetDate}:`, error?.message || error);
+    }
+};
+
 const salesSyncInFlight = new Map();
 const attemptSalesSync = ({ targetDate, ...options }) => {
     const current = salesSyncInFlight.get(targetDate);
@@ -241,6 +254,7 @@ const runSalesSyncAttempt = async (attempt) => {
                 nextRetryAt: null
             })
         ) || (await writeMinimalSuccessStatus({ targetDate, source }));
+        await applyCloseCountsSafely({ targetDate, userId, source });
         return { success: true, result };
     } catch (error) {
         const { finalizeOnFail = false } = attempt;

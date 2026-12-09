@@ -382,17 +382,26 @@
         "/inventory/stock-card",
         "/inventory/my-stock",
         "/inventory/variance",
-        "/inventory/rop"
+        "/inventory/rop",
+        "/inventory/close-variance",
+        "/admin/settings/purchase-packs"
       ],
       "api": [
-        "/api/inventory"
+        "/api/inventory",
+        "/api/purchase-packs"
       ],
       "server": [
         "server/src/controllers/inventory.controller.js",
         "server/src/models/inventory.model.js",
         "server/src/controllers/rop.controller.js",
         "server/src/models/rop.model.js",
-        "server/src/utils/stock-ledger.js"
+        "server/src/utils/stock-ledger.js",
+        "server/src/models/stock-source.model.js",
+        "server/src/models/close-count.model.js",
+        "server/src/routes/purchase-packs.routes.js",
+        "server/scripts/beverage-catalog-links.mjs",
+        "server/scripts/beverage-pos-recipes.mjs",
+        "server/scripts/beverage-close-count-setup.mjs"
       ],
       "client": [
         "client/src/pages/inventory/"
@@ -401,17 +410,23 @@
         "inventory_balance",
         "inventory_transactions",
         "inventory_rop_settings",
-        "inventory_rop_setting_audits"
+        "inventory_rop_setting_audits",
+        "product_purchase_packs"
       ],
       "note": "receiving และ store-po เขียนตารางนี้ ถ้าจะแยกต้องตัดการเขียนจากสองโมดูลนั้นก่อน",
       "tests": [
         "server/tests/stock-ledger.test.mjs",
         "server/tests/backend-safety.test.mjs",
-        "server/tests/integration-safety.test.mjs"
+        "server/tests/integration-safety.test.mjs",
+        "server/tests/beverage-stock-source.test.mjs",
+        "server/tests/beverage-close-count.test.mjs",
+        "client/tests/close-count-variance.test.mjs",
+        "client/tests/receiving-pack-count.test.mjs"
       ],
       "dependsOn": [],
       "auditPort": "Local candidate 2026-11-04 จาก bbd5dfc0; ต้องผ่าน config gate และอนุมัติ release ก่อนขึ้นระบบจริง",
-      "simplificationReview": "Local 2026-11-04; docs/modules/simplification-20261104.md; not deployed"
+      "simplificationReview": "Local 2026-11-04; docs/modules/simplification-20261104.md; not deployed",
+      "beverageStock": "2026-12-09 branch market/beverage-stock-20261209: สโตร์ต้นทาง (product_group_withdraw_sources) รับซื้อเข้าในแอปรับสินค้า, ขนาดลังตอนซื้อ, ลงยอดนับปิดร้านอัตโนมัติหลังตัดขาย (system_settings stock_close_count_department_ids)"
     },
     {
       "id": "stock-check",

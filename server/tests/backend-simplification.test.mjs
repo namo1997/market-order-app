@@ -215,7 +215,8 @@ test('sales sync coalesces same-date overlapping attempts and returns a schedule
   const cron = await load('../src/cron/syncJob.js', {
     'node-cron': { default: { schedule: (_pattern, fn) => { callbacks.push(fn); return { stop: () => { stopped++; } }; } } },
     '../controllers/recipe.controller.js': { syncUsageToInventory: async (_req, res) => { syncs++; await blocked; res.json({ success: true }); } },
-    '../models/settings.model.js': { getSetting: async () => '', setSetting: async () => { saved++; } }
+    '../models/settings.model.js': { getSetting: async () => '', setSetting: async () => { saved++; } },
+    '../models/close-count.model.js': { applyCloseCountsAfterSalesSync: async () => ({ department_ids: [], dates: [], results: [] }) }
   }, { console: { log() {}, error() {} } });
   const stop = cron.initSyncJob();
   const first = callbacks[0](), second = callbacks[0]();
@@ -239,6 +240,7 @@ test('sales sync success survives a failing status write and stores only a small
   const cron = await load('../src/cron/syncJob.js', {
     'node-cron': { default: { schedule: (_pattern, fn) => { callbacks.push(fn); return { stop() {} }; } } },
     '../controllers/recipe.controller.js': { syncUsageToInventory: async (_req, res) => { syncs++; res.json(bigResult); } },
+    '../models/close-count.model.js': { applyCloseCountsAfterSalesSync: async () => ({ department_ids: [], dates: [], results: [] }) },
     '../models/settings.model.js': {
       getSetting: async () => '',
       setSetting: async (_key, value) => {
@@ -270,6 +272,7 @@ test('sales sync catch-up after midnight re-runs the previous day only after a 2
   const cron = await load('../src/cron/syncJob.js', {
     'node-cron': { default: { schedule: (_pattern, fn) => { callbacks.push(fn); return { stop() {} }; } } },
     '../controllers/recipe.controller.js': { syncUsageToInventory: async (req, res) => { targets.push(req.body.date); res.json({ success: true, data: {} }); } },
+    '../models/close-count.model.js': { applyCloseCountsAfterSalesSync: async () => ({ department_ids: [], dates: [], results: [] }) },
     '../models/settings.model.js': {
       getSetting: async () => JSON.stringify(status),
       setSetting: async (_key, value) => { status = JSON.parse(value); }
@@ -294,6 +297,7 @@ test('overlapping final sales retry retains failed-window status without replayi
   const cron = await load('../src/cron/syncJob.js', {
     'node-cron': { default: { schedule: (_pattern, fn) => { callbacks.push(fn); return { stop() {} }; } } },
     '../controllers/recipe.controller.js': { syncUsageToInventory: async () => { syncs++; await blocked; throw Error('fixture failure'); } },
+    '../models/close-count.model.js': { applyCloseCountsAfterSalesSync: async () => ({ department_ids: [], dates: [], results: [] }) },
     '../models/settings.model.js': {
       getSetting: async () => JSON.stringify({ state: 'pending', target_date: '2026-11-04' }),
       setSetting: async (_key, value) => { saved = JSON.parse(value); }
