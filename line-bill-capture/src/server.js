@@ -1273,7 +1273,8 @@ app.post('/api/admin/days/close', async (req, res, next) => {
     const result = await closeDay({
       businessDate: normalizeDate(req.body?.business_date),
       sourceId: String(req.body?.source_id || '').trim(),
-      sourceType: String(req.body?.source_type || 'group').trim() || 'group'
+      sourceType: String(req.body?.source_type || 'group').trim() || 'group',
+      closedBy: adminActor(req)
     });
     if (!result) {
       return res.status(400).json({ success: false, message: 'business_date and source_id are required' });

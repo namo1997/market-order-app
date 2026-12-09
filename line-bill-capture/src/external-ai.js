@@ -13,7 +13,8 @@ import {
   mimeFromItem,
   normalizeAnalysis,
   storeAnalysisFailure,
-  storeAnalysisResult
+  storeAnalysisResult,
+  sweepExhaustedAiItems
 } from './ai-worker.js';
 import {
   getAppSetting,
@@ -114,6 +115,7 @@ export const claimNextExternalTask = async ({ agent, model } = {}) => {
   // ถ้าแอดมินเลือก AI ไว้ ตัวอ่านที่ใช้ AI อื่นจะไม่ได้รูปไปอ่าน (กันตัวอ่านรุ่นเก่าที่ยังไม่รู้จักค่าที่เลือก)
   const choice = await getReaderAgentChoice();
   if (choice.agent && String(agent || '').toLowerCase() !== choice.agent) return null;
+  await sweepExhaustedAiItems(config);
   const staleBeforeIso = staleCutoff(config);
   const candidates = await listAiQueueItems({ limit: 5, maxAttempts: config.maxAttempts, staleBeforeIso });
   for (const candidate of candidates) {

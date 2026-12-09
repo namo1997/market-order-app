@@ -678,6 +678,21 @@ function repairGeneratedDocumentAiStateSync(database) {
   );
 }
 
+// รูปที่คนเปลี่ยนเป็นหมวด "อื่น ๆ" ก่อนมีการล้างธงตอนแก้หมวด ยังค้าง amount_review_flag=1
+// ทำให้ป้าย "ต้องตรวจยอด" นับไม่จบ ล้างเฉพาะที่คนเลือกหมวดเองแล้ว (category_edited_by ไม่ว่าง) ทำซ้ำได้
+function repairOtherCategoryAmountFlagsSync(database) {
+  database.run(
+    `UPDATE capture_items
+     SET amount_review_flag = 0,
+         flag_resolved_at = ?,
+         flag_resolved_by = 'system:category-other'
+     WHERE amount_review_flag = 1
+       AND category = 'other'
+       AND category_edited_by IS NOT NULL`,
+    [nowIso()]
+  );
+}
+
 function repairLegacyAiConfirmedMatchesSync(database) {
   const statement = database.prepare(
     `SELECT * FROM capture_matches
@@ -800,6 +815,7 @@ export const initDatabase = async () => {
     repairInvalidActiveMatchesSync(db);
     repairLegacyClosingTransactionDatesSync(db);
     repairPageTaxIdsSync(db);
+    repairOtherCategoryAmountFlagsSync(db);
     alignInvoicePageRefsSync(db);
     staleUnsentPaths = clearLegacyUnsentStoragePathsSync(db);
     reconcileCaptureItemMatchStateSync(db);
@@ -2209,6 +2225,8 @@ const ACTIVE_MATCH_STATUSES = new Set(['pending', 'confirmed', 'manual_review'])
 const ACTIVE_MATCH_STATUS_SQL = "'pending', 'confirmed', 'manual_review'";
 const BILL_CATEGORIES = new Set(['bill']);
 const SLIP_CATEGORIES = new Set(['transfer', 'transfer_notice']);
+// หมวดที่ AI ตั้งธง amount_review_flag ได้ (บิล + สลิปทุกแบบ ดู applyAiAnalysis)
+const AMOUNT_REVIEW_CATEGORIES = new Set(['bill', 'transfer', 'transfer_notice', 'incoming_transfer']);
 
 const isMarketBill = (item) => {
   const purpose = String(item?.bill_purpose || '').trim();
@@ -3652,6 +3670,30 @@ export const markAiFailed = async ({ id, provider, model, errorMessage, errorKin
     return getItemByIdSync(database, id);
   });
 
+// รูปที่ค้าง processing จนหมดเวลาจองแต่ลองครบจำนวนครั้งแล้ว จะไม่มีใครหยิบไปอ่านต่อ
+// (คิวเลือกเฉพาะ ai_attempt_count < maxAttempts) จึงปิดเป็น failed ถาวร ให้วันปิดรอบได้และคิวไม่ค้าง
+// ยังสั่งอ่านใหม่/ลองใหม่/เลือกหมวดเองได้ตามเดิม (ทางเหล่านั้นรีเซ็ตตัวนับเป็น 0)
+export const failExhaustedAiItems = async ({ maxAttempts = 8, staleBeforeIso } = {}) =>
+  runWrite((database) => {
+    const now = nowIso();
+    const limit = Math.max(1, Number(maxAttempts || 8));
+    const staleCutoff = String(staleBeforeIso || '').trim() || '1970-01-01T00:00:00.000Z';
+    database.run(
+      `UPDATE capture_items
+       SET ai_status = 'failed',
+           ai_error = ?,
+           ai_error_kind = 'permanent',
+           ai_next_retry_at = NULL,
+           updated_at = ?
+       WHERE status = 'downloaded'
+         AND ai_status = 'processing'
+         AND updated_at < ?
+         AND COALESCE(ai_attempt_count, 0) >= ?`,
+      [`AI อ่านไม่สำเร็จครบ ${limit} ครั้ง`, now, staleCutoff, limit]
+    );
+    return { failed: rowsModified(database) };
+  });
+
 // คืนรูปที่ตัวอ่านภายนอกจองไว้กลับเข้าคิวโดยไม่นับเป็นความพยายาม (เช่น โควตา subscription หมด)
 export const releaseAiClaim = async ({ id, attempt }) =>
   runWrite((database) => {
@@ -4284,6 +4326,12 @@ export const updateItemMetadata = async ({ id, category, categoryEditedBy, categ
       const categoryEditedAt = new Date(Math.max(Date.now(), Number.isFinite(previousEditMs) ? previousEditMs + 1 : 0,
         Number.isFinite(learningUpdatedMs) ? learningUpdatedMs + 1 : 0)).toISOString();
       params.push(category, categoryEditedAt, categoryEditedBy || editedBy || 'admin-web', String(categoryEditReason || '').trim() || null);
+      // ธง "ต้องตรวจยอด" มีความหมายเฉพาะบิล/สลิป เมื่อคนย้ายเป็นหมวดอื่น ธงต้องหายด้วย
+      // ไม่งั้นป้ายต้องตรวจยอดนับรายการที่ไม่มีใครต้องแก้ยอดแล้วไปตลอด (แนวเดียวกับ needs_amount)
+      if (!AMOUNT_REVIEW_CATEGORIES.has(category) && Number(current.amount_review_flag || 0) === 1) {
+        updates.push('amount_review_flag = 0', 'flag_resolved_at = ?', 'flag_resolved_by = ?');
+        params.push(nowIso(), categoryEditedBy || editedBy || 'admin-web');
+      }
     }
     if (vendorName !== undefined) {
       updates.push('vendor_name = ?');
@@ -4523,9 +4571,10 @@ export const setAiQueuePaused = async ({ start = '', end = '', sourceId = '', pa
         [now, ...params]
       );
     } else {
+      // เริ่มนับครั้งใหม่เหมือนสั่งลองใหม่ ไม่งั้นรูปที่ลองครบแล้วจะค้าง pending ที่ไม่มีใครหยิบ
       database.run(
         `UPDATE capture_items
-         SET ai_status = 'pending', ai_error = NULL, ai_error_kind = NULL,
+         SET ai_status = 'pending', ai_attempt_count = 0, ai_error = NULL, ai_error_kind = NULL,
              ai_next_retry_at = NULL, updated_at = ?
          WHERE ${where.join(' AND ')} AND ai_status = 'paused'`,
         [now, ...params]
@@ -6340,11 +6389,12 @@ export const reopenDay = async ({ businessDate, sourceId } = {}) =>
     if (!date || !source) return null;
 
     const now = nowIso();
+    // เปิดรอบเองบันทึกเวลาไว้ด้วย; reopened_reason คงว่าง เพราะหน้าเว็บใช้ค่านี้บอก "เปิดใหม่อัตโนมัติ" เท่านั้น
     database.run(
       `UPDATE capture_daily_closings
-       SET status = 'open', updated_at = ?
+       SET status = 'open', reopened_at = CASE WHEN status = 'closed' THEN ? ELSE reopened_at END, updated_at = ?
        WHERE business_date = ? AND source_id = ?`,
-      [now, date, source]
+      [now, now, date, source]
     );
     return { business_date: date, source_id: source, status: 'open' };
   });

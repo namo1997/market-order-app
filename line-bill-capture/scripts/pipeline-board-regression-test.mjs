@@ -146,7 +146,7 @@ try {
     assert.equal(closing.error, 'day_has_unresolved_items');
     assert.equal(closing.summary.unresolved_count, rows[0].unresolved_count);
     const elements = new Map(), $ = id => { if (!elements.has(id)) elements.set(id,{ innerHTML:'', querySelectorAll:()=>[] }); return elements.get(id); };
-    new Function('S','$','calendarBounds','currentBangkokMonth','parseSummary','group','money','esc','shortThaiDate','dayHref','dayKey','gcolor','changeCalendarMonth','openDay','const monthLabel=x=>x;'+renderer+';renderBoard();')({calendarMonth:'2026-10',bSource:'ai-'+status,groups:[{source_id:'ai-'+status}],days:rows}, $, () => ({year:2026,month:10,last:31}),()=> '2026-10',v=>JSON.parse(v||'null'),String,String,String,String,()=>'',d=>d.business_date,()=> '#000',()=>{},()=>{});
+    new Function('S','$','calendarBounds','currentBangkokMonth','parseSummary','group','money','esc','shortThaiDate','dayHref','dayKey','gcolor','changeCalendarMonth','openDay','stableGroups','const monthLabel=x=>x;'+renderer+';renderBoard();')({calendarMonth:'2026-10',bSource:'ai-'+status,groups:[{source_id:'ai-'+status}],days:rows}, $, () => ({year:2026,month:10,last:31}),()=> '2026-10',v=>JSON.parse(v||'null'),String,String,String,String,()=>'',d=>d.business_date,()=> '#000',()=>{},()=>{},()=>[]);
     assert.match($('board').innerHTML, /งานค้างทั้งหมด<\/span><strong>1<\/strong>/);
     assert.doesNotMatch($('board').innerHTML, /class="calendar-day-state ready"|<span class="tag ai">พร้อมปิด/);
     assert.match($('board').innerHTML, /รอ AI 1 รูป/);

@@ -58,6 +58,13 @@ if (phase === 'seed') {
   addItem({ id: 11, category: 'transfer', slip: 90, matchStatus: 'confirmed', matchedId: 10 });
   addItem({ id: 12, category: 'other' });
   addItem({ id: 13, category: 'payment_voucher' });
+  // ธงต้องตรวจยอดค้างบนรูปที่คนย้ายเป็น "อื่น ๆ" แล้ว (ก่อนมีการล้างธงตอนแก้หมวด)
+  addItem({ id: 14, category: 'other', flag: 1 });
+  addItem({ id: 15, category: 'other', flag: 1 });
+  addItem({ id: 16, category: 'bill', bill: 70, flag: 1 });
+  database.prepare(
+    `UPDATE capture_items SET category_edited_by = 'ปุณ', category_edited_at = ? WHERE id IN (14, 16)`
+  ).run(now);
   database.prepare(
     `UPDATE capture_items
      SET ai_status = 'done', ai_raw_text = ?, ai_summary = ?, ai_result_json = ?
@@ -201,6 +208,12 @@ try {
   assert.equal(item(13).category, 'bill');
   assert.equal(item(13).bill_total_value, 360);
   assert.equal(item(13).bill_purpose, 'ค่าแรงรายวัน');
+  assert.equal(item(14).amount_review_flag, 0, 'Human-decided other item must leave the amount review queue');
+  assert.equal(item(14).flag_resolved_by, 'system:category-other');
+  assert.ok(item(14).flag_resolved_at);
+  assert.equal(item(15).amount_review_flag, 1, 'AI-only other item keeps its flag for a human');
+  assert.equal(item(15).flag_resolved_by, null);
+  assert.equal(item(16).amount_review_flag, 1, 'A bill still needs its amount reviewed');
   assert.equal(item(5).storage_path, null);
   assert.equal(item(6).status, 'downloaded');
   assert.equal(item(6).duplicate_of_item_id, null);

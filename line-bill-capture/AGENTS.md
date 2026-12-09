@@ -284,7 +284,7 @@ Secrets are never committed. `.env` and `.env.*` are in `.gitignore` and `.docke
   `existing_receipt`, `receipt_substitute`, or `not_required`; the last option requires a stored
   `reimbursement_review_note`. Reviewer and timestamp are stored in `reimbursement_reviewed_by` /
   `reimbursement_reviewed_at`.
-- `amount_review_flag` (0/1) — set when the amount typed in chat disagrees with the amount on the document. Every pair requires human confirmation; a flagged pair additionally blocks confirmation until the flag is resolved. The desktop review shows the original AI-read document amount, announced chat amount, and transfer amount separately; a later manual bill edit must not make a flagged pair look like an ordinary exact match.
+- `amount_review_flag` (0/1) — set when the amount typed in chat disagrees with the amount on the document. Only meaningful for bill/slip categories: a human category change to anything else (`updateItemMetadata`) clears it and stamps `flag_resolved_at/by`; startup repair `repairOtherCategoryAmountFlagsSync` clears legacy rows with `category='other'` and a human `category_edited_by` (`flag_resolved_by='system:category-other'`). Every pair requires human confirmation; a flagged pair additionally blocks confirmation until the flag is resolved. The desktop review shows the original AI-read document amount, announced chat amount, and transfer amount separately; a later manual bill edit must not make a flagged pair look like an ordinary exact match.
 - `flag_resolved_at` / `flag_resolved_by` — audit fields written when an admin clears an amount flag, including when the announced amount is applied to the bill.
   The desktop pair review must show the three explicit resolution paths beside the warning: keep the
   original AI-read document amount, use the announced chat amount, or enter a checked amount. Resolving
@@ -321,6 +321,10 @@ Secrets are never committed. `.env` and `.env.*` are in `.gitignore` and `.docke
   Older rows remain null; `/api/admin/ai/status` reports aggregate tracked usage under
   `queue.token_usage`. Do not estimate monetary cost without an explicit model price.
 - `ai_error_kind` / `ai_next_retry_at` — separates transient API failures from permanent/storage failures and schedules bounded exponential retries.
+  A row left `ai_status='processing'` past the stale lease with `ai_attempt_count >= AI_WORKER_MAX_ATTEMPTS` can never be claimed again,
+  so `failExhaustedAiItems` (via `sweepExhaustedAiItems`: each built-in worker cycle, each external `claim`, and `getAiWorkerStatus` at most every 30 s)
+  marks it `failed` / `permanent` with `ai_error='AI อ่านไม่สำเร็จครบ N ครั้ง'`. Retry-failed / reread / manual category still work (they reset the counter).
+  Resuming a paused queue (`POST ai/pause` with `paused:false`) also resets `ai_attempt_count` to 0, like requeue.
 - Transfer-slip AI results keep `payer_account_name`, `payer_bank`, and `payer_account_masked`
   inside `ai_result_json`. The account value is always masked; a full number read from an image is
   reduced to its final four digits before it can reach the accounting export. Legacy results are
@@ -804,7 +808,7 @@ Admin (`/api/admin/*`, JSON):
 - `POST decision-contexts` and `GET decisions` implement the silent user-action audit log. There is no
   Agent Health page, Shadow prediction, AI comparison, reason dialog, or follow-up-question endpoint.
 - `GET ai/status`, `POST ai/run`, `POST ai/rematch`, `POST ai/reset-all` (re-reads non-manually-classified downloaded images and resets AI-created pairs; optional JSON `start`/`end` scopes the reset by Bangkok business date, and `source_id` limits it to one LINE group. The admin UI only ever calls it with one day + one group, and hides the button outside the day view, because a wider reset undoes confirmed AI pairs across groups)
-- `GET days`, `POST days/close`, `POST days/reopen`
+- `GET days`, `POST days/close` (stores the signed-in operator in `capture_daily_closings.closed_by`), `POST days/reopen` (manual reopen sets `reopened_at` but leaves `reopened_reason` NULL — a non-null reason is reserved for automatic reopen and drives the "เปิดใหม่อัตโนมัติ" chip/banner)
 - `GET items` (supports `flagged=1` and returns `flagged_count`), `PATCH items/:id` (including cover `supplier_name` correction), `PUT items/:id/category`, `GET items/:id/image`, `GET items/:id/context`, `POST items/deduplicate`, `POST items/:id/resolve-flag` (clear, manually set, or apply announced bill amount)
 - `GET cash-payments/recipients` (recent confirmed cash recipients, for the payment-form history),
   `POST items/:id/cash-payment` (confirm full cash payment), `PATCH items/:id/cash-payment`
@@ -863,7 +867,14 @@ enabled on Railway's non-loopback host.
   Don't reintroduce headings that repeat the active tab, instructional sentences, or run-on
   label+number lines — use chips, a progress bar, and colour instead. Font is IBM Plex Sans Thai
   (Thai+Latin) with tabular numerals; any replacement must cover Thai glyphs.
-- Each LINE group gets a distinct colour from `GPAL` **by its index in `S.groups`** (`gcolor()`).
+- Each LINE group gets a distinct colour from `GPAL` **by its index in `stableGroups()`** (`gcolor()`) — `S.groups` sorted by
+  `line_groups.id`, because `/api/admin/groups` is ordered by `last_seen_at` and colours would swap on every new message.
+  The fallback label `กลุ่ม N` and the empty-calendar-day target ("ทุกกลุ่ม") use the same stable order; the dropdown keeps API order.
+- Board refresh: while `S.view==='board'` and the tab is visible, the AI-progress IIFE reloads days + flag count every 60 s and on
+  focus/visibility (skipped during `uiActionLocks` or while the AI poll loop runs). `renderBoardIfChanged()` re-renders only when
+  `boardDataSig()` (month, filter, Bangkok date, `S.days`, groups, flag count) changed, so hover/focus/scroll survive. The board's
+  "ยอดปิด" calendar total and "ยอดปิดรอบ" column only count rounds whose `closing_status==='closed'` (reopened rounds keep `summary_json`).
+  `?view=board&month=` accepts only months 01–12; anything else falls back to the current Bangkok month.
   Do not hash the group id for colour — real ids share long prefixes and produce near-identical hues.
 - **`syncView()` is the single authority for view toggling** — it sets `hidden` on `board`,
   `worklayout`, `backbar` and `flagboard` from `S.view`. When adding a view, add its container

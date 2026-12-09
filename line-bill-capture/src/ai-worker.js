@@ -5,6 +5,7 @@ import { traceAnalysis, traceFailure } from './ai-trace.js';
 import {
   applyAiAnalysis,
   backfillCpAxtraDocumentReferences,
+  failExhaustedAiItems,
   getItemById,
   getAiQueueStats,
   listAiLearningExamples,
@@ -2522,6 +2523,16 @@ export const storeAnalysisFailure = async ({ claimed, config, error, startedAt =
   return resolved;
 };
 
+// ปิดรูปที่ค้าง processing ทั้งที่ลองครบแล้ว (ไม่มีใครหยิบต่อ) ให้เป็น failed
+// เรียกทั้งรอบ worker, ตอนตัวอ่านภายนอกจองรูป และตอนดูสถานะคิว (จำกัดไม่เกินครั้งละ 30 วินาที)
+let lastExhaustedSweepAt = 0;
+export const sweepExhaustedAiItems = async (config = getAiConfig(), { throttleMs = 0 } = {}) => {
+  if (throttleMs && Date.now() - lastExhaustedSweepAt < throttleMs) return { failed: 0, skipped: true };
+  lastExhaustedSweepAt = Date.now();
+  const staleBeforeIso = new Date(Date.now() - config.staleProcessingMs).toISOString();
+  return failExhaustedAiItems({ maxAttempts: config.maxAttempts, staleBeforeIso });
+};
+
 // หลังอ่านรูปจบหนึ่งรอบ: สร้างคู่บิล–สลิปที่เสนอ และตรวจกลุ่มที่ตั้งค่าไว้
 export const finishAnalysisBatch = async (config = getAiConfig()) => {
   const staleBeforeIso = new Date(Date.now() - config.staleProcessingMs).toISOString();
@@ -2575,6 +2586,7 @@ export const runAiWorkerCycle = async ({ limit } = {}) => {
   };
 
   try {
+    await sweepExhaustedAiItems(config);
     const staleBeforeIso = new Date(Date.now() - config.staleProcessingMs).toISOString();
     // โหมด external: รูปถูกอ่านโดยตัวอ่านภายนอกผ่าน /api/ai-runner รอบนี้จึงทำแค่จับคู่
     if (config.provider === 'external') result.external_runner = true;
@@ -2635,6 +2647,7 @@ export const runAiWorkerCycle = async ({ limit } = {}) => {
 
 export const getAiWorkerStatus = async () => {
   const config = getAiConfig();
+  await sweepExhaustedAiItems(config, { throttleMs: 30 * 1000 });
   const staleBeforeIso = new Date(Date.now() - config.staleProcessingMs).toISOString();
   const queue = await getAiQueueStats({ maxAttempts: config.maxAttempts, staleBeforeIso });
   return {
