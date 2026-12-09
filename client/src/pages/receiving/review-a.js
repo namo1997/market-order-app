@@ -128,7 +128,11 @@ export const qtyText = value => {
 
 // A no-bill receipt compares the received quantity with the order. The automatic
 // 'missing_bill' decision is a document-level bill request, not a line difference.
+// 2026-12-09: a store buying what it stocks receives by the bill without an order (line.stock_purchase).
+// There is no order to compare with, so such a line is never "ไม่ได้อยู่ในใบสั่ง"/"ไม่ตรงใบสั่ง".
+export const purchaseWithoutOrder = line => !!line.stock_purchase && (line.quantity_ordered == null || line.quantity_ordered === '');
 export function lineDiffersFromOrder(line) {
+  if (purchaseWithoutOrder(line)) return !!line.review_decision && !['missing_bill', 'accept'].includes(line.review_decision);
   if (line.quantity_ordered == null || line.quantity_ordered === '') return true;
   const partial = partialDelivery(line);
   if (partial ? partial.outstanding !== 0n : Number(line.quantity_received) !== Number(line.quantity_ordered)) return true;
@@ -138,8 +142,10 @@ export function signSummaryText(doc) {
   const received = doc.lines.filter(line => Number(line.quantity_received) > 0).length;
   const head = `รับ ${received} จาก ${doc.lines.length} รายการ`;
   if (doc.kind === 'manual_receipt') {
-    const differing = doc.lines.filter(lineDiffersFromOrder).length;
-    return `${head} · ${differing ? `${differing} รายการไม่ตรงใบสั่ง` : 'ตรงใบสั่งทุกรายการ'}${doc.internal_transfer ? '' : ' · ต้องขอบิล 1 ใบ'}`;
+    const compared = doc.lines.filter(line => !purchaseWithoutOrder(line));
+    const differing = compared.filter(lineDiffersFromOrder).length;
+    const orderText = compared.length ? ` · ${differing ? `${differing} รายการไม่ตรงใบสั่ง` : 'ตรงใบสั่งทุกรายการ'}` : '';
+    return `${head}${orderText}${doc.internal_transfer ? '' : ' · ต้องขอบิล 1 ใบ'}`;
   }
   return `${head} · ${doc.lines.filter(line => line.review_decision !== 'accept').length} ข้อแตกต่าง`;
 }
