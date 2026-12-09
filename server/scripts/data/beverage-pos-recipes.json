@@ -1,0 +1,347 @@
+{
+  "note": "จับคู่เมนู POS เครื่องดื่ม → สินค้าสต็อก (1 เมนู = quantity หน่วยฐานของสินค้า). status ok = ใช้ได้, ask = รอเจ้าของตัดสิน (สคริปต์ข้าม). เจ้าของตัดสินครบ 9 ธ.ค. 2569. เสนอ 9 ธ.ค. 2569 จากยอดขาย POS 1 ต.ค.–9 ธ.ค. 2569",
+  "recipes": [
+    {
+      "barcode": "DW0001",
+      "menu": "น้ำดื่ม",
+      "branches": "KK,SK",
+      "product_id": 582,
+      "quantity": 1,
+      "status": "ok",
+      "why": "มีสูตรเดิม"
+    },
+    {
+      "barcode": "HL0211",
+      "menu": "น้ำดื่ม",
+      "branches": "KK",
+      "product_id": 582,
+      "quantity": 1,
+      "status": "ok",
+      "why": "มีสูตรเดิม"
+    },
+    {
+      "barcode": "DW0011111",
+      "menu": "โค้ก",
+      "branches": "KK",
+      "product_id": 583,
+      "quantity": 1,
+      "status": "ok",
+      "why": "มีสูตรเดิม (ขวด)"
+    },
+    {
+      "barcode": "DW001",
+      "menu": "โค้ก",
+      "branches": "SK",
+      "product_id": 736,
+      "quantity": 1,
+      "status": "ok",
+      "why": "เจ้าของ 9 ธ.ค.: ตัดโค้กกระป๋อง (สันกำแพงซื้อกระป๋อง)"
+    },
+    {
+      "barcode": "HL0213",
+      "menu": "โค้กซีโร่",
+      "branches": "KK",
+      "product_id": 741,
+      "quantity": 1,
+      "status": "ok",
+      "why": "สูตรเดิมชี้ 584 ที่ปิดใช้แล้ว (ซ้ำกับ 741 กระป๋อง)"
+    },
+    {
+      "barcode": "DW0011",
+      "menu": "โค้กซีโร่ (ไม่มีน้ำตาล)",
+      "branches": "SK",
+      "product_id": 741,
+      "quantity": 1,
+      "status": "ok",
+      "why": "สูตรเดิมชี้ 584 ที่ปิดใช้แล้ว"
+    },
+    {
+      "barcode": "HL0340",
+      "menu": "สไปร์ท",
+      "branches": "KK",
+      "product_id": 588,
+      "quantity": 1,
+      "status": "ok",
+      "why": "คันคลองมีสไปร์ทขวด"
+    },
+    {
+      "barcode": "DW005",
+      "menu": "สไปร์ท",
+      "branches": "SK",
+      "product_id": 744,
+      "quantity": 1,
+      "status": "ok",
+      "why": "สันกำแพงซื้อกระป๋อง"
+    },
+    {
+      "barcode": "HL0338",
+      "menu": "น้ำอัดลมเขียว ขวดแก้ว",
+      "branches": "KK",
+      "product_id": 585,
+      "quantity": 1,
+      "status": "ok",
+      "why": "แฟนต้าเขียวขวด"
+    },
+    {
+      "barcode": "HL0337",
+      "menu": "น้ำอัดลมแดง ขวดแก้ว",
+      "branches": "KK",
+      "product_id": 586,
+      "quantity": 1,
+      "status": "ok",
+      "why": "แฟนต้าแดงขวด"
+    },
+    {
+      "barcode": "HL0339",
+      "menu": "น้ำอัดลมส้ม ขวดแก้ว",
+      "branches": "KK",
+      "product_id": 587,
+      "quantity": 1,
+      "status": "ok",
+      "why": "แฟนต้าส้มขวด"
+    },
+    {
+      "barcode": "DW003",
+      "menu": "น้ำเขียวแฟนต้า",
+      "branches": "SK",
+      "product_id": 739,
+      "quantity": 1,
+      "status": "ok",
+      "why": "กระป๋อง"
+    },
+    {
+      "barcode": "DW002",
+      "menu": "น้ำแดง",
+      "branches": "SK",
+      "product_id": 738,
+      "quantity": 1,
+      "status": "ok",
+      "why": "กระป๋อง"
+    },
+    {
+      "barcode": "DW0020",
+      "menu": "แฟนต้าส้ม",
+      "branches": "SK",
+      "product_id": 740,
+      "quantity": 1,
+      "status": "ok",
+      "why": "กระป๋อง"
+    },
+    {
+      "barcode": "AD0034",
+      "menu": "ชเวป",
+      "branches": "KK,SK",
+      "product_id": 612,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "HL0214",
+      "menu": "โซดา",
+      "branches": "KK",
+      "product_id": 601,
+      "quantity": 1,
+      "status": "ok",
+      "why": "โซดาสิงห์"
+    },
+    {
+      "barcode": "DW0012",
+      "menu": "โซดา",
+      "branches": "SK",
+      "product_id": 601,
+      "quantity": 1,
+      "status": "ok",
+      "why": "โซดาสิงห์"
+    },
+    {
+      "barcode": "DW00044",
+      "menu": "เบียร์สิงห์",
+      "branches": "KK",
+      "product_id": 590,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "DW0004",
+      "menu": "เบียร์สิงห์",
+      "branches": "SK",
+      "product_id": 590,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "HL0221",
+      "menu": "Chang classic",
+      "branches": "KK",
+      "product_id": 589,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "DW0007",
+      "menu": "เบียร์ช้าง (คลาสสิค)",
+      "branches": "SK",
+      "product_id": 589,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "HL0217",
+      "menu": "Heineken",
+      "branches": "KK",
+      "product_id": 591,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "DW0003",
+      "menu": "ไฮเนเก้น",
+      "branches": "SK",
+      "product_id": 591,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "HL0219",
+      "menu": "Leo",
+      "branches": "KK",
+      "product_id": 592,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "DW0005",
+      "menu": "เบียร์ลีโอ",
+      "branches": "SK",
+      "product_id": 592,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "DW0006",
+      "menu": "เบียร์ช้าง 25 ปี",
+      "branches": "SK",
+      "product_id": 602,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "HL0220",
+      "menu": "Cold Brew 25 Year",
+      "branches": "KK",
+      "product_id": 602,
+      "quantity": 1,
+      "status": "ok",
+      "why": "เจ้าของ 9 ธ.ค.: คือช้าง 25 ปี"
+    },
+    {
+      "barcode": "SL1011",
+      "menu": "Federbrau",
+      "branches": "KK",
+      "product_id": 603,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "SOLAO000121",
+      "menu": "Federbrau โปร 3 ขวด",
+      "branches": "KK",
+      "product_id": 603,
+      "quantity": 3,
+      "status": "ok",
+      "why": "โปร 3 ขวด"
+    },
+    {
+      "barcode": "SOLAO0024",
+      "menu": "chang unpart",
+      "branches": "KK,SK",
+      "product_id": 611,
+      "quantity": 1,
+      "status": "ok",
+      "why": "เจ้าของ 9 ธ.ค.: ช้างอันพลัส 1 ขวด"
+    },
+    {
+      "barcode": "HL0222",
+      "menu": "Spy red",
+      "branches": "KK",
+      "product_id": 599,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "DW0008",
+      "menu": "สปายเรด",
+      "branches": "SK",
+      "product_id": 599,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "HL0223",
+      "menu": "Spy classic",
+      "branches": "KK",
+      "product_id": 600,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "DW0009",
+      "menu": "สปาย (คลาสสิค)",
+      "branches": "SK",
+      "product_id": 600,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "HL0227",
+      "menu": "Regency",
+      "branches": "KK",
+      "product_id": 598,
+      "quantity": 1,
+      "status": "ok",
+      "why": "รีเจนซี่ 350 ml (แบน)"
+    },
+    {
+      "barcode": "DW0017",
+      "menu": "รีเจนซี่",
+      "branches": "SK",
+      "product_id": 598,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "HL0228",
+      "menu": "Sangsom",
+      "branches": "KK",
+      "product_id": 596,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    },
+    {
+      "barcode": "DW0018",
+      "menu": "แสงโสม",
+      "branches": "SK",
+      "product_id": 596,
+      "quantity": 1,
+      "status": "ok",
+      "why": ""
+    }
+  ]
+}

@@ -38,6 +38,7 @@ export function ProductPicker({ line, onChange, id, error, expectedItems = [], d
     if (existing) { onExisting?.(existing); setQuery(''); setResults([]); return; }
     onChange({ product_id: product.id, product_name: product.name, order_item_id: item?.order_item_id || null,
       unit_text: product.unit_name || '', unit_id: product.unit_id || null, unit_multiplier: 1,
+      ...(product.pack ? { pack: product.pack } : {}),
       remember_alias: false, match: { source: 'manual', confidence: 1 } });
     setQuery(''); setResults([]);
   };

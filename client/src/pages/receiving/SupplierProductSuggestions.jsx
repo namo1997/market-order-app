@@ -31,7 +31,7 @@ export function SupplierProductSuggestions({ doc, user, disabled, online, onAdd,
     {status === 'loading' && <p role="status" className="rc-muted">กำลังโหลดสินค้าที่ร้านนี้เคยส่ง…</p>}
     {status === 'error' && <div role="status"><p>โหลดสินค้าที่เคยส่งไม่ได้ ยังค้นหาเองได้</p><button type="button" disabled={disabled} onClick={retry}>โหลดสินค้าที่เคยส่งอีกครั้ง</button></div>}
     <div className="rc-search-results">{items.map(product => <button type="button" className="rc-option-card rc-product-option" key={product.id} disabled={disabled}
-      onClick={() => onAdd({ product_id: product.id, product_name: product.name, unit_id: product.unit_id, unit_text: product.unit_name })}>
+      onClick={() => onAdd({ product_id: product.id, product_name: product.name, unit_id: product.unit_id, unit_text: product.unit_name, ...(product.pack ? { pack: product.pack } : {}) })}>
       <span className="rc-product-identity"><span>{product.name}</span><small>{product.unit_name}</small></span>{doc.lines.some(line => Number(line.product_id) === Number(product.id)) && <small>มีในใบแล้ว · ไปช่องนับเดิม</small>}
     </button>)}</div>
   </div>;

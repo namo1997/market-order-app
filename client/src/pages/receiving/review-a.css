@@ -19,6 +19,9 @@
 .solao .ra-count-row input { font-size:24px; height:48px; min-height:48px; text-align:right; padding:8px; }
 .solao .ra-count-row .sg-number-field>label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); margin:0; }
 .solao .ra-count-row .sg-number-unit { font-size:12px; }
+/* แถวที่นับเป็นลัง (คอลัมน์จริงอยู่ใน receiving.css ขั้น count): ช่องลัง/เศษเป็นลูกของ grid แถวโดยตรง */
+.solao .ra-count-row .ra-pack-count { display:contents; }
+.solao .ra-count-row .ra-pack-total { color:var(--sg-muted, #5b6472); font-size:13px; }
 .solao .ra-row-actions { display:grid; gap:8px; }
 .solao .ra-card button,.solao .ra-filters button { min-height:48px; font-family:var(--sg-font); white-space:normal; }
 .solao .ra-row-actions>button:first-child { background:var(--sg-action); color:var(--sg-on-action); padding:12px; border-radius:10px; }

@@ -195,6 +195,20 @@ export const AdminSettings = () => {
             color: 'bg-rose-100 text-rose-600'
         },
         {
+            title: 'ขนาดลังตอนรับของ',
+            icon: 'calculator',
+            path: '/admin/settings/purchase-packs',
+            color: 'bg-orange-100 text-orange-600',
+            description: 'สโตร์นับรับของเป็นลัง/แพ็คได้ สต็อกยังเป็นหน่วยเดิม'
+        },
+        {
+            title: 'ส่วนต่างนับปิดร้าน',
+            icon: 'chart',
+            path: '/inventory/close-variance',
+            color: 'bg-red-100 text-red-600',
+            description: 'ยอดนับจริงเทียบยอดระบบหลังตัดขาย ติดลบ = ของหาย'
+        },
+        {
             title: 'รายงานใช้วัตถุดิบ',
             icon: 'chart',
             path: '/admin/settings/usage-report',
@@ -275,7 +289,9 @@ export const AdminSettings = () => {
             items: [
                 'ตั้งค่าหมวดสินค้า',
                 'ระบบสต๊อกสินค้า',
-                'จุดสั่งผลิต (ROP)'
+                'จุดสั่งผลิต (ROP)',
+                'ขนาดลังตอนรับของ',
+                'ส่วนต่างนับปิดร้าน'
             ]
         },
         {
