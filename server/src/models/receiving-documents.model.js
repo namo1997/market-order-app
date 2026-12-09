@@ -33,6 +33,7 @@ import {
   voidReceivingDocument
 } from './receiving-documents-settlement.js';
 import { updateReceivingDocument } from './receiving-documents-update.js';
+import { receivingOrderLinked } from '../config/receiving-phase.js';
 export { getDocumentSignatureBinary } from './receiving-documents-signatures.js';
 export { searchReceivingSuppliers, receivingSupplierProducts, searchReceivingProducts } from './receiving-supplier-catalog.js';
 export { fetchSupplierConfirmedAliases } from './receiving-documents-alias.js';
@@ -89,6 +90,8 @@ export const getExpectedItems = async ({
   const branchScope = receivingScope(requestedScope) === 'branch';
   if (branchScope && !scope.canReceiveBranch && !scope.isAdmin) throw createReceivingError('FORBIDDEN', 'ไม่มีสิทธิ์รับทั้งสาขา');
   if (branchScope && !scope.isAdmin && branchId != null && Number(branchId) !== scope.branchId) throw createReceivingError('FORBIDDEN', 'ไม่มีสิทธิ์รับต่างสาขา');
+  // 2026-12-09 phase 1 (bill-only): receiving is not linked to orders, so there is no order queue.
+  if (!receivingOrderLinked()) return [];
   const parsedBranchId = validatePositiveIntOrNull(branchId, 'branch_id');
   const parsedDeptId = validatePositiveIntOrNull(departmentId, 'department_id');
 
@@ -275,6 +278,9 @@ export const createReceivingDocument = async ({ user, body = {} } = {}) => {
   const branchScope = receivingScope(body.scope) === 'branch';
   if (branchScope && !scope.canReceiveBranch && !scope.isAdmin) throw createReceivingError('FORBIDDEN', 'ไม่มีสิทธิ์รับทั้งสาขา');
   if (branchScope && !scope.isAdmin && body.branch_id != null && Number(body.branch_id) !== scope.branchId) throw createReceivingError('FORBIDDEN', 'ไม่มีสิทธิ์รับต่างสาขา');
+  // Phase 1 (bill-only): a branch receipt is split by its orders, so only "แผนกของฉัน" exists.
+  const orderLinked = receivingOrderLinked();
+  if (branchScope && !orderLinked) throw createReceivingError('VALIDATION_FAILED', 'เฟสนี้รับได้เฉพาะแผนกของฉัน (ยังไม่ผูกใบสั่ง)');
   const adminBranchId = validatePositiveIntOrNull(body.branch_id, 'branch_id');
   const adminDeptId = validatePositiveIntOrNull(body.department_id, 'department_id');
 
@@ -335,7 +341,8 @@ export const createReceivingDocument = async ({ user, body = {} } = {}) => {
     }
   }
 
-  const orderItemIds = Array.isArray(body.order_item_ids)
+  // Phase 1 (bill-only): order lines are never attached, even if an old app still sends them.
+  const orderItemIds = orderLinked && Array.isArray(body.order_item_ids)
     ? Array.from(
         new Set(
           body.order_item_ids
@@ -396,7 +403,7 @@ export const createReceivingDocument = async ({ user, body = {} } = {}) => {
         branchScope, deliveryDate, productGroupId, supplierMasterId, supplierNameText });
       if (existing) {
         assertDocumentAccess(scope, existing);
-        await appendPendingOrderLines(connection, Number(existing.id), { orderItemIds, branchScope,
+        if (orderLinked) await appendPendingOrderLines(connection, Number(existing.id), { orderItemIds, branchScope,
           branchId: targetBranchId, departmentId: targetDepartmentId, productGroupId, scope });
         await connection.commit();
         return { document: await loadDocumentBundleById(pool, existing.id, { includeLines: true }), created: false };

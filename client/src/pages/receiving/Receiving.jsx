@@ -24,12 +24,15 @@ import { FollowupBell, FollowupDialog } from './FollowupBell';
 import { SupplierLeadSettings } from './SupplierLeadSettings';
 import { canManageFollowups, followupTime, hasPendingQuantity, shortShopName, sortShops } from './receiving-queue';
 import { ReceivingInstallHint } from './ReceivingInstallHint';
+import { receivingOrderLinked } from './receiving-phase';
 import { readThemePreference, saveThemePreference, browserThemeStorage, applyThemePreference, readRootThemePreference, themeChangeEvent } from '../../design/theme-preference';
 
 const statusLabels = { draft: 'ร่าง', confirmed: 'ยืนยันแล้ว', void: 'ยกเลิก' };
 
 
 export function Receiving({ onDirtyChange, onBackActionChange, onOpenIssues, chrome = 'standalone' }) {
+  // Phase 1 (receiving-phase.js): bill-only — no order queue; home lists the day's receipts, main action scans a bill.
+  const billOnly = !receivingOrderLinked();
   const [motion, setMotion] = useMotionPreference();
   const [theme, setTheme] = useState(readRootThemePreference);
   const changeTheme = (value) => { setTheme(value); saveThemePreference(browserThemeStorage(), value); };
@@ -55,7 +58,7 @@ export function Receiving({ onDirtyChange, onBackActionChange, onOpenIssues, chr
   const [businessDate, setBusinessDate] = useState(() => bangkokDate());
   const [groups, setGroups] = useState([]);
   const [documents, setDocuments] = useState([]);
-  const [tab, setTab] = useState('expected');
+  const [tab, setTab] = useState(billOnly ? 'documents' : 'expected');
   const [selected, setSelected] = useState('');
   const [following, setFollowing] = useState(null);
   const [followBusy, setFollowBusy] = useState(false);
@@ -103,7 +106,7 @@ export function Receiving({ onDirtyChange, onBackActionChange, onOpenIssues, chr
     }
     try {
       const scope = { scope: receiveScope, ...(isAdmin ? { branch_id: Number(branchId), ...(!branchScope ? { department_id: Number(departmentId) } : {}) } : {}) };
-      const [expected, list] = await Promise.all([api.expected(date, scope), api.list({ date, ...scope })]);
+      const [expected, list] = await Promise.all([billOnly ? [] : api.expected(date, scope), api.list({ date, ...scope })]);
       if (id === requestId.current) { setGroups(expected); setDocuments(list); setLoaded(true); }
     } catch (failure) { if (id === requestId.current) setQueueError(errorText(failure)); }
     finally { if (id === requestId.current) setLoading(false); }
@@ -196,6 +199,7 @@ export function Receiving({ onDirtyChange, onBackActionChange, onOpenIssues, chr
   // The manual setup sheet stays available for the shop the footer would scan (item selection, shop name).
   const customGroup = settings && !additionalGroup && tab === 'expected' && selectedGroup && settingsDraft.date === date && settingsDraft.branchId === branchId && settingsDraft.departmentId === departmentId ? selectedGroup : null;
   const primary = () => {
+    if (billOnly) { setCreating({ group: null, scanFirst: true }); return; }
     if (tab === 'expected' && selectedGroup) void startShop(selectedGroup, 'bill');
     else setTab(tab === 'expected' ? 'documents' : 'expected');
   };
@@ -228,15 +232,15 @@ export function Receiving({ onDirtyChange, onBackActionChange, onOpenIssues, chr
       {doc ? <ReceiptEditor key={doc.id} initialDocument={doc} onDirtyChange={onDirtyChange} onBackActionChange={onBackActionChange} user={scopeUser} online={online} onChanged={changed} onNextShop={nextShop}
         nextShopStatus={loading ? 'loading' : queueError ? 'error' : pendingGroups.length ? 'pending' : 'complete'} onRefreshQueue={refresh}
         onBack={() => { setDoc(null); setScanEntry(false); refresh(); window.scrollTo(0, 0); }} scanFirst={scanEntry} /> : <>
-        <div className="rc-morning">{chrome === 'embedded' && onOpenIssues && <button type="button" className="rc-text-action rc-issues-link" onClick={onOpenIssues}>ติดตามปัญหา / คืนของ</button>}{chrome !== 'embedded' && <a className="rc-text-action rc-issues-link" href="/admin/receiving/issues">ติดตามปัญหา / คืนของ</a>}{canManageFollowups(user) && <FollowupBell onOpenIssue={chrome === 'embedded' ? undefined : id => { window.location.href = `/admin/receiving/issues?issue=${encodeURIComponent(id)}`; }} />}<h1>รอรับ {queueReady ? pendingGroups.length : '—'} ร้าน</h1><p>{thaiDate(date)}</p></div>
+        <div className="rc-morning">{chrome === 'embedded' && onOpenIssues && <button type="button" className="rc-text-action rc-issues-link" onClick={onOpenIssues}>ติดตามปัญหา / คืนของ</button>}{chrome !== 'embedded' && <a className="rc-text-action rc-issues-link" href="/admin/receiving/issues">ติดตามปัญหา / คืนของ</a>}{canManageFollowups(user) && <FollowupBell onOpenIssue={chrome === 'embedded' ? undefined : id => { window.location.href = `/admin/receiving/issues?issue=${encodeURIComponent(id)}`; }} />}<h1>{billOnly ? 'รับสินค้า' : <>รอรับ {queueReady ? pendingGroups.length : '—'} ร้าน</>}</h1><p>{thaiDate(date)}</p></div>
         {followMessage && <div className="rc-followup-feedback"><Toast>{followMessage}</Toast></div>}
-        {canReceiveBranch(user) && <Segmented className="rc-scope-filter" label="ขอบเขตรับสินค้า" value={receiveScope} disabled={opening || loading} onChange={value => { setReceiveScope(value); setSelected(''); setGroups([]); setDocuments([]); }}
+        {!billOnly && canReceiveBranch(user) && <Segmented className="rc-scope-filter" label="ขอบเขตรับสินค้า" value={receiveScope} disabled={opening || loading} onChange={value => { setReceiveScope(value); setSelected(''); setGroups([]); setDocuments([]); }}
           options={[{ value: 'department', label: 'แผนกของฉัน' }, { value: 'branch', label: 'ทั้งสาขา' }]} />}
-        <Segmented label="รายการรับสินค้า" value={tab} disabled={opening} onChange={(value) => { setTab(value); setSelected(''); }}
-          options={[{ value: 'expected', label: 'รอรับ', icon: 'box' }, { value: 'documents', label: 'เอกสาร', icon: 'receipt' }]} />
+        {!billOnly && <Segmented label="รายการรับสินค้า" value={tab} disabled={opening} onChange={(value) => { setTab(value); setSelected(''); }}
+          options={[{ value: 'expected', label: 'รอรับ', icon: 'box' }, { value: 'documents', label: 'เอกสาร', icon: 'receipt' }]} />}
         {['error', 'offline'].includes(queueState) ? <div className="rc-queue-problem">
           <ReceivingIllustration state={queueState} title={queueState === 'error' ? 'โหลดคิวไม่สำเร็จ' : 'ยังเชื่อมต่อไม่ได้'} description={queueError || 'ตรวจการเชื่อมต่อก่อนรับสินค้า'} eager />
-          <p>ยังไม่ทราบจำนวนร้านที่รอรับ</p>
+          {!billOnly && <p>ยังไม่ทราบจำนวนร้านที่รอรับ</p>}
           <button type="button" className="rc-text-action" disabled={loading || opening} onClick={refresh}>ลองโหลดอีกครั้ง</button>
         </div> : queueState === 'loading' ? <ReceivingIllustration state="welcome" pending eager /> : queueState === 'scope' ? <ReceivingIllustration state="welcome" description="เปิดตัวเลือกเพื่อเลือกสาขาและแผนก" eager /> : null}
         {startError && <div className="rc-queue-problem" role="alert"><ReceivingIllustration state="error" title="เริ่มรับของไม่สำเร็จ" description={startError} eager /></div>}
@@ -261,8 +265,8 @@ export function Receiving({ onDirtyChange, onBackActionChange, onOpenIssues, chr
         <GlassBar className="rc-receiving-actions">
           <IconButton icon="options" showLabel label="ตัวเลือก" disabled={opening} onClick={() => { setSettingsDraft({ date, branchId, departmentId }); setSettings(true); }} />
           {!queueError && !error && online && <IconButton icon="retry" label="โหลดใหม่" disabled={loading || opening} onClick={refresh} />}
-          <PrimaryAction icon={error || queueError || !online ? 'retry' : tab === 'expected' && selectedGroup ? 'scan' : 'receipt'} disabled={opening || !scopeReady || loading} onClick={error || queueError || !online ? () => failedDocumentId ? open(failedDocumentId) : refresh() : primary}>
-            {error || queueError || !online ? 'ลองใหม่' : tab === 'expected' ? selectedGroup && queueReady ? `สแกนบิล ${shortShopName(selectedGroup.supplier_name)}` : 'ดูเอกสาร' : 'ดูคิวรอรับ'}
+          <PrimaryAction icon={error || queueError || !online ? 'retry' : billOnly || (tab === 'expected' && selectedGroup) ? 'scan' : 'receipt'} disabled={opening || !scopeReady || loading} onClick={error || queueError || !online ? () => failedDocumentId ? open(failedDocumentId) : refresh() : primary}>
+            {error || queueError || !online ? 'ลองใหม่' : billOnly ? 'สแกนบิล' : tab === 'expected' ? selectedGroup && queueReady ? `สแกนบิล ${shortShopName(selectedGroup.supplier_name)}` : 'ดูเอกสาร' : 'ดูคิวรอรับ'}
           </PrimaryAction>
         </GlassBar>
       </>}
@@ -279,11 +283,11 @@ export function Receiving({ onDirtyChange, onBackActionChange, onOpenIssues, chr
         {!!additionalGroups.length && <label>รับเพิ่มจากร้าน<select value={additionalGroup?.supplier_key || ''} onChange={event => setSettingsDraft({ ...settingsDraft, additionalSupplier: event.target.value })}>
           <option value="">ไม่อ้างอิงใบสั่ง</option>{additionalGroups.map(group => <option key={group.supplier_key} value={group.supplier_key}>{group.supplier_name}</option>)}
         </select></label>}
-        <button type="button" className="rc-text-action" disabled={!online || (branchScope && !additionalGroup) || (isAdmin && (!settingsDraft.branchId || (!branchScope && !settingsDraft.departmentId)))} onClick={() => { applySettings(); setCreating({ group: additionalGroup || null, scanFirst: !additionalGroup }); }}>{additionalGroup ? 'รับสินค้าเพิ่มจากร้านนี้' : 'รับสินค้าเพิ่ม (ไม่อ้างอิงใบสั่ง)'}</button>
+        {!billOnly && <button type="button" className="rc-text-action" disabled={!online || (branchScope && !additionalGroup) || (isAdmin && (!settingsDraft.branchId || (!branchScope && !settingsDraft.departmentId)))} onClick={() => { applySettings(); setCreating({ group: additionalGroup || null, scanFirst: !additionalGroup }); }}>{additionalGroup ? 'รับสินค้าเพิ่มจากร้านนี้' : 'รับสินค้าเพิ่ม (ไม่อ้างอิงใบสั่ง)'}</button>}
         {customGroup && <button type="button" className="rc-text-action" disabled={!online || opening} onClick={() => { setSettings(false); setCreating({ group: customGroup }); }}>ตั้งค่าใบรับเอง</button>}
         {customGroup && <p className="rc-muted">เลือกรายการเอง หรือแก้ชื่อร้าน · {customGroup.supplier_name}</p>}
         {branchScope && !additionalGroup && <p className="rc-muted">ใบรับทั้งสาขาต้องเลือกร้านและรายการใบสั่ง หากไม่มีใบสั่งให้เลือกแผนกของฉัน</p>}
-        {isAdmin && <SupplierLeadSettings groups={additionalGroups} onSaved={refresh} />}
+        {!billOnly && isAdmin && <SupplierLeadSettings groups={additionalGroups} onSaved={refresh} />}
         <details className="sg-display-settings"><summary>การแสดงผล</summary><div className="rc-stack">
           <Segmented label="ธีม" value={theme} onChange={changeTheme} options={[{ value: 'auto', label: 'อัตโนมัติ' }, { value: 'light', label: 'สว่าง' }, { value: 'dark', label: 'มืด' }]} />
           <MotionSwitch value={motion} onChange={setMotion} />

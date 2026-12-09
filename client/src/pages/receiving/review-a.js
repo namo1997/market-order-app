@@ -2,6 +2,7 @@ import { scaledInteger, decimalString } from './receiving-utils.js';
 import { billedBaseQuantity } from '../../../../server/src/utils/receiving-value.js';
 import { lineErrors, normalizeNumberEntry, numberError } from './receiving-validation.js';
 import { normalizeReceivingUnit } from './receiving-status.js';
+import { receivingOrderLinked } from './receiving-phase.js';
 
 export function initialReviewStep(doc) {
   if (doc.status !== 'draft') return 'summary';
@@ -128,9 +129,10 @@ export const qtyText = value => {
 
 // A no-bill receipt compares the received quantity with the order. The automatic
 // 'missing_bill' decision is a document-level bill request, not a line difference.
-// 2026-12-09: a store buying what it stocks receives by the bill without an order (line.stock_purchase).
-// There is no order to compare with, so such a line is never "ไม่ได้อยู่ในใบสั่ง"/"ไม่ตรงใบสั่ง".
-export const purchaseWithoutOrder = line => !!line.stock_purchase && (line.quantity_ordered == null || line.quantity_ordered === '');
+// 2026-12-09: a store buying what it stocks receives by the bill without an order (line.stock_purchase),
+// and in phase 1 (receiving-phase.js, not linked to orders) no line has an order. There is no order to
+// compare with, so such a line is never "ไม่ได้อยู่ในใบสั่ง"/"ไม่ตรงใบสั่ง".
+export const purchaseWithoutOrder = line => (!receivingOrderLinked() || !!line.stock_purchase) && (line.quantity_ordered == null || line.quantity_ordered === '');
 export function lineDiffersFromOrder(line) {
   if (purchaseWithoutOrder(line)) return !!line.review_decision && !['missing_bill', 'accept'].includes(line.review_decision);
   if (line.quantity_ordered == null || line.quantity_ordered === '') return true;

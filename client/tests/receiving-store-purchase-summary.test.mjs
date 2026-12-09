@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { lineDiffersFromOrder, purchaseWithoutOrder, signSummaryText } from '../src/pages/receiving/review-a.js';
 
+// Written for receiving linked to orders (phase 2); phase 1 (bill-only) is covered in receiving-bill-only-phase1.test.mjs.
+globalThis.__RECEIVING_ORDER_LINKED__ = true;
+
 const stock = { id: 1, product_name: 'Singha', unit_text: 'ขวด', quantity_received: '60', counted_quantity: '60', quantity_ordered: null, stock_purchase: true, review_decision: 'missing_bill' };
 const extra = { id: 2, product_name: 'น้ำแข็ง', unit_text: 'ถุง', quantity_received: '2', counted_quantity: '2', quantity_ordered: null };
 const ordered = { id: 3, product_name: 'LEO', unit_text: 'ขวด', quantity_received: '12', counted_quantity: '12', quantity_ordered: '12' };

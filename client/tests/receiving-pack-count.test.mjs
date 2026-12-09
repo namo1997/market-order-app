@@ -40,6 +40,6 @@ test('count step renders the case field only for lines with a purchase pack, and
   const count = await readFile(new URL('../src/pages/receiving/receiving.css', import.meta.url), 'utf8');
   assert.match(count, /\.ra-count-row-pack \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\) 64px; \}/);
   const note = await readFile(new URL('../src/pages/receiving/LineNote.jsx', import.meta.url), 'utf8');
-  assert.match(note, /const asksReason = !line\.order_item_id && !line\.stock_purchase;/);
+  assert.match(note, /const asksReason = receivingOrderLinked\(\) && !line\.order_item_id && !line\.stock_purchase;/);
   assert.match(note, /\{asksReason && <label>เหตุผลของนอกใบสั่ง/);
 });

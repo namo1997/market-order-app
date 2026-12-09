@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { receivingOrderLinked } from './receiving-phase.js';
 
 const reasons = ['ซื้อผิด', 'สั่งนอกรอบ', 'โทรสั่ง', 'อื่นๆ'];
 // A saved reason alone (other than "อื่นๆ", which asks for detail) needs no open textarea.
@@ -12,7 +13,8 @@ export function LineNote({ line, disabled, onChange }) {
   // 0 = untouched, 1 = opened with the button (focus the field), 2 = being edited (stay open even if emptied)
   const [asked, setAsked] = useState(0);
   const note = line.note || '';
-  const asksReason = !line.order_item_id && !line.stock_purchase;
+  // Phase 1 (receiving-phase.js): receiving is not linked to orders, so there is no "นอกใบสั่ง" to explain.
+  const asksReason = receivingOrderLinked() && !line.order_item_id && !line.stock_purchase;
   const open = asked > 0 || (note !== '' && !(asksReason && reasonOnly(note)));
   return <div className="rc-stack ra-line-note">
     {asksReason && <label>เหตุผลของนอกใบสั่ง<select disabled={disabled} value={reasons.includes(note) ? note : ''} onChange={event => onChange({ note: event.target.value })}><option value="">เลือกเหตุผล</option>{reasons.map(reason => <option key={reason}>{reason}</option>)}</select></label>}

@@ -57,7 +57,7 @@ export const makeJpegDataUrl = (width = 640, height = 480, extraPayloadBytes = 0
 };
 
 // Shared SQL fake and VM loader. Kept together as requested for R3-2.
-export async function createReceivingHarness({ logCalls = [], beforeModuleEvaluate = () => {}, testDate, queueLeads = [], saveQueueFollowup = async () => ({ created: true }), queryHook = () => {}, serializeTransactions = false, prepareCount = true, billImage = true, afterReceivingConfirm = async () => {}, sendReceivingNotification = async () => {} } = {}) {
+export async function createReceivingHarness({ logCalls = [], beforeModuleEvaluate = () => {}, testDate, queueLeads = [], saveQueueFollowup = async () => ({ created: true }), queryHook = () => {}, serializeTransactions = false, prepareCount = true, billImage = true, afterReceivingConfirm = async () => {}, sendReceivingNotification = async () => {}, orderLink = true } = {}) {
   ocrService.resetOcrRateLimit();
   const today = testDate || bangkokDate.getBangkokDateKey();
   // Business clock for row timestamps (created/confirmed/voided/counted). With testDate pinned they land on
@@ -546,6 +546,11 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
     }
 
     if (q === 'SELECT supplier_key, lead_days FROM receiving_supplier_leads') return [structuredClone(queueLeads)];
+    if (q === "SELECT details_json FROM receiving_document_audits WHERE document_id=? AND action='confirm' ORDER BY id DESC LIMIT 1") {
+      const confirms = state.audits.filter(a => a.document_id === Number(params[0]) && a.action === 'confirm');
+      const last = confirms[confirms.length - 1];
+      return [last ? [{ details_json: JSON.stringify(last.details || {}) }] : []];
+    }
     if (q.startsWith("SELECT MAX(id) AS id FROM receiving_document_audits WHERE document_id = ? AND action = 'blind_count'")) {
       const ids = state.audits.filter(a => a.document_id === Number(params[0]) && a.action === 'blind_count').map(a => a.id);
       return [[{ id: ids.length ? Math.max(...ids) : null }]];
@@ -1688,7 +1693,8 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
     isNaN,
     setTimeout,
     clearTimeout,
-    process: { env: {} }
+    // The suites written before 2026-12-09 test receiving linked to orders; phase 1 (bill-only) is opt-in.
+    process: { env: { RECEIVING_ORDER_LINK: orderLink ? '1' : '0' } }
   });
 
   // Node 23 can collect a linked SyntheticModule wrapper before evaluation and
@@ -1749,6 +1755,8 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
   );
   const supplierCatalogMod = new vm.SourceTextModule(await read('../src/models/receiving-supplier-catalog.js'), { context });
   const stockSourceMod = new vm.SourceTextModule(await read('../src/models/stock-source.model.js'), { context });
+  const receivingPhaseMod = new vm.SourceTextModule(await read('../src/config/receiving-phase.js'), { context });
+  const stockPostingMod = new vm.SourceTextModule(await read('../src/models/receiving-stock-posting.js'), { context });
   const controllerMod = new vm.SourceTextModule(
     await read('../src/controllers/receiving-documents.controller.js'),
     { context }
@@ -1841,6 +1849,8 @@ export async function createReceivingHarness({ logCalls = [], beforeModuleEvalua
       if (specifier.endsWith('/receiving-documents-update.js')) return updateMod;
       if (specifier.endsWith('/receiving-supplier-catalog.js')) return supplierCatalogMod;
       if (specifier.endsWith('/stock-source.model.js')) return stockSourceMod;
+      if (specifier.endsWith('/receiving-phase.js')) return receivingPhaseMod;
+      if (specifier.endsWith('/receiving-stock-posting.js')) return stockPostingMod;
       if (specifier.endsWith('/receiving-documents.model.js')) return modelMod;
       throw new Error(`Unexpected specifier: ${specifier}`);
     });

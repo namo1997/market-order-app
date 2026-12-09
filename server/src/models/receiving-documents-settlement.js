@@ -1,6 +1,8 @@
 import { ensureIssueTables } from './receiving-issues-schema.js';
 import { isAccountingRole, mayVoid, receiptNote, appendReceiptNote, removeReceiptNote, hasAutoReceiveNote, stripAutoReceiveNote, pickAutoReceiveNote } from './receiving-void-policy.js';
 import { createDocumentManualOrderItems, voidDocumentManualOrder } from './receiving-manual-order.js';
+import { receivingOrderLinked } from '../config/receiving-phase.js';
+import { confirmPostedStock } from './receiving-stock-posting.js';
 import { documentNotificationPayload } from '../services/receiving-notify-policy.js';
 import { enqueueReceivingNotification, dispatchReceivingNotification } from '../services/receiving-notification-outbox.js';
 import { linkReceivingExceptions } from './receiving-documents-exceptions.js';
@@ -236,7 +238,10 @@ export const confirmReceivingDocument = async ({
       );
     }
 
-    await lockLinkedOrderItems(connection, docId);
+    // 2026-12-09 phase 1 (bill-only, config/receiving-phase.js): confirm records the bill, the count and
+    // the signature for accounting only — no order is created, compared or closed, and no stock is posted.
+    const orderLinked = receivingOrderLinked();
+    if (orderLinked) await lockLinkedOrderItems(connection, docId);
     const [lines] = await connection.query(
       `SELECT *
        FROM receiving_document_lines
@@ -282,11 +287,16 @@ export const confirmReceivingDocument = async ({
       }
     }
 
-    const scopedItems = await validateScopedOrderItemsForDocument(connection, {
+    if (!orderLinked && doc.receiving_scope === 'branch') {
+      throw createReceivingError('VALIDATION_FAILED', 'เฟสนี้ยืนยันใบรับทั้งสาขาไม่ได้ (ยังไม่ผูกใบสั่ง)');
+    }
+    const scopedItems = orderLinked ? await validateScopedOrderItemsForDocument(connection, {
       branchId: Number(doc.branch_id),
       departmentId: doc.receiving_scope === 'branch' ? null : Number(doc.department_id),
       lines: lines || []
-    });
+    }) : new Map();
+    // Phase 1: an order link left on an old draft is ignored (follow-ups compare count with the bill only).
+    const settledLines = orderLinked ? lines || [] : (lines || []).map(line => ({ ...line, order_item_id: null }));
 
     if (doc.receiving_scope === 'branch') {
       for (const line of lines) {
@@ -302,9 +312,9 @@ export const confirmReceivingDocument = async ({
       supplierNameText: doc.supplier_name_text
     });
 
-    await assertOrderUnchangedSinceCount(connection, docId, lines || []);
-    const notificationPayload = documentNotificationPayload(doc, lines, scopedItems);
-    await createDocumentManualOrderItems(connection, doc, lines);
+    if (orderLinked) await assertOrderUnchangedSinceCount(connection, docId, lines || []);
+    const notificationPayload = documentNotificationPayload(doc, settledLines, scopedItems);
+    if (orderLinked) await createDocumentManualOrderItems(connection, doc, lines);
     const currentWarnings = parseJsonArraySafe(doc.warnings_json);
     let warningsChanged = false;
 
@@ -321,7 +331,7 @@ export const confirmReceivingDocument = async ({
         unitMultiplier: line.base_unit_price != null ? 1 : unitMultiplier
       });
       const productId = line.product_id ? Number(line.product_id) : null;
-      const orderItemId = line.order_item_id ? Number(line.order_item_id) : null;
+      const orderItemId = orderLinked && line.order_item_id ? Number(line.order_item_id) : null;
       const noteText = receiptNote(docId, line.note);
 
       // R2-6: ข้ามบรรทัดที่ผูก order_item แต่มีจำนวนรับ = 0 เพื่อไม่ให้ไปล้างยอดรับของเดิมเป็น 0 และบันทึก warning
@@ -535,12 +545,14 @@ export const confirmReceivingDocument = async ({
       details: {
         confirmed_lines: positiveLines.length,
         unmatched_ok: Boolean(unmatchedOk),
+        // false = phase 1: nothing was posted to stock or orders, so void/stock returns reverse nothing.
+        order_link: orderLinked,
         // Freeze the pre-confirm outstanding quantity for durable retry, including zero receipts.
-        issue_candidates: confirmIssueCandidates(lines || [], scopedItems)
+        issue_candidates: confirmIssueCandidates(settledLines, scopedItems)
       }
     });
 
-    await linkReceivingExceptions(connection, { doc, lines, scope, documentId: docId });
+    await linkReceivingExceptions(connection, { doc, lines: settledLines, scope, documentId: docId });
     await enqueueReceivingNotification(connection, docId, notificationPayload);
     await connection.commit();
     connection.release();
@@ -618,7 +630,9 @@ export const voidReceivingDocument = async ({
       'SELECT issue_id FROM receiving_issue_stock_returns WHERE document_id = ? LIMIT 1 FOR UPDATE', [docId]);
     if (stockReturns.length) throw createReceivingError('NOT_DRAFT', 'เอกสารนี้มีการคืนจากสต๊อกแล้ว กรุณาให้บัญชีกระทบยอดก่อนยกเลิก');
 
-    await lockLinkedOrderItems(connection, docId);
+    // A receipt confirmed in phase 1 (bill-only) posted no stock and touched no order: reverse nothing.
+    const postedStock = doc.status === 'confirmed' && await confirmPostedStock(connection, docId);
+    if (postedStock) await lockLinkedOrderItems(connection, docId);
     const [lines] = await connection.query(
       `SELECT *
        FROM receiving_document_lines
@@ -632,7 +646,7 @@ export const voidReceivingDocument = async ({
     const onInventoryBalanceChange = ({ productId, departmentId, balanceAfter }) => {
       changedBalances.set(`${productId}:${departmentId}`, balanceAfter);
     };
-    if (doc.status === 'confirmed') {
+    if (postedStock) {
       if (doc.receiving_scope === 'branch') {
         const owned = await validateScopedOrderItemsForDocument(connection, { branchId: Number(doc.branch_id), departmentId: null, lines });
         if (lines.some(line => Number(owned.get(Number(line.order_item_id))?.department_id) !== Number(line.branch_department_id))) {
@@ -809,7 +823,7 @@ export const voidReceivingDocument = async ({
       }
     }
 
-    if (doc.status === 'confirmed') await voidDocumentManualOrder(connection, docId);
+    if (postedStock) await voidDocumentManualOrder(connection, docId);
 
     const warningCodes = [...changedBalances.values()].some(balance => balance < 0)
       ? ['INVENTORY_NEGATIVE_AFTER_VOID'] : [];

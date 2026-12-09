@@ -5,6 +5,9 @@ import { harness, armPad } from './receiving-harness.mjs';
 import { open, signed, doc, row, sign, draw, btn, text, cleanup, historyBrowser } from './review-a-port-harness.mjs';
 import { lineDiffersFromOrder, signSummaryText } from '../src/pages/receiving/review-a.js';
 
+// Written for receiving linked to orders (phase 2); phase 1 (bill-only) is covered in receiving-bill-only-phase1.test.mjs.
+globalThis.__RECEIVING_ORDER_LINKED__ = true;
+
 afterEach(cleanup);
 const read = file => readFile(new URL(file, import.meta.url), 'utf8');
 const opens = h => h.visible().filter(n => n.type === 'button' && h.text(n).startsWith('แตะเพื่อเซ็น'));

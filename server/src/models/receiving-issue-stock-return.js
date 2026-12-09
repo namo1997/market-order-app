@@ -1,5 +1,6 @@
 import * as p from './receiving-issues-policy.js';
 import { lockBalanceRow } from './inventory-balance-lock.js';
+import { confirmPostedStock } from './receiving-stock-posting.js';
 
 // Explicit physical return only. A credit note by itself is financial evidence.
 // Caller owns the issue lock and transaction; the document lock serializes all
@@ -11,6 +12,8 @@ export async function applyIssueStockReturn(conn, issue, quantity, user) {
   const doc = docs[0];
   p.assertAccess(user, doc);
   if (doc.status !== 'confirmed') p.fail('คืนจากสต๊อกได้เฉพาะใบรับที่ยังยืนยันอยู่', 'NOT_DRAFT');
+  // 2026-12-09 phase 1 (bill-only): this receipt never added stock, so a return must not remove any.
+  if (!(await confirmPostedStock(conn, doc.id))) p.fail('ใบรับนี้ไม่ได้ลงสต๊อก (ระบบรับบิลเฟสแรก) · คืนของได้โดยไม่ตัดสต๊อก', 'NOT_DRAFT');
   const [lines] = await conn.query('SELECT * FROM receiving_document_lines WHERE id=? AND document_id=? FOR UPDATE', [issue.line_id, doc.id]);
   const line = lines[0];
   if (!line?.product_id || Number(line.quantity_received) <= 0 || line.review_decision === 'not_received') p.fail('รายการนี้ไม่ได้รับเข้าสต๊อก ห้ามตัดคืนซ้ำ');

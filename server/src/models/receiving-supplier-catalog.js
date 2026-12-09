@@ -2,6 +2,7 @@ import pool from '../config/database.js';
 import { resolveActorScope, validateBranchDepartmentConsistency } from './receiving-documents-helpers.js';
 import { createReceivingError } from '../services/receiving-ocr.service.js';
 import { stockSourceProductSql, getPurchasePackMap } from './stock-source.model.js';
+import { receivingOrderLinked } from '../config/receiving-phase.js';
 
 const positive = value => Number.isSafeInteger(Number(value)) && Number(value) > 0;
 const fail = message => { throw createReceivingError('VALIDATION_FAILED', message); };
@@ -22,6 +23,10 @@ const visibleArgs = (branchId, departmentId) => [branchId, departmentId, departm
 const masterVisible = `(NOT EXISTS (SELECT 1 FROM product_supplier_master_links ml WHERE ml.supplier_master_id = sm.id)
   OR EXISTS (SELECT 1 FROM product_supplier_master_links ml JOIN products p ON p.id = ml.product_id
     WHERE ml.supplier_master_id = sm.id AND p.is_active = true AND ${productVisible}))`;
+
+// 2026-12-09 phase 1 (bill-only): goods from our own store/kitchen (internal groups) are received in the
+// old "รับสินค้า" menu with their order, so they are not shops in the bill-receiving picker.
+const internalGroupFilter = alias => receivingOrderLinked() ? '' : ` AND COALESCE(${alias}.is_internal, 0) = 0`;
 
 export async function supplierCatalogScope(db, user, filters = {}) {
   const actor = await resolveActorScope(db, user);
@@ -52,7 +57,7 @@ export async function searchReceivingSuppliers({ user, filters = {}, db = pool }
       AND ${masterVisible}
     UNION ALL
     SELECT CONCAT('pg:', pg.id), pg.name, pg.code, NULL, pg.id FROM product_groups pg
-    WHERE pg.is_active = true AND (pg.name LIKE ? ESCAPE '!' OR pg.code LIKE ? ESCAPE '!')
+    WHERE pg.is_active = true AND (pg.name LIKE ? ESCAPE '!' OR pg.code LIKE ? ESCAPE '!')${internalGroupFilter('pg')}
       AND NOT EXISTS (SELECT 1 FROM supplier_masters sm WHERE sm.is_active = true AND TRIM(sm.name) COLLATE utf8mb4_unicode_ci = TRIM(pg.name) AND ${masterVisible})
       AND ${groupVisible('pg')}
   ) suppliers ORDER BY name, supplier_key LIMIT 30`, [q, q, q, q, branchId, departmentId, ...visibleArgs(branchId, departmentId),
@@ -77,7 +82,7 @@ async function selectedSupplier(db, supplierKey, { branchId, departmentId }) {
         AND (NOT EXISTS (SELECT 1 FROM product_supplier_master_links ml WHERE ml.supplier_master_id = sm.id)
           OR EXISTS (SELECT 1 FROM product_supplier_master_links ml JOIN products p ON p.id = ml.product_id
             WHERE ml.supplier_master_id = sm.id AND p.is_active = true AND ${productVisible}))`
-    : `SELECT pg.id, pg.name FROM product_groups pg WHERE pg.id = ? AND pg.is_active = true AND ${groupVisible('pg')}`,
+    : `SELECT pg.id, pg.name FROM product_groups pg WHERE pg.id = ? AND pg.is_active = true AND ${groupVisible('pg')}${internalGroupFilter('pg')}`,
   master ? [id, ...visibleArgs(branchId, departmentId)] : [id, branchId, departmentId]);
   if (!suppliers.length) throw createReceivingError('NOT_FOUND', 'ไม่พบร้านในพื้นที่รับสินค้านี้');
   return { id, master, name: suppliers[0].name };
