@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { PrimaryAction } from '../../design';
 import { ReceivingDialog } from './ReceivingDialog';
 import { ProductPicker } from './ProductPicker';
-import { rowDecision, qtyText, billAlias, orderDifference, partialDeliveryText, canBulkAccept, reviewBlocker } from './review-a';
+import { rowDecision, qtyText, billUnitText, billAlias, orderDifference, partialDeliveryText, canBulkAccept, reviewBlocker } from './review-a';
 import { lineErrors } from './receiving-validation';
 import { reviewWarnings } from './receiving-review';
 import { warningText } from './receiving-utils';
@@ -71,7 +71,7 @@ export function ReviewRows({ doc, disabled, onChange, onDecide, onBulk, onDelete
       return <article id={`review-row-${line.id}`} className="ra-card" tabIndex={-1} key={line.id} data-status={decision.kind}>
         <Surface className="ra-reviewed-row"><Title className="ra-title"><h2 className="receiving-bill-text">{line.product_name || 'เลือกสินค้า'}</h2><span>{line.review_decision ? '✓ ตัดสินใจแล้ว' : countedTargets.length ? 'ยังไม่จับคู่' : decision.label}</span></Title>
         <div className="ra-numbers">
-          {[['นับได้', line.counted_quantity, line.unit_text], ['บิล', line.quantity_billed, line.unit_text], ['สั่ง', line.quantity_ordered, line.ordered_unit]].map(([label, value, unit]) => <div key={label}><span>{label}</span><strong>{qtyText(value)}</strong><small>{unit || 'ยังไม่ทราบหน่วย'}</small></div>)}
+          {[['นับได้', line.counted_quantity, line.unit_text], ['บิล', line.quantity_billed, billUnitText(line)], ['สั่ง', line.quantity_ordered, line.ordered_unit]].map(([label, value, unit]) => <div key={label}><span>{label}</span><strong>{qtyText(value)}</strong><small>{unit || 'ยังไม่ทราบหน่วย'}</small></div>)}
         </div>
         <p className="ra-provenance" data-source={line.match?.source || 'none'}>{line.match?.source === 'ai' ? 'ข้อเสนอจาก AI · ต้องให้คนตรวจ' : line.match?.source === 'manual' ? 'คนเลือกหรือยืนยันสินค้าแล้ว' : line.match?.source === 'alias' ? 'จับคู่จากชื่อย่อร้าน · ต้องตรวจทีละรายการ' : line.match?.source === 'order' ? 'สินค้าอ้างอิงใบสั่ง' : 'ยังไม่จับคู่สินค้า'}{doc.ocr?.status === 'done' && <> · อ่านจากรูปบิล {doc.images?.length || 'ไม่ทราบจำนวน'} หน้า · ไม่ระบุหน้าต้นทางรายรายการ</>}</p>
         {!line.review_decision && <p id={`review-blocker-${line.id}`} className="ra-row-blocker">ต้องตรวจ: {blocker.reason}</p>}

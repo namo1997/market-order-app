@@ -1,4 +1,5 @@
 import { scaledInteger, decimalString } from './receiving-utils.js';
+import { billedBaseQuantity } from '../../../../server/src/utils/receiving-value.js';
 import { lineErrors } from './receiving-validation.js';
 import { normalizeReceivingUnit } from './receiving-status.js';
 
@@ -58,7 +59,8 @@ export function rowDecision(line, doc) {
   if (!hasQuantity) return { kind: 'missing_bill', label: 'ไม่มีในบิล', action: `รับ ${qtyText(line.quantity_received)} ${line.unit_text || line.ordered_unit || 'หน่วย'} · ให้บัญชีขอบิลจากร้าน` };
   if (!line.product_id || line.match?.source === 'ai') return { kind: 'wrong_product', label: 'สินค้าไม่ตรง', action: 'ยืนยันสินค้าที่เลือกและรับ' };
   const counted = scaledInteger(line.quantity_received ?? 0);
-  const delta = counted - scaledInteger(line.quantity_billed);
+  // Counts are base units; a pack bill line (2 แพ็ค ×12) is compared as 24.
+  const delta = counted - billedBaseQuantity(line);
   const unitMismatch = line.unit_text && line.ordered_unit && normalizeReceivingUnit(line.unit_text) !== normalizeReceivingUnit(line.ordered_unit);
   if (unitMismatch) return { kind: 'wrong_product', label: 'ตรวจหน่วย', action: 'ยืนยันหน่วยและรับ' };
   if (delta < 0n) return { kind: 'short', label: 'ขาด (จากบิล)', action: `รับ ${qtyText(line.quantity_received)} ${line.unit_text || line.ordered_unit || 'หน่วย'} · แจ้งร้านขาด ${qtyText(decimalString(-delta))} ${line.unit_text || line.ordered_unit || 'หน่วย'}` };
@@ -85,13 +87,21 @@ export function receiptDecisionText(line) {
     case 'accept': return `ยืนยันรับ ${received}`;
     case 'short': {
       try {
-        const shortage = scaledInteger(line.quantity_billed) - scaledInteger(line.quantity_received);
+        const shortage = billedBaseQuantity(line) - scaledInteger(line.quantity_received);
         if (shortage > 0n) return `รับ ${received} ${unit} · แจ้งร้านขาด ${qtyText(decimalString(shortage))} ${unit}`;
       } catch { /* Legacy records can lack the original quantities. */ }
       return `รับ ${received} ${unit} · แจ้งร้านว่าขาด (ไม่ทราบส่วนต่าง)`;
     }
     default: return line.review_decision ? 'ตรวจข้อมูลการตัดสินใจ' : 'ยังไม่ตัดสินใจ';
   }
+}
+// Bill cell of a pack line: `×12 = 24 กระป๋อง` (the count is compared with the base-unit figure).
+export function billUnitText(line) {
+  try {
+    const multiplier = Number(line.unit_multiplier);
+    if (!(multiplier > 0) || multiplier === 1 || line.quantity_billed == null || line.quantity_billed === '') return line.unit_text || '';
+    return `×${qtyText(String(multiplier))} = ${qtyText(decimalString(billedBaseQuantity(line)))} ${line.unit_text || ''}`.trim();
+  } catch { return line.unit_text || ''; }
 }
 export const qtyText = value => {
   if (value == null || value === '') return '—';

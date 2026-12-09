@@ -597,7 +597,8 @@ export const saveBlindCount = async ({ user, documentId, body = {} } = {}) => {
     if (body.check_only === true) {
       const warnings = [];
       for (const parts of groups) {
-        const input = body.lines.find(line => Number(line.id) === Number(parts[0].id));
+        // Same matching as the patches above: a retried count sends hand-added lines without an id.
+        const input = body.lines.find(line => line && (Number(line.id) === Number(parts[0].id) || (!line.id && !parts[0].order_item_id && Number(line.product_id) === Number(parts[0].product_id))));
         const quantity = Number(input.counted_quantity);
         const [previous] = await conn.query(`SELECT SUM(history.quantity_received) AS last_quantity
           FROM receiving_document_lines history JOIN receiving_documents prior ON prior.id = history.document_id
