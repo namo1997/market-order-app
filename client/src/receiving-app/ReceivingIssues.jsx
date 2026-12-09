@@ -7,6 +7,7 @@ import {ReceivingIssueCreate} from './ReceivingIssueCreate';
 import {ReceivingIssueDetail} from './ReceivingIssueDetail';
 import {issueTypes,issueStatuses,issueAgeLabel,issueEvidenceLabel,issueNextAction,issueTime,issueTypeLabel,issueAmount,issueQuantity,isBillRequest,canManageIssues,issueStatusLabel,issueBranchName,issueOwnerName} from './issue-labels.mjs';
 import './receiving-issues.css';
+import { receivingOrderLinked } from '../pages/receiving/receiving-phase.js';
 export function ReceivingIssues({embedded=false,onDirtyChange,initialId=null,onBackToReceiving}) {
   const {user}=useAuth();const [items,setItems]=useState([]);const [next,setNext]=useState(null);
   const [filters,setFilters]=useState({status:'pending',type:'',supplier:'',branch_id:'',min_age_days:'',overdue:''});
@@ -42,7 +43,7 @@ export function ReceivingIssues({embedded=false,onDirtyChange,initialId=null,onB
   const filter=(key,value)=>setFilters(old=>({...old,[key]:value}));
   const Content = simple ? 'main' : 'section';
   return <Content className={`solao ri-page ${simple?'':'ri-accounting'} ${embedded?'ri-embedded':''}`}>
-    {!selected&&!create&&(embedded?<button className="ri-secondary" onClick={()=>leave(()=>onBackToReceiving?.())}>กลับคิว</button>:simple?<a href="/receiving">กลับหน้ารับสินค้า</a>:null)}
+    {!selected&&!create&&(embedded?<button className="ri-secondary" onClick={()=>leave(()=>onBackToReceiving?.())}>{receivingOrderLinked()?'กลับคิว':'กลับ'}</button>:simple?<a href="/receiving">กลับหน้ารับสินค้า</a>:null)}
     <header className="ri-page-heading">{['admin','super_admin','accounting','accountant'].includes(user?.role)&&<FollowupBell onOpenIssue={id=>leave(()=>setSelected(id))} />}<div><h1>ติดตามปัญหารับของ</h1><p>{simple ? 'เรื่องค้างของสาขาฉัน' : 'ตามเรื่องค้าง เก็บหลักฐาน และบันทึกทางจบ'}</p></div>{!selected&&!create&&<button onClick={()=>setCreate(true)}>เปิดเรื่องใหม่</button>}</header>
     {!selected && linkedFollowup && <section aria-label="เรื่องตามของที่อ้างอิง">
       {linkedFollowup.loading?<p role="status">กำลังโหลดเรื่องตามของ…</p>:linkedFollowup.error?<p role="alert">ไม่พบเรื่องตามของค้างในสิทธิ์ของคุณ</p>:<>

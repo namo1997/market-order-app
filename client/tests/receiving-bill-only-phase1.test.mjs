@@ -47,3 +47,10 @@ test('phase 1 options: no "รับสินค้าเพิ่ม (ไม่
   assert.match(src, /\{!billOnly && <button type="button" className="rc-text-action" disabled=\{!online \|\| \(branchScope && !additionalGroup\)/);
   assert.match(src, /\{!billOnly && isAdmin && <SupplierLeadSettings/);
 });
+
+test('phase 1: the receipt and issues pages go "กลับ" (there is no queue to go back to)', async () => {
+  const editor = await readFile(new URL('../src/pages/receiving/DocumentEditor.jsx', import.meta.url), 'utf8');
+  assert.match(editor, /onClick=\{back\}>\{receivingOrderLinked\(\) \? 'กลับคิว' : 'กลับ'\}<\/button>/);
+  const issues = await readFile(new URL('../src/receiving-app/ReceivingIssues.jsx', import.meta.url), 'utf8');
+  assert.match(issues, /\{receivingOrderLinked\(\)\?'กลับคิว':'กลับ'\}/);
+});
