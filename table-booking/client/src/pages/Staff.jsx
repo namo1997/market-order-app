@@ -29,8 +29,9 @@ export function PinLogin({ title, branchPick = true, onDone }) {
   };
   const press = (d) => { setError(''); setPin((p) => (p.length < 8 ? p + d : p)); };
   return (
-    <main className="screen">
+    <main className="screen login-screen">
       <div className="login">
+        <span className="login-brand">SOLAO</span>
         <h1>{title}</h1>
         {branchPick && (
           <div className="seg">
@@ -38,7 +39,7 @@ export function PinLogin({ title, branchPick = true, onDone }) {
           </div>
         )}
         <div className="pin-dots" aria-label={`ใส่ PIN แล้ว ${pin.length} หลัก`}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <i key={i} className={i < pin.length ? 'on' : ''} />)}</div>
-        <div style={{ minHeight: 20, color: 'var(--coral-ink)', fontSize: 14 }} role="alert">{error}</div>
+        <div className="pin-err" role="alert">{error}</div>
         <div className="keypad">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <button key={d} type="button" onClick={() => press(d)}>{d}</button>)}
           <button type="button" aria-label="ลบ" onClick={() => setPin((p) => p.slice(0, -1))}>⌫</button>
@@ -217,14 +218,14 @@ export default function Staff() {
   return (
     <main className="screen wide">
       {toast && <div className={`toast${toast.bad ? ' bad' : ''}`} role="status">{toast.text}</div>}
-      <div className="bar">
-        <h1 style={{ fontSize: 32 }}>คิวจอง</h1>
+      <div className="bar appbar">
+        <h1>คิวจอง</h1>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           {isAdmin ? (
             <div className="seg">
               {BRANCHES.map((b) => <button key={b.code} type="button" aria-pressed={b.code === branch} onClick={() => { setBranch(b.code); setDismissed({}); }}>{b.name}</button>)}
             </div>
-          ) : <b style={{ fontSize: 16, padding: '0 8px 8px' }}>{BRANCHES.find((b) => b.code === branch)?.name}</b>}
+          ) : <b className="branch-tag">{BRANCHES.find((b) => b.code === branch)?.name}</b>}
           {isAdmin && <button type="button" className="icon-btn" aria-label="ตั้งค่า" onClick={() => navigate('/staff/settings')}><Gear size={20} /></button>}
         </div>
       </div>
@@ -232,11 +233,11 @@ export default function Staff() {
       <div className="datebar">
         <div style={{ display: 'flex', alignItems: 'center' }}>
           <button type="button" className="icon-btn" aria-label="วันก่อน" onClick={() => day && setDate(addDays(day.date, -1))}><Left /></button>
-          <button type="button" style={{ border: 0, background: 'transparent', fontSize: 17, fontWeight: 700, minWidth: 110, height: 44 }}
+          <button type="button" className="date-btn"
             onClick={() => day && setDate(day.today)}>{day ? (day.date === day.today ? `วันนี้ ${day.dateLabel.replace(/^\S+ /, '')}` : day.dateLabel) : '…'}</button>
           <button type="button" className="icon-btn" aria-label="วันถัดไป" onClick={() => day && setDate(addDays(day.date, 1))}><Right /></button>
         </div>
-        <span style={{ fontSize: 15, color: 'var(--muted)' }}><b style={{ color: 'var(--navy)' }}>{live.length}</b> โต๊ะ · <b style={{ color: 'var(--navy)' }}>{live.reduce((s, b) => s + b.party, 0)}</b> คน</span>
+        <span className="day-total"><b>{live.length}</b> โต๊ะ · <b>{live.reduce((s, b) => s + b.party, 0)}</b> คน</span>
       </div>
 
       <div className="posbar">
@@ -250,18 +251,19 @@ export default function Staff() {
           <div className="empty"><img src="/img/empty.webp" alt="" /><span>ยังไม่มีจอง</span></div>
         )}
         {groups.map((g) => (
-          <section key={g.time}>
-            {g.nowBefore && <div className="now">ตอนนี้ {day.now}<i /></div>}
+          <React.Fragment key={g.time}>
+            {g.nowBefore && <div className="now"><span>ตอนนี้ {day.now}</span><i /></div>}
+            <section className="slot-card">
             <div className="group-h"><b>{g.time}</b><small>{g.meta}</small></div>
             {g.rows.map((b) => (
               <div className="bk" key={b.id}>
                 <div className={`bk-main${b.status === 'no_show' ? ' dim' : ''}`}>
                   <div className="bk-who">
-                    <span className="bk-name">{b.name} <em>· {b.party} คน</em></span>
+                    <span className="bk-name"><span className="nm">{b.name}</span><em>· {b.party} คน</em></span>
                     <span className="bk-sub">
                       {b.source === 'phone' ? <Phone size={13} aria-label="จองทางโทร" /> : <LinkIcon size={13} aria-label="จองผ่านลิงก์" />}
                       <a href={`tel:${b.phone.replace(/\D/g, '')}`}>{b.phone}</a>
-                      {b.posOpenedAt && <span className="pos">· POS {b.posOpenedAt}</span>}
+                      {b.posOpenedAt && <span className="pos">POS {b.posOpenedAt}</span>}
                     </span>
                   </div>
                   <button type="button" className={`tbl${b.tableNo ? '' : ' none'}`} onClick={() => setSheet({ type: 'table', id: b.id })}>
@@ -273,14 +275,15 @@ export default function Staff() {
                 {b.suggestion && !dismissed[b.id] && b.status === 'booked' && (
                   <div className="sug">
                     <i className="dot live" />
-                    <span>โต๊ะ <b>{b.suggestion.table}</b> เพิ่งเปิดใน POS {b.suggestion.at}</span>
+                    <span>โต๊ะ <b>{b.suggestion.table}</b> เปิดใน POS {b.suggestion.at}</span>
                     <button type="button" className="yes" onClick={() => patch(b, { tableNo: b.suggestion.table, status: 'arrived', via: 'pos' }, `${b.name} มาแล้ว · โต๊ะ ${b.suggestion.table}`)}>ใช่</button>
                     <button type="button" className="icon-btn" aria-label="ไม่ใช่โต๊ะนี้" onClick={() => setDismissed((d) => ({ ...d, [b.id]: true }))}><Close size={16} /></button>
                   </div>
                 )}
               </div>
             ))}
-          </section>
+            </section>
+          </React.Fragment>
         ))}
       </div>
 

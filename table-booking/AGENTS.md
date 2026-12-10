@@ -16,6 +16,12 @@
 | หน้าเว็บ (React/Vite) | `client/src/pages/Book.jsx` ลูกค้า `/` (`?b=kk` / `?b=sk` ซ่อนตัวเลือกสาขา; ออกแบบสำหรับผู้สูงอายุ: ตัวอักษร ≥16px ปุ่ม ≥48px ห้ามลด), `Staff.jsx` คิวจอง `/staff`, `Settings.jsx` ตั้งค่า `/staff/settings` |
 | รูปอาหาร | `client/public/img/*` มาจากเพจ Facebook ของร้านเอง (โพสต์ ต.ค.–พ.ย. 2569) ครอปตัดตัวหนังสือออก; ต้นฉบับบน SSD `SOLAO/market-order/tmp/table-booking-mockup/photos/raw` |
 
+## ดีไซน์ (ปรับ 10 ธ.ค. 2569 ตามคำสั่งเจ้าของ)
+
+- สีแบรนด์อยู่ใน tokens ต้นไฟล์ `client/src/styles.css`: `--brand #8E1B2B` (แดงเลือดหมู), `--on-brand/--bg` ครีม, `--sun #FFC94A`, `--leaf #1F7A4D` (สถานะมาแล้ว/POS/สวิตช์เปิด). ห้ามกลับไปใช้กรมท่า/ทองของระบบอื่น
+- ฟอนต์: `--display` Kanit (หัวข้อ ตัวเลข ปุ่ม), `--body` IBM Plex Sans Thai Looped (เนื้อความ) โหลดจาก Google Fonts ใน `client/index.html`
+- หน้าลูกค้า (`.big`): ตัวอักษร ≥16px, เป้ากด ≥48px, contrast AA, ตัวเลือกที่เลือกแล้วต้องมีป้ายติ๊ก — ตรวจด้วยสคริปต์ในเบราว์เซอร์ทุกครั้งที่แก้ CSS
+
 ## ตาราง (MySQL)
 
 `tb_branches` (KK คันคลอง, SK บ้านเจ๊ สาขาต้นเปา สันกำแพง; settings JSON, info JSON = ที่อยู่/เวลาเปิด/พิกัด/รูปบรรยากาศ, ผังโต๊ะ, โซน POS, PIN พนักงานแบบ hash) · `tb_slots` (รอบเวลา + ที่นั่ง) · `tb_closures` (วันปิดรับ) · `tb_bookings` (status `booked/arrived/no_show/cancelled`, `arrived_via` `staff/pos/auto`) · `tb_app_settings` (`admin_pin_hash`)

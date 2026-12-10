@@ -41,12 +41,12 @@ export default function Settings() {
   const bookingLink = `${window.location.origin}/?b=${code.toLowerCase()}`;
 
   return (
-    <main className="screen">
+    <main className="screen settings">
       {toast && <div className={`toast${toast.bad ? ' bad' : ''}`} role="status">{toast.text}</div>}
-      <div className="bar" style={{ borderBottom: '1px solid var(--line)', paddingBottom: 14 }}>
+      <div className="bar appbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           <button type="button" className="icon-btn" aria-label="กลับคิวจอง" style={{ marginLeft: -10 }} onClick={() => navigate('/staff')}><Back /></button>
-          <h1 style={{ fontSize: 30 }}>ตั้งค่าจอง</h1>
+          <h1>ตั้งค่าจอง</h1>
         </div>
         <div className="seg">
           {(list || []).map((x) => <button key={x.code} type="button" aria-pressed={x.code === code} onClick={() => setCode(x.code)}>{x.name}</button>)}
@@ -64,13 +64,13 @@ export default function Settings() {
 
           <div className="card">
             <div className="line"><i className="dot live" /><span>เปิดโต๊ะใน POS = มาแล้ว</span><Switch on={b.settings.posAutoArrive} label="เปิดโต๊ะใน POS แล้วขึ้นมาแล้วเอง" onChange={(v) => setSetting({ posAutoArrive: v })} /></div>
-            <div className="line"><span style={{ whiteSpace: 'nowrap' }}>ไม่มา ถ้าเลย</span>
+            <div className="line stack"><span>ไม่มา ถ้าเลยเวลาจอง</span>
               <div className="chips">{NO_SHOW.map((o) => <button key={o.v} type="button" className="chip" aria-pressed={b.settings.noShowMinutes === o.v} onClick={() => setSetting({ noShowMinutes: o.v })}>{o.t}</button>)}</div>
             </div>
           </div>
 
           <div className="sec-h">รอบเวลา <small>ที่นั่งต่อรอบ</small></div>
-          <div>
+          <div className="slot-list">
             {b.slots.map((s, i) => {
               const change = (cap) => putSlots(b.slots.map((x, j) => (j === i ? { ...x, capacity: cap } : x)));
               return (

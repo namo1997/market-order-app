@@ -53,7 +53,7 @@ function BranchInfo({ branch, date }) {
         {info.address && <li><MapPin size={22} /><span>{info.address}</span></li>}
         <li><Phone size={22} /><a href={tel(branch.phone)}>{branch.phone}</a></li>
       </ul>
-      {info.features.length > 0 && <p className="features">{info.features.join(' · ')}</p>}
+      {info.features.length > 0 && <p className="features">{info.features.map((f) => <span key={f}>{f}</span>)}</p>}
       {info.mapEmbed && (
         <a className="map" href={info.directions} target="_blank" rel="noopener noreferrer" aria-label="เปิดแผนที่นำทางไปร้าน">
           <iframe src={info.mapEmbed} title={`แผนที่ ${branch.fullName}`} loading="lazy" referrerPolicy="no-referrer-when-downgrade" tabIndex={-1} />
@@ -161,7 +161,7 @@ export default function Book() {
     const b = done.booking;
     const br = branches.find((x) => x.code === b.branch?.code);
     return (
-      <main className="screen big">
+      <main className="screen big done-screen">
         <div className="done">
           <div className="check"><Check size={30} /></div>
           <h1>จองเรียบร้อย</h1>
@@ -190,14 +190,17 @@ export default function Book() {
   }
 
   return (
-    <main className="screen big">
-      <div className="scroll">
+    <main className="screen big book">
+      <div className="book-media">
         <div className="hero">
           {branches.map((b) => (
             <img key={b.code} src={`/img/${(b.image || 'kk').toLowerCase()}-hero.webp`} alt={b.fullName} style={{ opacity: b.code === branch ? 1 : 0 }} />
           ))}
+          <span className="brand-chip"><b>SOLAO</b><i>อาหารไทย-อีสาน</i></span>
           {current && <a className="call-pill" href={tel(current.phone)}><Phone size={20} /> โทรจอง</a>}
         </div>
+      </div>
+      <div className="book-body">
         <div className="sheet-top">
           <h1>จองโต๊ะ</h1>
           <p className="lead">{current?.fullName || ' '}</p>
@@ -288,7 +291,6 @@ export default function Book() {
         {message && <div className="note" role="status">{message}</div>}
 
         <BranchInfo branch={current} date={date || dates[0]?.date} />
-      </div>
 
       {!offline && (
         <div className="dock">
@@ -296,6 +298,7 @@ export default function Book() {
           <button type="button" className="btn big-btn" disabled={!ready} onClick={submit}>{busy ? 'กำลังจอง…' : ready ? 'ยืนยันจอง' : hint}</button>
         </div>
       )}
+      </div>
     </main>
   );
 }
