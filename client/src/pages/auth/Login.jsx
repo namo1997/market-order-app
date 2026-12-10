@@ -74,6 +74,18 @@ export const Login = () => {
   const lastLogin = readLastLogin(branches);
   // หลังใส่ PIN สาขาสโตร์จากปุ่มแผนกล่าสุด ให้เข้าแผนกนั้นเลย ไม่ต้องเลือกแผนกซ้ำ
   const [pendingLastDepartment, setPendingLastDepartment] = useState(null);
+  // เจ้าของสั่ง 10 ธ.ค. 69: ทางลัดต้องยืนยันก่อนเข้า (แตะยืนยันชื่อแผนก); สโตร์ใช้หน้า PIN ที่โชว์ชื่อแผนกเป็นการยืนยันแทน
+  const [confirmLastOpen, setConfirmLastOpen] = useState(false);
+  const lastLoginNeedsPin = Boolean(lastLogin) && isStoreBranch(lastLogin.branch) && !bypassStorePin;
+  const handleLastLoginTap = () => {
+    if (!lastLogin) return;
+    if (lastLoginNeedsPin) handleBranchCardClick(lastLogin.branch, lastLogin.department);
+    else setConfirmLastOpen(true);
+  };
+  const handleLastLoginConfirm = async () => {
+    setConfirmLastOpen(false);
+    if (lastLogin) await handleBranchCardClick(lastLogin.branch, lastLogin.department);
+  };
 
   // ถ้า login แล้ว redirect ไปหน้าที่เหมาะสม
   useEffect(() => {
@@ -401,7 +413,7 @@ export const Login = () => {
                     {/* แผนกล่าสุดของเครื่องนี้: แตะครั้งเดียวเข้า */}
                     {lastLogin && (
                       <button
-                        onClick={() => handleBranchCardClick(lastLogin.branch, lastLogin.department)}
+                        onClick={handleLastLoginTap}
                         aria-label={`เข้า ${lastLogin.department.name} ${lastLogin.branch.name}`}
                         className="group flex items-center gap-3 p-3.5 w-full rounded-xl border-2 border-blue-500 bg-blue-50 hover:bg-blue-100 hover:shadow-md transition-all duration-200"
                       >
@@ -592,11 +604,46 @@ export const Login = () => {
       </Modal>
 
       <Modal
+        isOpen={confirmLastOpen && Boolean(lastLogin)}
+        onClose={() => setConfirmLastOpen(false)}
+        title="เข้าใช้งานเป็น"
+        size="small"
+      >
+        {lastLogin && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3 rounded-xl bg-blue-50 px-4 py-3">
+              <span className="text-3xl shrink-0">{getBranchMeta(lastLogin.branch).icon}</span>
+              <span className="min-w-0 leading-tight">
+                <span className="block text-xl font-bold text-blue-700 truncate">{lastLogin.department.name}</span>
+                <span className="block text-sm font-semibold text-slate-500 truncate">{lastLogin.branch.name}</span>
+              </span>
+            </div>
+            <Button fullWidth size="lg" onClick={handleLastLoginConfirm} disabled={loading}>
+              ยืนยันเข้า
+            </Button>
+            <button
+              type="button"
+              className="block w-full text-center text-sm font-semibold text-slate-500 py-1"
+              onClick={() => setConfirmLastOpen(false)}
+            >
+              ไม่ใช่ เลือกใหม่
+            </button>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
         isOpen={storePinModalOpen}
         onClose={closeStorePinModal}
         title="กรอก PIN เข้าสโตร์"
         size="small"
       >
+        {pendingLastDepartment && (
+          <div className="mb-3 rounded-xl bg-blue-50 px-3 py-2 text-center">
+            <div className="text-lg font-bold text-blue-700">{pendingLastDepartment.name}</div>
+            <div className="text-xs font-semibold text-slate-500">{pendingStoreBranch?.name}</div>
+          </div>
+        )}
         <form
           className="space-y-4"
           onSubmit={(e) => {

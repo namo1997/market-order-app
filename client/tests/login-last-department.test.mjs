@@ -37,3 +37,17 @@ test('last login: the page saves after a successful login, keeps the store PIN, 
   assert.doesNotMatch(auth, /lastLogin/, 'logging out keeps the remembered department');
   assert.match(auth, /sessionStorage\.setItem\('token', token\)/, 'the session still lives only in the tab');
 });
+
+// Owner 2026-12-10 "เพิ่มระบบ จำผู้ใช้งานแบบทางลัดหน่อย แต่ก่อนเข้าต้องยืนยัน" → chose a one-tap confirm showing the department name.
+test('last login shortcut: confirm with the department name before entering; store branches confirm on the PIN sheet', async () => {
+  const page = await readFile(new URL('../src/pages/auth/Login.jsx', import.meta.url), 'utf8');
+  assert.match(page, /onClick=\{handleLastLoginTap\}/, 'the shortcut opens the confirm step, it never logs in by itself');
+  assert.doesNotMatch(page, /onClick=\{\(\) => handleBranchCardClick\(lastLogin\.branch, lastLogin\.department\)\}/);
+  assert.match(page, /if \(lastLoginNeedsPin\) handleBranchCardClick\(lastLogin\.branch, lastLogin\.department\);\s*else setConfirmLastOpen\(true\);/);
+  assert.match(page, /lastLoginNeedsPin = Boolean\(lastLogin\) && isStoreBranch\(lastLogin\.branch\) && !bypassStorePin/);
+  assert.match(page, /title="เข้าใช้งานเป็น"/);
+  assert.match(page, />\s*ยืนยันเข้า\s*</);
+  assert.match(page, />\s*ไม่ใช่ เลือกใหม่\s*</);
+  assert.match(page, /const handleLastLoginConfirm = async \(\) => \{\s*setConfirmLastOpen\(false\);\s*if \(lastLogin\) await handleBranchCardClick\(lastLogin\.branch, lastLogin\.department\);/);
+  assert.match(page, /\{pendingLastDepartment && \([\s\S]*?pendingLastDepartment\.name/, 'the store PIN sheet names the department it will open');
+});
