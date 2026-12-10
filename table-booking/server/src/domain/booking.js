@@ -1,0 +1,124 @@
+import crypto from 'node:crypto';
+import { addDays, bangkokParts, daysBetween, isDateString, toMinutes } from '../time.js';
+
+export const ACTIVE_STATUSES = new Set(['booked', 'arrived']);
+export const STATUSES = new Set(['booked', 'arrived', 'no_show', 'cancelled']);
+
+export class BookingError extends Error {
+  constructor(code, message, status = 400) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export const normalizePhone = (value) => String(value ?? '').replace(/\D/g, '');
+
+// Thai numbers: mobile 0[689]xxxxxxxx (10 digits) or landline 0xxxxxxxx (9 digits).
+export const isValidPhone = (digits) => /^0\d{8,9}$/.test(digits);
+
+export const cleanName = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+
+export const formatPhone = (digits) => {
+  if (digits.length === 10) return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+  if (digits.length === 9) return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+  return digits;
+};
+
+const CODE_ALPHABET = 'ACDEFGHJKMNPQRTUVWXY34679';
+export const newBookingCode = (branchCode) => {
+  const bytes = crypto.randomBytes(4);
+  let out = '';
+  for (const b of bytes) out += CODE_ALPHABET[b % CODE_ALPHABET.length];
+  return `${branchCode}-${out}`;
+};
+
+export const newCancelToken = () => crypto.randomBytes(18).toString('base64url');
+
+export const seatsUsed = (bookings, date, time) => bookings
+  .filter((b) => b.date === date && b.time === time && ACTIVE_STATUSES.has(b.status))
+  .reduce((sum, b) => sum + Number(b.party || 0), 0);
+
+// Dates a customer may pick: today .. today+advanceDays, flagged when closed.
+export const bookableDates = ({ now, settings, closures }) => {
+  const today = bangkokParts(now).date;
+  const closed = new Set((closures || []).map((c) => c.date));
+  return Array.from({ length: settings.advanceDays + 1 }, (_, i) => {
+    const date = addDays(today, i);
+    return { date, closed: closed.has(date) };
+  });
+};
+
+// Per-slot availability for one branch/day. `forPublic` applies lead time and the
+// online switch; staff may still book any slot with seats (e.g. a phone call at 11:55).
+export const slotAvailability = ({ now, date, party, slots, bookings, settings, closures, forPublic = true }) => {
+  const nowParts = bangkokParts(now);
+  const dayOffset = daysBetween(nowParts.date, date);
+  const closed = (closures || []).some((c) => c.date === date);
+  return slots
+    .filter((s) => s.active !== false)
+    .sort((a, b) => toMinutes(a.time) - toMinutes(b.time))
+    .map((slot) => {
+      const left = Math.max(0, Number(slot.capacity) - seatsUsed(bookings, date, slot.time));
+      let reason = null;
+      if (forPublic && !settings.onlineEnabled) reason = 'offline';
+      else if (closed) reason = 'closed';
+      else if (dayOffset < 0 || (forPublic && dayOffset > settings.advanceDays)) reason = 'out_of_range';
+      else if (dayOffset === 0 && toMinutes(slot.time) < nowParts.minutes + (forPublic ? settings.leadMinutes : -30)) reason = 'past';
+      else if (left === 0) reason = 'full';
+      else if (left < party) reason = 'not_enough';
+      return { time: slot.time, capacity: Number(slot.capacity), left, available: reason === null, reason };
+    });
+};
+
+export const validateBookingInput = (input, { maxParty }) => {
+  const errors = {};
+  const name = cleanName(input.name);
+  const phone = normalizePhone(input.phone);
+  const party = Number(input.party);
+  if (!name) errors.name = 'ใส่ชื่อ';
+  if (!isValidPhone(phone)) errors.phone = 'เบอร์โทรไม่ถูกต้อง';
+  if (!Number.isInteger(party) || party < 1 || party > maxParty) errors.party = `จำนวนคน 1–${maxParty}`;
+  if (!isDateString(input.date)) errors.date = 'วันที่ไม่ถูกต้อง';
+  if (!/^\d{2}:\d{2}$/.test(String(input.time || ''))) errors.time = 'เลือกเวลา';
+  if (Object.keys(errors).length) {
+    const err = new BookingError('invalid', Object.values(errors)[0]);
+    err.fields = errors;
+    throw err;
+  }
+  return { name, phone, party, date: input.date, time: input.time };
+};
+
+// Final capacity / rule check inside the store's write lock or transaction.
+export const assertCanBook = ({ now, input, slots, bookings, settings, closures, forPublic, excludeId = null }) => {
+  const others = bookings.filter((b) => b.id !== excludeId);
+  const slot = slotAvailability({ now, date: input.date, party: input.party, slots, bookings: others, settings, closures, forPublic })
+    .find((s) => s.time === input.time);
+  if (!slot) throw new BookingError('no_slot', 'ไม่มีรอบเวลานี้');
+  if (!slot.available) {
+    const messages = {
+      offline: 'สาขานี้ปิดรับจองออนไลน์',
+      closed: 'วันนี้ปิดรับจอง',
+      out_of_range: 'จองล่วงหน้าเกินกำหนด',
+      past: 'เลยเวลาจองรอบนี้แล้ว',
+      full: 'รอบนี้เต็มแล้ว',
+      not_enough: `รอบนี้เหลือ ${slot.left} ที่`
+    };
+    throw new BookingError(slot.reason, messages[slot.reason] || 'จองไม่ได้', 409);
+  }
+  if (forPublic) {
+    const dup = others.find((b) => b.date === input.date && b.phone === input.phone && ACTIVE_STATUSES.has(b.status));
+    if (dup) throw new BookingError('duplicate', `เบอร์นี้จองวันนี้แล้ว (${dup.time})`, 409);
+  }
+  return slot;
+};
+
+export const publicBookingView = (b, branch) => ({
+  code: b.code,
+  branch: branch ? { code: branch.code, name: branch.name, phone: branch.phone } : undefined,
+  date: b.date,
+  time: b.time,
+  party: b.party,
+  name: b.name,
+  status: b.status
+});

@@ -1,0 +1,363 @@
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  BookingError, ACTIVE_STATUSES, STATUSES, assertCanBook, bookableDates, formatPhone, newBookingCode,
+  newCancelToken, publicBookingView, slotAvailability, validateBookingInput, seatsUsed
+} from './domain/booking.js';
+import { DEFAULT_BRANCH_SETTINGS, normalizeTableNo } from './domain/layout.js';
+import { openTablesForBranch, reconcileDay } from './domain/pos.js';
+import { bangkokParts, isDateString, thaiDateLabel, toMinutes } from './time.js';
+import { createAttemptLimiter, createRateLimiter, hashPin, isValidPinFormat, verifyPin } from './auth.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const POS_CACHE_MS = 15000;
+
+const hhmm = (iso) => (iso ? bangkokParts(new Date(iso)).time : '');
+
+const intIn = (value, min, max) => {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+};
+
+export const createApp = ({ store, pos, tokens, clock = () => new Date(), clientDist = null, log = console, limits = {} }) => {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '20kb' }));
+  app.use((req, res, next) => {
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY' });
+    next();
+  });
+
+  const loginLimiter = createAttemptLimiter({ max: 5, windowMs: 10 * 60000 });
+  const bookingLimiter = createRateLimiter({ max: limits.bookingMax ?? 8, windowMs: 10 * 60000 });
+  let posCache = { at: 0, rows: null, error: null };
+
+  const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+  const branchCtx = async (code) => {
+    const branch = await store.getBranch(String(code || '').toUpperCase());
+    if (!branch) throw new BookingError('no_branch', 'ไม่พบสาขา', 404);
+    const [slots, closures] = await Promise.all([store.getSlots(branch.code), store.getClosures(branch.code)]);
+    const settings = { ...DEFAULT_BRANCH_SETTINGS, ...(branch.settings || {}) };
+    return { branch, slots, closures, settings };
+  };
+
+  const posRows = async () => {
+    const now = Date.now();
+    if (now - posCache.at < POS_CACHE_MS) return posCache;
+    try {
+      const rows = await pos.openTables();
+      posCache = { at: now, rows, error: null };
+    } catch (err) {
+      log.warn?.(`[pos] ${err.message}`);
+      posCache = { at: now, rows: null, error: 'unavailable' };
+    }
+    return posCache;
+  };
+
+  // Apply POS arrivals / no-shows for today and return suggestions.
+  const reconcile = async (ctx, date) => {
+    const now = clock();
+    const isToday = date === bangkokParts(now).date;
+    let posState = { status: 'off', openTables: [], updatedAt: null };
+    if (isToday && pos.kind !== 'disabled') {
+      const cached = await posRows();
+      if (cached.rows) {
+        posState = { status: 'ok', openTables: openTablesForBranch(cached.rows, ctx.branch, now), updatedAt: new Date(cached.at).toISOString() };
+      } else {
+        posState = { status: cached.error ? 'error' : 'off', openTables: [], updatedAt: null };
+      }
+    }
+    let bookings = await store.listBookings(ctx.branch.code, date);
+    const settings = { ...ctx.settings, posAutoArrive: ctx.settings.posAutoArrive && posState.status === 'ok' };
+    const { changes, suggestions } = reconcileDay({ now, date, bookings, openTables: posState.openTables, settings });
+    for (const change of changes) {
+      try {
+        await store.updateBooking(change.id, change.patch, (row) => {
+          if (row.status !== 'booked') throw new BookingError('stale', 'changed');
+        });
+      } catch (err) {
+        if (err.code !== 'stale') throw err;
+      }
+    }
+    if (changes.length) bookings = await store.listBookings(ctx.branch.code, date);
+    return { bookings, suggestions, posState, isToday, now };
+  };
+
+  const auth = (req) => tokens.read((req.get('authorization') || '').replace(/^Bearer\s+/i, ''));
+
+  const requireStaff = (getBranch) => wrap(async (req, res, next) => {
+    const claims = auth(req);
+    if (!claims) throw new BookingError('auth', 'กรุณาเข้าสู่ระบบ', 401);
+    const branch = String(getBranch(req) || '').toUpperCase();
+    if (claims.role !== 'admin' && (claims.role !== 'staff' || (branch && claims.branch !== branch))) {
+      throw new BookingError('forbidden', 'ไม่มีสิทธิ์สาขานี้', 403);
+    }
+    req.claims = claims;
+    next();
+  });
+
+  const requireAdmin = wrap(async (req, res, next) => {
+    const claims = auth(req);
+    if (!claims || claims.role !== 'admin') throw new BookingError('forbidden', 'เฉพาะผู้ดูแล', claims ? 403 : 401);
+    req.claims = claims;
+    next();
+  });
+
+  app.get('/health', (req, res) => res.json({ ok: true, store: store.kind, pos: pos.kind }));
+
+  // ---------- Public (customer link) ----------
+  app.get('/api/public/branches', wrap(async (req, res) => {
+    const branches = await store.getBranches();
+    res.json(branches.map((b) => {
+      const s = { ...DEFAULT_BRANCH_SETTINGS, ...(b.settings || {}) };
+      return { code: b.code, name: b.name, fullName: b.fullName, phone: b.phone, image: b.image, onlineEnabled: s.onlineEnabled, maxParty: s.maxParty };
+    }));
+  }));
+
+  app.get('/api/public/availability', wrap(async (req, res) => {
+    const ctx = await branchCtx(req.query.branch);
+    const now = clock();
+    const dates = bookableDates({ now, settings: ctx.settings, closures: ctx.closures })
+      .map((d) => ({ ...d, label: thaiDateLabel(d.date) }));
+    const date = isDateString(req.query.date) ? req.query.date : dates[0].date;
+    const party = intIn(req.query.party, 1, ctx.settings.maxParty) || 2;
+    const bookings = await store.listBookings(ctx.branch.code, date);
+    const slots = slotAvailability({ now, date, party, slots: ctx.slots, bookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
+      .map(({ time, left, available, reason }) => ({ time, left, available, reason }));
+    res.json({ branch: ctx.branch.code, date, party, dates, slots, onlineEnabled: ctx.settings.onlineEnabled, maxParty: ctx.settings.maxParty });
+  }));
+
+  app.post('/api/public/bookings', wrap(async (req, res) => {
+    if (!bookingLimiter(req.ip, clock().getTime())) throw new BookingError('rate', 'ลองใหม่อีกครั้งในอีกสักครู่', 429);
+    const ctx = await branchCtx(req.body?.branch);
+    const input = validateBookingInput(req.body || {}, ctx.settings);
+    const now = clock();
+    let created;
+    for (let attempt = 0; attempt < 3 && !created; attempt += 1) {
+      try {
+        created = await store.createBooking(
+          { ...input, branch: ctx.branch.code, code: newBookingCode(ctx.branch.code), source: 'link', status: 'booked', cancelToken: newCancelToken(), createdBy: 'link' },
+          (dayBookings) => assertCanBook({ now, input, slots: ctx.slots, bookings: dayBookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
+        );
+      } catch (err) {
+        if (err.code !== 'code_clash' && err.code !== 'ER_DUP_ENTRY') throw err;
+      }
+    }
+    if (!created) throw new BookingError('retry', 'ลองใหม่อีกครั้ง', 503);
+    res.status(201).json({ booking: publicBookingView(created, ctx.branch), token: created.cancelToken });
+  }));
+
+  const ownBooking = async (req) => {
+    const booking = await store.findByCode(String(req.params.code || '').toUpperCase());
+    const token = String(req.body?.token || req.query.token || '');
+    if (!booking || !booking.cancelToken || token !== booking.cancelToken) throw new BookingError('not_found', 'ไม่พบการจอง', 404);
+    return booking;
+  };
+
+  app.get('/api/public/bookings/:code', wrap(async (req, res) => {
+    const booking = await ownBooking(req);
+    const branch = await store.getBranch(booking.branch);
+    res.json({ booking: publicBookingView(booking, branch) });
+  }));
+
+  app.post('/api/public/bookings/:code/cancel', wrap(async (req, res) => {
+    const booking = await ownBooking(req);
+    const updated = await store.updateBooking(booking.id, { status: 'cancelled' }, (row) => {
+      if (row.status !== 'booked') throw new BookingError('locked', 'ยกเลิกไม่ได้แล้ว', 409);
+    });
+    const branch = await store.getBranch(booking.branch);
+    res.json({ booking: publicBookingView(updated, branch) });
+  }));
+
+  // ---------- Login ----------
+  app.post('/api/auth/login', wrap(async (req, res) => {
+    const pin = String(req.body?.pin ?? '');
+    const branchCode = String(req.body?.branch || '').toUpperCase();
+    const key = `${req.ip}|${branchCode || 'admin'}`;
+    if (loginLimiter.blocked(key)) throw new BookingError('locked', 'ใส่ PIN ผิดหลายครั้ง รอ 10 นาที', 429);
+    let claims = null;
+    const adminHash = await store.getAppSetting('admin_pin_hash');
+    if (adminHash && verifyPin(pin, adminHash)) {
+      claims = { role: 'admin', branch: branchCode || null };
+    } else if (branchCode) {
+      const branch = await store.getBranch(branchCode);
+      if (branch?.staffPinHash && verifyPin(pin, branch.staffPinHash)) claims = { role: 'staff', branch: branch.code };
+    }
+    if (!claims) {
+      loginLimiter.fail(key);
+      throw new BookingError('bad_pin', 'PIN ไม่ถูกต้อง', 401);
+    }
+    loginLimiter.reset(key);
+    res.json({ token: tokens.issue(claims), role: claims.role, branch: claims.branch });
+  }));
+
+  // ---------- Staff ----------
+  app.get('/api/staff/day', requireStaff((req) => req.query.branch), wrap(async (req, res) => {
+    const ctx = await branchCtx(req.query.branch);
+    const today = bangkokParts(clock()).date;
+    const date = isDateString(req.query.date) ? req.query.date : today;
+    const { bookings, suggestions, posState, isToday, now } = await reconcile(ctx, date);
+    const openMap = new Map(posState.openTables.map((t) => [t.table, t]));
+    const slots = [...ctx.slots].filter((s) => s.active !== false)
+      .sort((a, b) => toMinutes(a.time) - toMinutes(b.time))
+      .map((s) => ({ time: s.time, capacity: s.capacity, used: seatsUsed(bookings, date, s.time) }));
+    res.json({
+      branch: { code: ctx.branch.code, name: ctx.branch.name, phone: ctx.branch.phone, tableGroups: ctx.branch.tableGroups },
+      date, dateLabel: thaiDateLabel(date), isToday, now: bangkokParts(now).time, today,
+      pos: {
+        status: posState.status,
+        openCount: posState.openTables.length,
+        updatedAt: posState.updatedAt ? hhmm(posState.updatedAt) : null,
+        openTables: posState.openTables.map((t) => ({ table: t.table, openedAt: hhmm(t.openedAt.toISOString()) }))
+      },
+      settings: { posAutoArrive: ctx.settings.posAutoArrive, noShowMinutes: ctx.settings.noShowMinutes },
+      slots,
+      bookings: bookings
+        .filter((b) => b.status !== 'cancelled')
+        .sort((a, b) => toMinutes(a.time) - toMinutes(b.time) || a.id - b.id)
+        .map((b) => ({
+          id: b.id, code: b.code, time: b.time, party: b.party, name: b.name, phone: formatPhone(b.phone),
+          source: b.source, status: b.status, tableNo: b.tableNo, arrivedVia: b.arrivedVia,
+          posOpenedAt: hhmm(b.posOpenedAt),
+          tableBusy: Boolean(b.tableNo && openMap.has(b.tableNo)),
+          suggestion: suggestions[b.id] ? { table: suggestions[b.id].table, at: hhmm(suggestions[b.id].openedAt) } : null
+        }))
+    });
+  }));
+
+  app.post('/api/staff/bookings', requireStaff((req) => req.body?.branch), wrap(async (req, res) => {
+    const ctx = await branchCtx(req.body?.branch);
+    const input = validateBookingInput(req.body || {}, ctx.settings);
+    const now = clock();
+    const created = await store.createBooking(
+      { ...input, branch: ctx.branch.code, code: newBookingCode(ctx.branch.code), source: 'phone', status: 'booked', cancelToken: '', createdBy: req.claims.role },
+      (dayBookings) => assertCanBook({ now, input, slots: ctx.slots, bookings: dayBookings, settings: ctx.settings, closures: [], forPublic: false })
+    );
+    res.status(201).json({ id: created.id, code: created.code });
+  }));
+
+  app.patch('/api/staff/bookings/:id', wrap(async (req, res, next) => {
+    const booking = await store.getBooking(req.params.id);
+    if (!booking) throw new BookingError('not_found', 'ไม่พบการจอง', 404);
+    req.bookingBranch = booking.branch;
+    next();
+  }), requireStaff((req) => req.bookingBranch), wrap(async (req, res) => {
+    const body = req.body || {};
+    const now = clock();
+    const patch = {};
+    if ('tableNo' in body) patch.tableNo = normalizeTableNo(body.tableNo);
+    if ('status' in body) {
+      if (!STATUSES.has(body.status)) throw new BookingError('invalid', 'สถานะไม่ถูกต้อง');
+      patch.status = body.status;
+      if (body.status === 'arrived') {
+        patch.arrivedVia = body.via === 'pos' ? 'pos' : 'staff';
+        patch.arrivedAt = now.toISOString();
+        if (body.via === 'pos' && body.posOpenedAt) patch.posOpenedAt = String(body.posOpenedAt);
+      } else {
+        patch.arrivedVia = body.status === 'no_show' ? 'staff' : '';
+        patch.arrivedAt = '';
+        patch.posOpenedAt = '';
+      }
+    }
+    if (body.via === 'pos' && patch.status === 'arrived') {
+      // Accepting a POS suggestion: take the opening time from the live POS state.
+      const ctx = await branchCtx(req.bookingBranch);
+      const { posState } = await reconcile(ctx, bangkokParts(now).date);
+      const open = posState.openTables.find((t) => t.table === patch.tableNo);
+      patch.posOpenedAt = open ? open.openedAt.toISOString() : '';
+      if (open) patch.arrivedAt = open.openedAt.toISOString();
+    }
+    const updated = await store.updateBooking(req.params.id, patch, (row, dayBookings) => {
+      if (patch.tableNo) {
+        const clash = dayBookings.find((b) => b.id !== row.id && b.time === row.time && b.tableNo === patch.tableNo && ACTIVE_STATUSES.has(b.status));
+        if (clash) throw new BookingError('table_taken', `โต๊ะ ${patch.tableNo} มีคนจองรอบนี้แล้ว`, 409);
+      }
+    });
+    res.json({ id: updated.id, status: updated.status, tableNo: updated.tableNo });
+  }));
+
+  // ---------- Admin ----------
+  app.get('/api/admin/branches', requireAdmin, wrap(async (req, res) => {
+    const branches = await store.getBranches();
+    const out = [];
+    for (const b of branches) {
+      const ctx = await branchCtx(b.code);
+      out.push({ code: b.code, name: b.name, phone: b.phone, settings: ctx.settings, slots: ctx.slots, closures: ctx.closures, hasStaffPin: Boolean(b.staffPinHash) });
+    }
+    res.json(out);
+  }));
+
+  app.patch('/api/admin/branches/:code', requireAdmin, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    const b = req.body || {};
+    const patch = {};
+    const bool = (k) => { if (k in b) { if (typeof b[k] !== 'boolean') throw new BookingError('invalid', k); patch[k] = b[k]; } };
+    const int = (k, min, max) => { if (k in b) { const v = intIn(b[k], min, max); if (v === null) throw new BookingError('invalid', `${k} ${min}–${max}`); patch[k] = v; } };
+    bool('onlineEnabled'); bool('posAutoArrive');
+    int('advanceDays', 0, 60); int('leadMinutes', 0, 240); int('maxParty', 1, 60); int('noShowMinutes', 0, 240);
+    const updated = await store.updateBranchSettings(ctx.branch.code, patch);
+    res.json({ settings: { ...DEFAULT_BRANCH_SETTINGS, ...updated.settings } });
+  }));
+
+  app.put('/api/admin/branches/:code/slots', requireAdmin, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    const list = Array.isArray(req.body) ? req.body : req.body?.slots;
+    if (!Array.isArray(list) || list.length > 24) throw new BookingError('invalid', 'รอบเวลาไม่ถูกต้อง');
+    const seen = new Set();
+    const slots = list.map((s) => {
+      const time = String(s.time || '');
+      const m = toMinutes(time);
+      const capacity = intIn(s.capacity, 1, 500);
+      if (!/^\d{2}:\d{2}$/.test(time) || !(m >= 360 && m <= 1410) || capacity === null || seen.has(time)) {
+        throw new BookingError('invalid', `รอบ ${time || '?'} ไม่ถูกต้อง`);
+      }
+      seen.add(time);
+      return { time, capacity, active: s.active !== false };
+    });
+    res.json({ slots: await store.replaceSlots(ctx.branch.code, slots) });
+  }));
+
+  app.post('/api/admin/branches/:code/closures', requireAdmin, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    if (!isDateString(req.body?.date)) throw new BookingError('invalid', 'วันที่ไม่ถูกต้อง');
+    res.json({ closures: await store.addClosure(ctx.branch.code, req.body.date, String(req.body.note || '').slice(0, 120)) });
+  }));
+
+  app.delete('/api/admin/branches/:code/closures/:date', requireAdmin, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    res.json({ closures: await store.removeClosure(ctx.branch.code, req.params.date) });
+  }));
+
+  app.put('/api/admin/branches/:code/pin', requireAdmin, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    if (!isValidPinFormat(req.body?.pin)) throw new BookingError('invalid', 'PIN ตัวเลข 4–8 หลัก');
+    await store.setStaffPinHash(ctx.branch.code, hashPin(req.body.pin));
+    res.json({ ok: true });
+  }));
+
+  // ---------- Client ----------
+  if (clientDist) {
+    app.use(express.static(clientDist, { index: false, maxAge: '1h' }));
+    app.get(/^\/(?!api\/|health$).*/, (req, res) => res.sendFile(path.join(clientDist, 'index.html')));
+  }
+
+  app.use('/api', (req, res) => res.status(404).json({ error: 'ไม่พบ', code: 'not_found' }));
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    if (err instanceof BookingError) {
+      return res.status(err.status).json({ error: err.message, code: err.code, fields: err.fields });
+    }
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง', code: 'bad_json' });
+    if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
+    log.error?.(err);
+    return res.status(500).json({ error: 'ระบบขัดข้อง ลองใหม่อีกครั้ง', code: 'server' });
+  });
+
+  return app;
+};
+
+export const defaultClientDist = path.resolve(here, '../../client/dist');
