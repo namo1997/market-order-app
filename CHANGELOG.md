@@ -2,10 +2,11 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
-## 2026-12-10 — ปุ่ม "ทดสอบพิมพ์" หน้าแปรรูปสินค้า — สถานะ: **branch `claude/transform-sticker-60x40-20261210` (ยังไม่ขึ้น Production)**
+## 2026-12-10 — ปุ่ม "ทดสอบพิมพ์" หน้าแปรรูปสินค้า — สถานะ: **Production 10 ธ.ค. 2569 (deployment `eb7937f6-9a3d-4a80-a7a4-ac8a69b561d0`, commit `f3b4c027`)**
 
 - ที่มา: เจ้าของสั่ง "เพิ่มปุ่มทดสอบพิมพ์หน่อยครับ" หลังเปลี่ยนสติกเกอร์เป็น 60×40
 - ปุ่มมุมขวาบนของการ์ดหัวหน้า `/production/transform` พิมพ์ 1 ดวงตัวอย่าง "ทดสอบพิมพ์" วันนี้ 1 ถุง ขนาด 60×40 แบบเดียวกับของจริง; รหัส `9999 9999 0001` ยาวเท่าของจริง (แท่งหนาเท่ากัน) แต่ไม่มีในระบบ สแกนที่หน้าเบิกจะไม่เจอสินค้า ไม่ลงสต็อก ไม่บันทึกอะไร
+- ปล่อยตามเจ้าของสั่ง "ขึ้นเลย": ฐาน 2f8d89a6 (bb5bca27) ไม่เปลี่ยน; FASTCHECK OK f3b4c027 สองรอบ; GitHub = f3b4c027 ก่อน deploy; กุญแจ `market-order/production`; build ผ่านครั้งแรก; hash ในคอนเทนเนอร์ = worktree (`7af8595a…`); `/health/db` ต่อฐานได้; ใช้สำรอง `backups/pre-release-market-20261210T0309Z` ชุดเดียวกับรอบ 60×40 (client อย่างเดียว)
 - `transformStickerPrint.js`: `buildTestStickerLabel`, `printTestSticker`; เทสต์ใน `client/tests/production-transform-print.test.mjs`
 
 ## 2026-12-10 — สติกเกอร์แปรรูปเปลี่ยนเป็น 60×40 มม. ออกแบบใหม่ — สถานะ: **Production 10 ธ.ค. 2569 (deployment `bb5bca27-dda1-4692-bfe7-9accad5e156e`, commit `9c84bf58`)**
