@@ -388,3 +388,17 @@ test('scanner on a Thai keyboard layout: Kedmanee number-row characters become t
   assert.equal(keyEventToDigit({ code: 'Enter', key: 'Enter' }), '');
   assert.equal(keyEventToDigit({ code: 'KeyA', key: 'ฟ' }), '');
 });
+
+test('test-print button prints one 60x40 sample sticker with a full-length code that is not a real sticker', async () => {
+  const mod = await import('../src/pages/production/transformStickerPrint.js');
+  const sample = mod.buildTestStickerLabel(new Date('2026-12-10T03:00:00Z'));
+  assert.equal(mod.expandStickerLabels([sample]).length, 1);
+  assert.equal(mod.buildScanId(sample), '999999990001');
+  const html = mod.buildTransformStickerHtml([sample]);
+  assert.match(html, /size: 60mm 40mm;/);
+  assert.match(html, /ทดสอบพิมพ์/);
+  assert.match(html, /<small>ผลิต<\/small> 10\/12\/69/);
+  const page = readFileSync(new URL('../src/pages/production/ProductionTransform.jsx', import.meta.url), 'utf8');
+  assert.match(page, /onClick=\{printTestSticker\}/);
+  assert.match(page, />\s*ทดสอบพิมพ์\s*</);
+});

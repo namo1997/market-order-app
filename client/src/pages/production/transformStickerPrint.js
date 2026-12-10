@@ -367,6 +367,19 @@ export const buildTransformStickerHtml = (labels = [], options = {}) => {
 </html>`;
 };
 
+// ดวงทดสอบ: ตรวจขอบ/ความคมก่อนพิมพ์จริง รหัส 9999 9999 0001 ยาวเท่าของจริง (แท่งหนาเท่ากัน) แต่ไม่มีในระบบ
+export const TEST_STICKER_TRANSACTION_ID = 99_999_999;
+export const buildTestStickerLabel = (now = new Date()) => ({
+  productName: 'ทดสอบพิมพ์',
+  productUnit: '',
+  producedAt: now.toISOString(),
+  transactionId: TEST_STICKER_TRANSACTION_ID,
+  quantityText: '1 ถุง',
+  quantityValue: 1
+});
+
+export const printTestSticker = () => printTransformStickers([buildTestStickerLabel()], { layout: TRANSFORM_STICKER_LAYOUT });
+
 export const shouldAutoClosePrintWindow = (win) => {
   const ua = String(win?.navigator?.userAgent || '');
   if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return false;
