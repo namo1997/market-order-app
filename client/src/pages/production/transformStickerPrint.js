@@ -1,4 +1,4 @@
-// พิมพ์สติกเกอร์แปรรูป (72×50 มม.; ออกแบบให้สแกนง่ายที่ 203 dpi) — แยกจาก ProductionTransform.jsx เพื่อทดสอบได้
+// พิมพ์สติกเกอร์แปรรูป (60×40 มม. ตั้งแต่ 10 ธ.ค. 2569, เดิม 72×50; ออกแบบให้สแกนง่ายที่ 203 dpi) — แยกจาก ProductionTransform.jsx เพื่อทดสอบได้
 import JsBarcode from 'jsbarcode';
 import QRCodeGenerator from 'qrcode-generator';
 import { bangkokDate } from '../../utils/salesReportDates.js';
@@ -175,17 +175,22 @@ export const expandStickerLabels = (labels = []) => {
 // หน้ากระดาษต่อขนาดสติกเกอร์; เนื้อหาเป็น มม. คงที่ เพื่อให้แท่งบาร์โค้ด/QR ตรงจุดเครื่องพิมพ์
 // 72x50 = สติกเกอร์จริงของครัวกลาง (พ.ย. 2569) ออกจากเครื่องด้านกว้าง
 // ขอบข้าง 4 มม.: พิมพ์จริงกับ LABEL 9X00 ภาพเลื่อนข้างหนึ่ง ~2 มม.
+// 60x40 = ม้วนใหม่ (10 ธ.ค. 2569) จัดแบบกะทัดรัด: ชื่อ/วันผลิต/จำนวนซ้าย QR ขวา บาร์โค้ดเต็มแถวล่าง
 const STICKER_LAYOUTS = {
+  '60x40': { pageWidthMm: 60, pageHeightMm: 40, padYMm: 2, padXMm: 4, compact: true },
   '72x50': { pageWidthMm: 72, pageHeightMm: 50, padYMm: 2, padXMm: 4 },
   '3x2': { pageWidthMm: 76.2, pageHeightMm: 50.8, padYMm: 2.4, padXMm: 4 }
 };
 
 // ขนาดที่ปุ่มพิมพ์ในหน้าแปรรูปใช้
-export const TRANSFORM_STICKER_LAYOUT = '72x50';
+export const TRANSFORM_STICKER_LAYOUT = '60x40';
 export const TRANSFORM_STICKER_LAYOUTS = Object.keys(STICKER_LAYOUTS);
 
 const BARCODE_HEIGHT_MM = 11;
 const QR_MAX_MM = 18.5;
+// 60x40: บาร์โค้ด 3 จุด/แท่ง (0.375 มม.) กว้าง ~45 มม., QR 21×21 ที่ 5 จุด = 13.1 มม.
+const COMPACT_BARCODE_HEIGHT_MM = 11;
+const COMPACT_QR_MAX_MM = 13.5;
 
 export const buildTransformStickerHtml = (labels = [], options = {}) => {
   const layoutKey = STICKER_LAYOUTS[options?.layout] ? options.layout : TRANSFORM_STICKER_LAYOUT;
@@ -201,12 +206,30 @@ export const buildTransformStickerHtml = (labels = [], options = {}) => {
       const productName = String(label?.productName || '-').trim();
       const productLine = productUnit ? `${productName} (${productUnit})` : productName;
       const scanId = buildScanId(label);
-      const barcode = buildBarcodeSvg(scanId, { maxWidthMm: contentWidthMm, heightMm: BARCODE_HEIGHT_MM });
-      const qr = buildQrSvg(scanId, { maxSizeMm: QR_MAX_MM });
       const qtyParts = [label?.quantityText, label?.sequenceText]
         .map((part) => String(part || '').trim())
         .filter(Boolean)
         .map(escapeHtml);
+      if (layout.compact) {
+        const barcode = buildBarcodeSvg(scanId, { maxWidthMm: contentWidthMm, heightMm: COMPACT_BARCODE_HEIGHT_MM });
+        const qr = buildQrSvg(scanId, { maxSizeMm: COMPACT_QR_MAX_MM });
+        return `
+      <section class="sticker compact${index < expandedLabels.length - 1 ? ' page-break' : ''}">
+        <div class="top">
+          <div class="info">
+            <div class="product">${escapeHtml(productLine || '-')}</div>
+            <div class="date-value"><small>ผลิต</small> ${escapeHtml(producedDate)}</div>
+            <div class="qty">${qtyParts.join(' · ') || '&nbsp;'}</div>
+          </div>
+          <div class="qr">${qr.svg}</div>
+        </div>
+        <div class="barcode">${barcode.svg}</div>
+        <div class="scan-id">${escapeHtml(formatScanId(scanId))}</div>
+      </section>
+      `;
+      }
+      const barcode = buildBarcodeSvg(scanId, { maxWidthMm: contentWidthMm, heightMm: BARCODE_HEIGHT_MM });
+      const qr = buildQrSvg(scanId, { maxSizeMm: QR_MAX_MM });
 
       return `
       <section class="sticker${index < expandedLabels.length - 1 ? ' page-break' : ''}">
@@ -302,6 +325,14 @@ export const buildTransformStickerHtml = (labels = [], options = {}) => {
     .date-value { font-size: 18px; font-weight: 700; line-height: 1.1; }
     .qty { font-size: 12px; font-weight: 700; margin-top: 1mm; white-space: nowrap; }
     .qr { line-height: 0; }
+    .compact .top { display: flex; align-items: flex-start; gap: 2mm; }
+    .compact .info { flex: 1; min-width: 0; }
+    .compact .product { font-size: 13px; line-height: 1.15; max-height: 8.5mm; }
+    .compact .date-value { font-size: 17px; margin-top: 0.8mm; white-space: nowrap; }
+    .compact .date-value small { font-size: 8px; font-weight: 400; }
+    .compact .qty { font-size: 12px; margin-top: 0.4mm; overflow: hidden; text-overflow: ellipsis; }
+    .compact .barcode { margin-top: auto; height: ${COMPACT_BARCODE_HEIGHT_MM}mm; display: flex; justify-content: center; }
+    .compact .scan-id { font-size: 9px; letter-spacing: 1px; }
     .print-toolbar {
       position: fixed;
       left: 0;

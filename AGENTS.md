@@ -13,7 +13,7 @@
 
 ## สติกเกอร์แปรรูป / สแกน / จัดของส่งสาขา / สรุปการผลิต — Production 24 พ.ย. 2026 (deployment `5c439cba`, commit `94c4a674`)
 
-- รหัสสติกเกอร์ 12 หลัก = `inventory_transactions.id` ของแถวรับเข้าจากการแปรรูป 8 หลัก + ลำดับดวง 4 หลัก (`server/src/utils/transform-sticker-code.js` ต้องตรงกับ `client/src/pages/production/transformStickerPrint.js`); สติกเกอร์ 72×50 มม. สำหรับเครื่องพิมพ์ฉลาก 203 dpi
+- รหัสสติกเกอร์ 12 หลัก = `inventory_transactions.id` ของแถวรับเข้าจากการแปรรูป 8 หลัก + ลำดับดวง 4 หลัก (`server/src/utils/transform-sticker-code.js` ต้องตรงกับ `client/src/pages/production/transformStickerPrint.js`); สติกเกอร์ 60×40 มม. (ตั้งแต่ 10 ธ.ค. 2569, เดิม 72×50 ยังเลือกได้ด้วย layout `72x50`) สำหรับเครื่องพิมพ์ฉลาก 203 dpi
 - `GET /api/withdraw/sticker/:code` (สิทธิ์หน้าเบิก) และ `/api/production/packing` (requireAdminOrProduction; กลุ่มสินค้าตาม `allowed_product_group_ids`, ผู้ดูแลใช้กลุ่ม 8 ผลิตสันกำแพง, ไม่มีกลุ่ม = ไม่เห็นใบสั่ง)
 - ตารางใหม่ (สร้างเองตอนเรียกครั้งแรก): `production_packing_scans` (unique `sticker_code`: ดวงหนึ่งจัดได้สาขาเดียว), `production_packing_status` — รุ่นแรกไม่เปลี่ยนการตัดสต็อก (ยังตัดตอนสาขารับของ `order_receiving`)
 - แพ็ค: ตาราง `product_pack_sizes` + `/api/production/pack-sizes` (แก้ได้: ฝ่ายผลิต/ผู้ดูแล), แท็บ "ตั้งค่าแพ็ค" ในหน้าแปรรูป; จำนวนดวง/จำนวนต่อดวงใช้ `getStickerCopies`/`getQuantityPerSticker(quantity, packSize, sequence)` สูตรเดียวกันทั้ง client/server
