@@ -113,7 +113,17 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     const branches = await store.getBranches();
     res.json(branches.map((b) => {
       const s = { ...DEFAULT_BRANCH_SETTINGS, ...(b.settings || {}) };
-      return { code: b.code, name: b.name, fullName: b.fullName, phone: b.phone, image: b.image, onlineEnabled: s.onlineEnabled, maxParty: s.maxParty };
+      const info = b.info || {};
+      const hasPin = Number.isFinite(info.lat) && Number.isFinite(info.lng);
+      return {
+        code: b.code, name: b.name, fullName: b.fullName, phone: b.phone, image: b.image, onlineEnabled: s.onlineEnabled, maxParty: s.maxParty,
+        info: {
+          address: info.address || '', hours: info.hours || [], kitchenClose: info.kitchenClose || '', features: info.features || [], photos: info.photos || [],
+          lat: hasPin ? info.lat : null, lng: hasPin ? info.lng : null,
+          mapEmbed: hasPin ? `https://maps.google.com/maps?q=${info.lat},${info.lng}&z=16&hl=th&output=embed` : null,
+          directions: hasPin ? `https://www.google.com/maps/dir/?api=1&destination=${info.lat},${info.lng}` : null
+        }
+      };
     }));
   }));
 
@@ -127,7 +137,13 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     const bookings = await store.listBookings(ctx.branch.code, date);
     const slots = slotAvailability({ now, date, party, slots: ctx.slots, bookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
       .map(({ time, left, available, reason }) => ({ time, left, available, reason }));
-    res.json({ branch: ctx.branch.code, date, party, dates, slots, onlineEnabled: ctx.settings.onlineEnabled, maxParty: ctx.settings.maxParty });
+    // Lets the page skip "today" when every slot has passed or is full (older users then
+    // land on tomorrow instead of an empty list).
+    const today = dates[0].date;
+    const todayBookings = date === today ? bookings : await store.listBookings(ctx.branch.code, today);
+    const todayOpen = slotAvailability({ now, date: today, party, slots: ctx.slots, bookings: todayBookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
+      .some((x) => x.available);
+    res.json({ branch: ctx.branch.code, date, party, dates, slots, todayOpen, onlineEnabled: ctx.settings.onlineEnabled, maxParty: ctx.settings.maxParty });
   }));
 
   app.post('/api/public/bookings', wrap(async (req, res) => {

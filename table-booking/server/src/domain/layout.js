@@ -23,6 +23,19 @@ export const DEFAULT_BRANCHES = [
     fullName: 'โซลาว สาขาคันคลองชลประทาน',
     phone: '053-270190',
     image: 'kk',
+    // Address / hours / map pin from Google Maps "ส้มตำ โซลาว คลองชลประทาน" (checked 10 Dec 2026).
+    info: {
+      address: '122/19 หมู่ 6 ถ.คลองชลประทาน ต.สุเทพ อ.เมืองเชียงใหม่ เชียงใหม่ 50200',
+      hours: [
+        { days: [1, 2, 3, 4], open: '10:30', close: '21:00' },
+        { days: [5, 6, 0], open: '10:30', close: '22:00' }
+      ],
+      kitchenClose: '',
+      lat: 18.766902,
+      lng: 98.9494076,
+      features: ['ห้องแอร์', 'สวนนั่งกลางแจ้ง', 'สนามเด็กเล่น'],
+      photos: ['kk-venue-1', 'kk-venue-2', 'kk-venue-3']
+    },
     posZones: ['ZONE1', 'ZONE2', 'ZONE3', 'ZONE4', 'ZONE5'],
     tableGroups: [
       { label: '10–19', tables: range(10, 19, ['11']) },
@@ -35,9 +48,20 @@ export const DEFAULT_BRANCHES = [
   {
     code: 'SK',
     name: 'บ้านเจ๊',
-    fullName: 'โซลาวบ้านเจ๊ สันกำแพง',
+    fullName: 'โซลาวบ้านเจ๊ สาขาต้นเปา สันกำแพง',
     phone: '082-306-7253',
     image: 'sk',
+    // Address / map pin from Google Maps "โซลาวบ้านเจ๊ สาขาต้นเปา สันกำแพง"; hours from the
+    // page bio "ร้านเปิดทุกวัน 10.30 - 21.00 น. ครัวปิด 20.00 น." (Google still says 20:00).
+    info: {
+      address: '121/470 ต.ต้นเปา อ.สันกำแพง เชียงใหม่ 50130',
+      hours: [{ days: [0, 1, 2, 3, 4, 5, 6], open: '10:30', close: '21:00' }],
+      kitchenClose: '20:00',
+      lat: 18.761113,
+      lng: 99.0600312,
+      features: ['ที่นั่งด้านนอก รับลมธรรมชาติ', 'มุมถ่ายรูป'],
+      photos: ['sk-venue-1', 'sk-venue-2']
+    },
     posZones: ['ZONE01', 'ZONE02', 'ZONE002'],
     tableGroups: [
       { label: '1–16', tables: range(1, 16, ['5']) },

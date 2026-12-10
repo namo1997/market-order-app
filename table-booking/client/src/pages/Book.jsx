@@ -1,58 +1,111 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { useConfirmTap } from '../hooks.js';
-import { Check, Minus, Phone, Plus } from '../components/Icons.jsx';
+import { Check, Clock, MapPin, Minus, Phone, Plus } from '../components/Icons.jsx';
+
+// Customer booking page, designed for older guests: one question per block in plain
+// words, large type and targets, only bookable times shown, a call button always
+// visible, name/phone remembered on this phone.
 
 const LAST_KEY = 'tb_last_booking';
-const tel = (phone) => `tel:${String(phone || '').replace(/\D/g, '')}`;
-const TH_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
-const TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
-const thaiDate = (iso) => { const d = new Date(`${iso}T00:00:00Z`); return `${TH_DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${TH_MONTHS[d.getUTCMonth()]}`; };
+const GUEST_KEY = 'tb_guest';
+const DAY_SHORT = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+const DAY_FULL = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+const MONTH_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const MONTH_FULL = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
 
-const SLOT_TEXT = {
-  full: () => 'เต็ม',
-  not_enough: (s) => `เหลือ ${s.left} ที่`,
-  closed: () => 'ปิด',
-  offline: () => 'ปิดรับ',
-  out_of_range: () => '—'
+const d0 = (iso) => new Date(`${iso}T00:00:00Z`);
+export const shortDate = (iso) => { const d = d0(iso); return `${DAY_SHORT[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_SHORT[d.getUTCMonth()]}`; };
+export const fullDate = (iso) => { const d = d0(iso); return `วัน${DAY_FULL[d.getUTCDay()]}ที่ ${d.getUTCDate()} ${MONTH_FULL[d.getUTCMonth()]}`; };
+const dayName = (iso) => `วัน${DAY_FULL[d0(iso).getUTCDay()]}`;
+const tel = (phone) => `tel:${String(phone || '').replace(/\D/g, '')}`;
+
+export const formatPhoneInput = (value) => {
+  const d = String(value || '').replace(/\D/g, '').slice(0, 10);
+  if (d.length <= 3) return d;
+  if (/^0[689]/.test(d)) return d.length <= 6 ? `${d.slice(0, 3)}-${d.slice(3)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+  return d.length <= 5 ? `${d.slice(0, 3)}-${d.slice(3)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
 };
+
+export const hoursText = (info, iso) => {
+  if (!info?.hours?.length || !iso) return '';
+  const wd = d0(iso).getUTCDay();
+  const h = info.hours.find((x) => x.days.includes(wd));
+  if (!h) return 'วันนี้ร้านปิด';
+  return `เปิด ${h.open}–${h.close} น.${info.kitchenClose ? ` · ครัวปิด ${info.kitchenClose} น.` : ''}`;
+};
+
+const readJson = (key) => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } };
+
+function BranchInfo({ branch, date }) {
+  const info = branch?.info;
+  if (!info) return null;
+  return (
+    <section className="info" aria-label="ข้อมูลร้าน">
+      <h2>{branch.fullName}</h2>
+      {info.photos.length > 0 && (
+        <div className="venue">
+          {info.photos.map((p) => <img key={p} src={`/img/${p}.webp`} alt="บรรยากาศร้าน" loading="lazy" />)}
+        </div>
+      )}
+      <ul className="facts">
+        <li><Clock size={22} /><span>{hoursText(info, date)}</span></li>
+        {info.address && <li><MapPin size={22} /><span>{info.address}</span></li>}
+        <li><Phone size={22} /><a href={tel(branch.phone)}>{branch.phone}</a></li>
+      </ul>
+      {info.features.length > 0 && <p className="features">{info.features.join(' · ')}</p>}
+      {info.mapEmbed && (
+        <a className="map" href={info.directions} target="_blank" rel="noopener noreferrer" aria-label="เปิดแผนที่นำทางไปร้าน">
+          <iframe src={info.mapEmbed} title={`แผนที่ ${branch.fullName}`} loading="lazy" referrerPolicy="no-referrer-when-downgrade" tabIndex={-1} />
+        </a>
+      )}
+      {info.directions && (
+        <a className="btn-ghost big-btn" href={info.directions} target="_blank" rel="noopener noreferrer"><MapPin size={22} /> นำทางไปร้าน</a>
+      )}
+    </section>
+  );
+}
 
 export default function Book() {
   const params = new URLSearchParams(window.location.search);
+  const locked = (params.get('b') || '').toUpperCase();
+  const guest = readJson(GUEST_KEY) || {};
   const [branches, setBranches] = useState([]);
-  const [branch, setBranch] = useState((params.get('b') || '').toUpperCase());
+  const [branch, setBranch] = useState(locked);
   const [date, setDate] = useState('');
   const [party, setParty] = useState(2);
   const [avail, setAvail] = useState(null);
   const [time, setTime] = useState('');
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [name, setName] = useState(guest.name || '');
+  const [phone, setPhone] = useState(formatPhoneInput(guest.phone || ''));
+  const [moreDates, setMoreDates] = useState(false);
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
-  const [armed, tapConfirm] = useConfirmTap();
   const [tick, setTick] = useState(0);
+  const [armed, tapConfirm] = useConfirmTap();
 
   useEffect(() => {
     api('GET', '/api/public/branches').then((list) => {
       setBranches(list);
       setBranch((b) => (list.some((x) => x.code === b) ? b : list[0]?.code || ''));
     }).catch((e) => setMessage(e.message));
-    const last = JSON.parse(localStorage.getItem(LAST_KEY) || 'null');
+    const last = readJson(LAST_KEY);
     if (last?.code && last?.token) {
       api('GET', `/api/public/bookings/${last.code}?token=${encodeURIComponent(last.token)}`)
-        .then(({ booking }) => { if (booking.status === 'booked') setDone({ booking, token: last.token }); })
+        .then(({ booking }) => { if (booking.status === 'booked') setDone({ booking, token: last.token }); else localStorage.removeItem(LAST_KEY); })
         .catch(() => localStorage.removeItem(LAST_KEY));
     }
   }, []);
 
   useEffect(() => {
-    if (!branch) return;
+    if (!branch) return undefined;
     let stop = false;
     const q = new URLSearchParams({ branch, party: String(party), ...(date ? { date } : {}) });
     api('GET', `/api/public/availability?${q}`).then((data) => {
       if (stop) return;
+      if (!date && !data.todayOpen && data.dates[1]) { setDate(data.dates[1].date); return; }
       setAvail(data);
       if (!date) setDate(data.date);
       setTime((t) => (data.slots.some((s) => s.time === t && s.available) ? t : ''));
@@ -62,17 +115,19 @@ export default function Book() {
 
   const current = branches.find((b) => b.code === branch);
   const maxParty = avail?.maxParty || 20;
-  const visibleSlots = useMemo(() => (avail?.slots || []).filter((s) => s.reason !== 'past'), [avail]);
-  const dayClosed = visibleSlots.length > 0 && visibleSlots.every((s) => s.reason === 'closed');
+  const open = useMemo(() => (avail?.slots || []).filter((s) => s.available), [avail]);
+  const dates = avail?.dates || [];
   const offline = avail && !avail.onlineEnabled;
   const digits = phone.replace(/\D/g, '');
-  const dateObj = avail?.dates.find((d) => d.date === date);
+  const dateIdx = dates.findIndex((d) => d.date === date);
 
-  let cta = 'เลือกเวลา';
-  if (time && !name.trim()) cta = 'ใส่ชื่อ';
-  else if (time && digits.length < 9) cta = 'ใส่เบอร์โทร';
-  else if (time) cta = `จอง ${dateObj ? dateObj.label.replace(/ \S+$/, '') : ''} · ${time} · ${party} คน`;
+  let hint = 'เลือกเวลาก่อน';
+  if (time && !name.trim()) hint = 'ใส่ชื่อก่อน';
+  else if (time && digits.length < 9) hint = 'ใส่เบอร์โทรก่อน';
   const ready = Boolean(time && name.trim() && digits.length >= 9 && !busy);
+
+  const pickBranch = (code) => { setBranch(code); setDate(''); setTime(''); setMoreDates(false); setMessage(''); };
+  const pickDate = (iso) => { setDate(iso); setTime(''); setMessage(''); };
 
   const submit = async () => {
     if (!ready) return;
@@ -80,12 +135,14 @@ export default function Book() {
     try {
       const res = await api('POST', '/api/public/bookings', { branch, date, time, party, name, phone });
       localStorage.setItem(LAST_KEY, JSON.stringify({ code: res.booking.code, token: res.token }));
+      localStorage.setItem(GUEST_KEY, JSON.stringify({ name: name.trim(), phone: digits }));
+      window.scrollTo(0, 0);
       setDone(res);
     } catch (e) {
       setErrors(e.fields || {});
       setMessage(e.message);
       if (['full', 'not_enough', 'past'].includes(e.code)) setTime('');
-      setTick((t) => t + 1); // seats may have changed: reload availability
+      setTick((t) => t + 1);
     } finally {
       setBusy(false);
     }
@@ -96,123 +153,147 @@ export default function Book() {
       await api('POST', `/api/public/bookings/${done.booking.code}/cancel`, { token: done.token });
       localStorage.removeItem(LAST_KEY);
       setDone(null); setTime(''); setTick((t) => t + 1);
-      setMessage('ยกเลิกแล้ว');
+      setMessage('ยกเลิกการจองแล้ว');
     } catch (e) { setMessage(e.message); }
   };
 
   if (done) {
     const b = done.booking;
-    const img = (branches.find((x) => x.code === b.branch?.code)?.image || 'kk').toLowerCase();
-    const label = thaiDate(b.date);
+    const br = branches.find((x) => x.code === b.branch?.code);
     return (
-      <main className="screen">
+      <main className="screen big">
         <div className="done">
-          <div className="check"><Check size={26} /></div>
-          <h1 style={{ marginTop: 8 }}>จองแล้ว</h1>
-          <span style={{ color: 'var(--muted)', fontSize: 15 }}>แสดงหน้านี้ที่ร้าน</span>
+          <div className="check"><Check size={30} /></div>
+          <h1>จองเรียบร้อย</h1>
+          <p className="lead">แสดงหน้านี้ที่ร้านได้เลย</p>
           <div className="ticket">
-            <div className="photo"><img src={`/img/${img}-ticket.webp`} alt="" /></div>
-            <div className="head"><b className="serif" style={{ fontSize: 22 }}>{b.time}</b><b style={{ fontSize: 15 }}>{label}</b></div>
-            <div className="tear" />
-            <div className="meta">
-              <div><span>สาขา</span><b>{b.branch?.name}</b></div>
-              <div><span>คน</span><b>{b.party}</b></div>
-              <div><span>รหัส</span><b className="code">{b.code}</b></div>
+            <div className="photo"><img src={`/img/${(br?.image || 'kk').toLowerCase()}-ticket.webp`} alt="" /></div>
+            <div className="t-body">
+              <div className="t-when">{fullDate(b.date)}</div>
+              <div className="t-time">เวลา {b.time} น. · {b.party} คน</div>
+              <div className="t-where">{br?.fullName || b.branch?.name}</div>
+              <div className="tear" />
+              <div className="t-code">รหัสจอง <b className="code">{b.code}</b></div>
             </div>
           </div>
-          <div style={{ flex: 1, minHeight: 24 }} />
-          <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <a className="btn-ghost" href={tel(b.branch?.phone)}><Phone /> โทรร้าน</a>
+          <div className="done-actions">
+            {br?.info?.directions && <a className="btn big-btn" href={br.info.directions} target="_blank" rel="noopener noreferrer"><MapPin size={22} /> นำทางไปร้าน</a>}
+            <a className="btn-ghost big-btn" href={tel(b.branch?.phone)}><Phone size={22} /> โทรหาร้าน</a>
             <button type="button" className="text-btn danger" onClick={() => tapConfirm('cancel', cancel)}>
-              {armed === 'cancel' ? 'แตะอีกครั้งเพื่อยกเลิก' : 'ยกเลิกจอง'}
+              {armed === 'cancel' ? 'แตะอีกครั้งเพื่อยกเลิก' : 'ยกเลิกการจอง'}
             </button>
+            <button type="button" className="text-btn quiet" onClick={() => { setDone(null); setTime(''); setTick((t) => t + 1); }}>จองอีกโต๊ะ</button>
           </div>
-          <button type="button" className="text-btn" style={{ color: 'var(--muted)' }} onClick={() => { setDone(null); setTime(''); }}>จองเพิ่ม</button>
         </div>
       </main>
     );
   }
 
   return (
-    <main className="screen">
+    <main className="screen big">
       <div className="scroll">
         <div className="hero">
           {branches.map((b) => (
             <img key={b.code} src={`/img/${(b.image || 'kk').toLowerCase()}-hero.webp`} alt={b.fullName} style={{ opacity: b.code === branch ? 1 : 0 }} />
           ))}
+          {current && <a className="call-pill" href={tel(current.phone)}><Phone size={20} /> โทรจอง</a>}
         </div>
         <div className="sheet-top">
-          <div className="kicker">SOLAO</div>
           <h1>จองโต๊ะ</h1>
+          <p className="lead">{current?.fullName || ' '}</p>
         </div>
-        <div className="tabs" role="tablist">
-          {branches.map((b) => (
-            <button key={b.code} type="button" role="tab" className="tab" aria-selected={b.code === branch}
-              onClick={() => { setBranch(b.code); setTime(''); setMessage(''); }}>{b.name}</button>
-          ))}
-        </div>
+
+        {!locked && branches.length > 1 && (
+          <div className="q">
+            <h2>สาขาไหน</h2>
+            <div className="choice2">
+              {branches.map((b) => <button key={b.code} type="button" className="choice" aria-pressed={b.code === branch} onClick={() => pickBranch(b.code)}>{b.name}</button>)}
+            </div>
+          </div>
+        )}
 
         {offline ? (
-          <div className="note">สาขานี้ปิดรับจองออนไลน์ โทร <a href={tel(current?.phone)}>{current?.phone}</a></div>
+          <div className="note">สาขานี้ปิดรับจองออนไลน์ โทรจองได้ที่ <a href={tel(current?.phone)}>{current?.phone}</a></div>
         ) : (
           <>
-            <div className="days" role="group" aria-label="วัน">
-              {(avail?.dates || []).map((d, i) => {
-                const [wd, day] = d.label.split(' ');
-                return (
-                  <button key={d.date} type="button" className={`day${d.closed ? ' closed' : ''}`} aria-pressed={d.date === date}
-                    onClick={() => { setDate(d.date); setTime(''); setMessage(''); }}>
-                    <small>{i === 0 ? 'วันนี้' : wd}</small><b>{day}</b>
-                  </button>
-                );
-              })}
+            <div className="q">
+              <h2>วันไหน</h2>
+              <div className="choice3">
+                {dates.slice(0, 2).map((d, i) => {
+                  const disabled = (i === 0 && avail && !avail.todayOpen) || d.closed;
+                  return (
+                    <button key={d.date} type="button" className="choice" disabled={disabled} aria-pressed={d.date === date} onClick={() => { pickDate(d.date); setMoreDates(false); }}>
+                      <b>{i === 0 ? 'วันนี้' : 'พรุ่งนี้'}</b>
+                      <small>{disabled ? (d.closed ? 'ปิดรับจอง' : 'เต็ม/เลยเวลา') : shortDate(d.date)}</small>
+                    </button>
+                  );
+                })}
+                <button type="button" className="choice" aria-pressed={dateIdx >= 2} aria-expanded={moreDates} onClick={() => setMoreDates((m) => !m)}>
+                  <b>{dateIdx >= 2 ? dayName(date) : 'วันอื่น'}</b>
+                  <small>{dateIdx >= 2 ? shortDate(date) : 'เลือกวัน'}</small>
+                </button>
+              </div>
+              {moreDates && (
+                <div className="more-dates">
+                  {dates.slice(2).map((d) => (
+                    <button key={d.date} type="button" className="choice row-choice" disabled={d.closed} aria-pressed={d.date === date}
+                      onClick={() => { pickDate(d.date); setMoreDates(false); }}>
+                      <b>{dayName(d.date)}</b><span>{d.closed ? 'ปิดรับจอง' : shortDate(d.date)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {dayClosed ? (
-              <div className="note">วันนี้ปิดรับจอง</div>
-            ) : visibleSlots.length === 0 && avail ? (
-              <div className="note">วันนี้หมดรอบจองแล้ว เลือกวันอื่น</div>
-            ) : (
-              <div className="grid3" role="group" aria-label="เวลา">
-                {visibleSlots.map((s) => (
-                  <button key={s.time} type="button" className="slot" disabled={!s.available} aria-pressed={s.time === time}
-                    onClick={() => { setTime(s.time); setMessage(''); }}>
-                    <b>{s.time}</b>
-                    <small>{s.available ? `ว่าง ${s.left} ที่` : (SLOT_TEXT[s.reason]?.(s) || '')}</small>
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="q">
+              <h2>กี่โมง</h2>
+              {avail && open.length === 0 ? (
+                <p className="note" style={{ margin: 0 }}>วันนี้ไม่มีโต๊ะว่างแล้ว ลองวันอื่น หรือ <a href={tel(current?.phone)}>โทรถามร้าน</a></p>
+              ) : (
+                <div className="choice3">
+                  {open.map((s) => (
+                    <button key={s.time} type="button" className="choice time" aria-pressed={s.time === time} onClick={() => { setTime(s.time); setMessage(''); }}>
+                      <b>{s.time}</b><small>น.</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
-            <div className="row">
-              <span className="label">จำนวนคน</span>
+            <div className="q q-row">
+              <h2>กี่คน</h2>
               <div className="stepper">
-                <button type="button" className="round" aria-label="ลดจำนวนคน" disabled={party <= 1} onClick={() => setParty((p) => Math.max(1, p - 1))}><Minus size={16} /></button>
+                <button type="button" className="round" aria-label="ลดจำนวนคน" disabled={party <= 1} onClick={() => setParty((p) => Math.max(1, p - 1))}><Minus size={22} /></button>
                 <output aria-live="polite">{party}</output>
-                <button type="button" className="round solid" aria-label="เพิ่มจำนวนคน" disabled={party >= maxParty} onClick={() => setParty((p) => Math.min(maxParty, p + 1))}><Plus size={16} /></button>
+                <button type="button" className="round solid" aria-label="เพิ่มจำนวนคน" disabled={party >= maxParty} onClick={() => setParty((p) => Math.min(maxParty, p + 1))}><Plus size={22} /></button>
               </div>
             </div>
+            {party >= maxParty && <p className="hint-line">มากกว่า {maxParty} คน <a href={tel(current?.phone)}>โทรจองกับร้าน</a></p>}
 
-            <div className="fields">
-              <label className="field">ชื่อ
-                <input type="text" autoComplete="name" placeholder="ชื่อเล่นก็ได้" value={name} maxLength={60}
-                  onChange={(e) => setName(e.target.value)} enterKeyHint="next" />
-                <span className="err">{errors.name || ''}</span>
+            <div className="q">
+              <label className="field">ชื่อผู้จอง
+                <input type="text" autoComplete="name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} enterKeyHint="next" />
+                {errors.name && <span className="err">{errors.name}</span>}
               </label>
+            </div>
+            <div className="q">
               <label className="field">เบอร์โทร
-                <input type="tel" inputMode="tel" autoComplete="tel" placeholder="08x xxx xxxx" value={phone} maxLength={14}
-                  onChange={(e) => setPhone(e.target.value)} enterKeyHint="done" onKeyDown={(e) => e.key === 'Enter' && submit()} />
-                <span className="err">{errors.phone || ''}</span>
+                <input type="tel" inputMode="numeric" autoComplete="tel" value={phone} maxLength={12}
+                  onChange={(e) => setPhone(formatPhoneInput(e.target.value))} enterKeyHint="done" onKeyDown={(e) => e.key === 'Enter' && submit()} />
+                {errors.phone && <span className="err">{errors.phone}</span>}
               </label>
             </div>
           </>
         )}
         {message && <div className="note" role="status">{message}</div>}
+
+        <BranchInfo branch={current} date={date || dates[0]?.date} />
       </div>
 
       {!offline && (
         <div className="dock">
-          <button type="button" className="btn" disabled={!ready} onClick={submit}>{busy ? 'กำลังจอง…' : cta}</button>
+          {time && <p className="dock-sum">{dateIdx >= 0 ? `${dayName(date)} ${shortDate(date).replace(/^\S+ /, '')}` : ''} · {time} น. · {party} คน</p>}
+          <button type="button" className="btn big-btn" disabled={!ready} onClick={submit}>{busy ? 'กำลังจอง…' : ready ? 'ยืนยันจอง' : hint}</button>
         </div>
       )}
     </main>

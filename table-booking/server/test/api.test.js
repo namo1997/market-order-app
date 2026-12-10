@@ -38,11 +38,22 @@ test('customer flow: availability, book, duplicate, view, cancel', async (t) => 
   t.after(s.close);
   const branches = await s.call('GET', '/api/public/branches');
   assert.deepEqual(branches.body.map((b) => b.code), ['KK', 'SK']);
+  const kkInfo = branches.body[0].info;
+  assert.match(kkInfo.address, /คลองชลประทาน/);
+  assert.match(kkInfo.directions, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=18\.766902,98\.9494076$/);
+  assert.match(kkInfo.mapEmbed, /output=embed$/);
+  assert.equal(kkInfo.photos.length, 3);
+  assert.equal(branches.body[1].info.kitchenClose, '20:00');
 
   const today = await s.call('GET', '/api/public/availability?branch=KK&party=2');
   assert.equal(today.body.date, '2026-12-10');
   assert.deepEqual(today.body.slots.filter((x) => x.available).map((x) => x.time), ['19:00']);
   assert.equal(today.body.dates.length, 8);
+  assert.equal(today.body.todayOpen, true);
+  const big = await s.call('GET', '/api/public/availability?branch=KK&party=20&date=2026-12-11');
+  assert.equal(big.body.todayOpen, true, '19:00 still has 30 seats');
+  const huge = await s.call('GET', '/api/public/availability?branch=KK&party=20');
+  assert.equal(huge.body.slots.find((x) => x.time === '19:00').available, true);
 
   const made = await s.call('POST', '/api/public/bookings', guest());
   assert.equal(made.status, 201);

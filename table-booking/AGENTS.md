@@ -13,18 +13,18 @@
 | POS | `server/src/domain/pos.js` (มาแล้วเอง/ไม่มา/แนะนำโต๊ะ), `server/src/pos/clickhousePos.js` (อ่าน `dedeorderonline.tableinfo`) |
 | ผังโต๊ะ/โซน | `server/src/domain/layout.js` (เลขโต๊ะจริงจาก POS 30 วัน, โซน POS → สาขา) |
 | ฐานข้อมูล | `server/src/schema.sql` (MySQL), `store/mysqlStore.js` (Production), `store/memoryStore.js` (เทสต์/พรีวิวเท่านั้น) |
-| หน้าเว็บ (React/Vite) | `client/src/pages/Book.jsx` ลูกค้า `/` (`?b=kk` / `?b=sk`), `Staff.jsx` คิวจอง `/staff`, `Settings.jsx` ตั้งค่า `/staff/settings` |
+| หน้าเว็บ (React/Vite) | `client/src/pages/Book.jsx` ลูกค้า `/` (`?b=kk` / `?b=sk` ซ่อนตัวเลือกสาขา; ออกแบบสำหรับผู้สูงอายุ: ตัวอักษร ≥16px ปุ่ม ≥48px ห้ามลด), `Staff.jsx` คิวจอง `/staff`, `Settings.jsx` ตั้งค่า `/staff/settings` |
 | รูปอาหาร | `client/public/img/*` มาจากเพจ Facebook ของร้านเอง (โพสต์ ต.ค.–พ.ย. 2569) ครอปตัดตัวหนังสือออก; ต้นฉบับบน SSD `SOLAO/market-order/tmp/table-booking-mockup/photos/raw` |
 
 ## ตาราง (MySQL)
 
-`tb_branches` (KK คันคลอง, SK บ้านเจ๊ สันกำแพง; settings JSON, ผังโต๊ะ, โซน POS, PIN พนักงานแบบ hash) · `tb_slots` (รอบเวลา + ที่นั่ง) · `tb_closures` (วันปิดรับ) · `tb_bookings` (status `booked/arrived/no_show/cancelled`, `arrived_via` `staff/pos/auto`) · `tb_app_settings` (`admin_pin_hash`)
+`tb_branches` (KK คันคลอง, SK บ้านเจ๊ สาขาต้นเปา สันกำแพง; settings JSON, info JSON = ที่อยู่/เวลาเปิด/พิกัด/รูปบรรยากาศ, ผังโต๊ะ, โซน POS, PIN พนักงานแบบ hash) · `tb_slots` (รอบเวลา + ที่นั่ง) · `tb_closures` (วันปิดรับ) · `tb_bookings` (status `booked/arrived/no_show/cancelled`, `arrived_via` `staff/pos/auto`) · `tb_app_settings` (`admin_pin_hash`)
 
 ทุก write ที่กระทบที่นั่งล็อกแถวสาขา (`SELECT … FOR UPDATE`) ก่อนนับที่นั่ง จองชนพร้อมกันจึงไม่เกินความจุ
 
 ## Routes
 
-- ลูกค้า: `GET /api/public/branches`, `GET /api/public/availability?branch&date&party`, `POST /api/public/bookings` (จำกัด 8 ครั้ง/10 นาที/IP), `GET|POST /api/public/bookings/:code[/cancel]` (ต้องมี token ที่ได้ตอนจอง)
+- ลูกค้า: `GET /api/public/branches` (รวม info + ลิงก์แผนที่/นำทาง), `GET /api/public/availability?branch&date&party`, `POST /api/public/bookings` (จำกัด 8 ครั้ง/10 นาที/IP), `GET|POST /api/public/bookings/:code[/cancel]` (ต้องมี token ที่ได้ตอนจอง)
 - เข้าสู่ระบบ: `POST /api/auth/login {branch, pin}` — PIN พนักงานผูกสาขา, PIN ผู้ดูแลเข้าได้ทุกสาขา+ตั้งค่า; ผิด 5 ครั้งล็อก 10 นาที
 - ร้าน: `GET /api/staff/day?branch&date` (รัน reconcile POS ทุกครั้งที่เปิด), `POST /api/staff/bookings`, `PATCH /api/staff/bookings/:id {status, tableNo, via}`
 - ผู้ดูแล: `GET /api/admin/branches`, `PATCH /api/admin/branches/:code`, `PUT …/slots`, `POST|DELETE …/closures`, `PUT …/pin`
