@@ -51,4 +51,22 @@ export const createStaticPos = (rows = []) => {
   };
 };
 
+// Local preview only: tables opened a few minutes before "now" so the queue shows
+// POS arrivals and suggestions without ClickHouse credentials.
+export const createDemoPos = (clock) => ({
+  kind: 'demo',
+  async openTables() {
+    const at = (minAgo) => new Date(clock().getTime() - minAgo * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+    return [
+      { table: '22', zone: 'ZONE5', status: 1, openedAt: at(7) },
+      { table: '45', zone: 'ZONE1', status: 1, openedAt: at(1) },
+      { table: '43', zone: 'ZONE1', status: 1, openedAt: at(63) },
+      { table: '20', zone: 'ZONE5', status: 1, openedAt: at(14) },
+      { table: '52', name: '59 52', zone: 'ZONE2', status: 1, openedAt: at(25) },
+      { table: '14', zone: 'ZONE01', status: 1, openedAt: at(40) },
+      { table: 'V20', zone: 'ZONE002', status: 1, openedAt: at(4) }
+    ];
+  }
+});
+
 export const createDisabledPos = () => ({ kind: 'disabled', async openTables() { return null; } });

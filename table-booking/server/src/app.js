@@ -45,7 +45,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
   };
 
   const posRows = async () => {
-    const now = Date.now();
+    const now = clock().getTime();
     if (now - posCache.at < POS_CACHE_MS) return posCache;
     try {
       const rows = await pos.openTables();

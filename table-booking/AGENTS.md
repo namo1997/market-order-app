@@ -1,0 +1,55 @@
+# ระบบจองโต๊ะ (table-booking)
+
+ระบบแยกของ SOLAO สำหรับให้ลูกค้าจองโต๊ะผ่านลิงก์ และให้ร้านดูคิวจอง/รับจองทางโทร/ใส่เลขโต๊ะ เชื่อม POS (ClickHouse) แบบอ่านอย่างเดียว เริ่มสร้าง 10 ธ.ค. 2569 ตามคำสั่งเจ้าของ (mockup อนุมัติแล้ว: https://claude.ai/artifact/3i2KvkQ7MQu3uitHrktMpU)
+
+อ่าน `AGENTS.md` ที่ root ก่อนเสมอ (SSD, worktree, กติกา deploy) แล้วอ่านไฟล์นี้
+
+## โครง
+
+| ส่วน | ไฟล์ |
+| --- | --- |
+| API (Express, Node 22) | `server/src/app.js` (routes), `server/src/server.js` (เริ่มระบบ, seed, PIN ครั้งแรก) |
+| กติกาจอง | `server/src/domain/booking.js` (ที่นั่งต่อรอบ, lead time, วันปิด, กันจองซ้ำเบอร์เดียววันเดียว) |
+| POS | `server/src/domain/pos.js` (มาแล้วเอง/ไม่มา/แนะนำโต๊ะ), `server/src/pos/clickhousePos.js` (อ่าน `dedeorderonline.tableinfo`) |
+| ผังโต๊ะ/โซน | `server/src/domain/layout.js` (เลขโต๊ะจริงจาก POS 30 วัน, โซน POS → สาขา) |
+| ฐานข้อมูล | `server/src/schema.sql` (MySQL), `store/mysqlStore.js` (Production), `store/memoryStore.js` (เทสต์/พรีวิวเท่านั้น) |
+| หน้าเว็บ (React/Vite) | `client/src/pages/Book.jsx` ลูกค้า `/` (`?b=kk` / `?b=sk`), `Staff.jsx` คิวจอง `/staff`, `Settings.jsx` ตั้งค่า `/staff/settings` |
+| รูปอาหาร | `client/public/img/*` มาจากเพจ Facebook ของร้านเอง (โพสต์ ต.ค.–พ.ย. 2569) ครอปตัดตัวหนังสือออก; ต้นฉบับบน SSD `SOLAO/market-order/tmp/table-booking-mockup/photos/raw` |
+
+## ตาราง (MySQL)
+
+`tb_branches` (KK คันคลอง, SK บ้านเจ๊ สันกำแพง; settings JSON, ผังโต๊ะ, โซน POS, PIN พนักงานแบบ hash) · `tb_slots` (รอบเวลา + ที่นั่ง) · `tb_closures` (วันปิดรับ) · `tb_bookings` (status `booked/arrived/no_show/cancelled`, `arrived_via` `staff/pos/auto`) · `tb_app_settings` (`admin_pin_hash`)
+
+ทุก write ที่กระทบที่นั่งล็อกแถวสาขา (`SELECT … FOR UPDATE`) ก่อนนับที่นั่ง จองชนพร้อมกันจึงไม่เกินความจุ
+
+## Routes
+
+- ลูกค้า: `GET /api/public/branches`, `GET /api/public/availability?branch&date&party`, `POST /api/public/bookings` (จำกัด 8 ครั้ง/10 นาที/IP), `GET|POST /api/public/bookings/:code[/cancel]` (ต้องมี token ที่ได้ตอนจอง)
+- เข้าสู่ระบบ: `POST /api/auth/login {branch, pin}` — PIN พนักงานผูกสาขา, PIN ผู้ดูแลเข้าได้ทุกสาขา+ตั้งค่า; ผิด 5 ครั้งล็อก 10 นาที
+- ร้าน: `GET /api/staff/day?branch&date` (รัน reconcile POS ทุกครั้งที่เปิด), `POST /api/staff/bookings`, `PATCH /api/staff/bookings/:id {status, tableNo, via}`
+- ผู้ดูแล: `GET /api/admin/branches`, `PATCH /api/admin/branches/:code`, `PUT …/slots`, `POST|DELETE …/closures`, `PUT …/pin`
+
+## POS (ClickHouse) — ข้อเท็จจริงที่ตรวจแล้ว 10 ธ.ค. 2569
+
+- ใช้ `dedeorderonline.tableinfo` เท่านั้น: เข้า 1–3 วินาทีหลังเปิดโต๊ะ, ลบแถวเมื่อจ่ายเงิน, ไม่มีคอลัมน์สาขา → แยกด้วย `tablezone` (KK: ZONE1–ZONE5, บ้านเจ๊: ZONE01/ZONE02/ZONE002; zone6 ของ KK = โต๊ะพนักงาน/Grab/กลับบ้าน ไม่นับ)
+- ห้ามใช้ `dedetemp.ordertemplog` หาโต๊ะที่นั่งอยู่: เขียนเฉพาะหลังจ่ายบิล (ทุกแถว ispaysuccess=1) และเวลาเก็บเป็น UTC
+- แถวค้าง: status 2 เกิน 3 ชม. / status 1 เกิน 6 ชม. ถือว่าค้าง ไม่นับ
+- กติกา: โต๊ะที่ใส่ให้คนจองเปิดใน POS ตั้งแต่ 20 นาทีก่อนเวลาจอง → `arrived` (via pos); เลยเวลาจอง + `noShowMinutes` (ค่าเริ่ม 30) → `no_show` (via auto, ร้านแตะคืนได้); คนจองที่ยังไม่มีโต๊ะ ±30 นาที → แนะนำโต๊ะที่เพิ่งเปิดใน 15 นาที
+- POS ล่ม/ไม่ตอบ: หน้าคิวยังใช้ได้ แสดง "POS ไม่ตอบ" และไม่ทำ auto-arrive
+
+## Env (ดู `server/.env.example`)
+
+`BOOKING_DB_*`, `BOOKING_TOKEN_SECRET` (≥16 ตัว), `BOOKING_ADMIN_PIN`, `BOOKING_STAFF_PIN_KK`, `BOOKING_STAFF_PIN_SK` (ใช้ตั้งครั้งแรกเท่านั้น จากนั้นเก็บ hash ในฐาน), `CLICKHOUSE_HOST/PORT/USER/PASSWORD/SECURE/SHOP_ID` (user อ่านอย่างเดียว), `SERVE_CLIENT=true` ใน Docker. `BOOKING_DEMO`/`BOOKING_FAKE_NOW` ใช้ได้เฉพาะ memory store สำหรับพรีวิว
+
+## ทดสอบ (บน SSD เท่านั้น)
+
+```sh
+node /Users/surachart/.solao-tools/ssd-workspace.mjs run --project market-order-system --source <worktree> -- bash -c 'cd table-booking/server && npm ci && npm test'
+node /Users/surachart/.solao-tools/ssd-workspace.mjs run --project market-order-system --source <worktree> -- bash -c 'cd table-booking/client && npm ci && npm run build'
+```
+
+พรีวิว: รัน server ด้วย `BOOKING_STORE=memory SERVE_CLIENT=true BOOKING_DEMO=1 BOOKING_FAKE_NOW=2026-12-10T18:05:00+07:00` (ค่า PIN ตัวอย่างอยู่ใน `.env.example`) แล้วปิดด้วย `ssd-servers.mjs stop` ทุกครั้งที่ตรวจเสร็จ
+
+## Deploy (ยังไม่เคย deploy)
+
+ต้องได้รับอนุมัติเจ้าของก่อน และทำตามข้อ 7 ของ `AGENTS.md` root: เทสต์บน SSD → push branch + ตรวจ `git ls-remote` → `railway up` จากโฟลเดอร์ `table-booking` (มี `Dockerfile`, `railway.json`, healthcheck `/health`) พร้อม message; ใช้กุญแจ deploy ข้ามเครื่อง (`deploy-lock.mjs`). ต้องสร้าง service ใหม่ + ฐาน/ผู้ใช้ MySQL แยก (`table_booking_db`, สิทธิ์เฉพาะฐานนี้) + ผู้ใช้ ClickHouse อ่านอย่างเดียว ก่อน deploy ครั้งแรก

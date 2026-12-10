@@ -7,7 +7,8 @@ import { createTokens, hashPin, isValidPinFormat } from './auth.js';
 import { DEFAULT_BRANCHES, DEFAULT_BRANCH_SETTINGS, DEFAULT_SLOTS } from './domain/layout.js';
 import { createMemoryStore } from './store/memoryStore.js';
 import { createMysqlStore } from './store/mysqlStore.js';
-import { createClickhousePos, createDisabledPos } from './pos/clickhousePos.js';
+import { createClickhousePos, createDemoPos, createDisabledPos } from './pos/clickhousePos.js';
+import { seedDemoBookings } from './demo.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -25,10 +26,19 @@ const main = async () => {
     if (branch && !branch.staffPinHash && isValidPinFormat(pin)) await store.setStaffPinHash(code, hashPin(pin));
   }
 
-  const pos = posConfigured() ? createClickhousePos(config.clickhouse) : createDisabledPos();
+  // Preview-only fake clock (memory store only) so the queue can be shown mid-service.
+  let clock = () => new Date();
+  const fakeNow = process.env.BOOKING_FAKE_NOW;
+  if (fakeNow && store.kind === 'memory') {
+    const offset = Date.parse(fakeNow) - Date.now();
+    clock = () => new Date(Date.now() + offset);
+  }
+  const demo = process.env.BOOKING_DEMO === '1' && store.kind === 'memory';
+  if (demo) await seedDemoBookings(store, clock());
+  const pos = demo ? createDemoPos(clock) : posConfigured() ? createClickhousePos(config.clickhouse) : createDisabledPos();
   const tokens = createTokens(config.tokenSecret, config.tokenHours);
   const clientDist = config.serveClient && fs.existsSync(defaultClientDist) ? defaultClientDist : null;
-  const app = createApp({ store, pos, tokens, clientDist });
+  const app = createApp({ store, pos, tokens, clientDist, clock });
 
   const server = app.listen(config.port, config.host, () => {
     console.log(`[table-booking] :${config.port} store=${store.kind} pos=${pos.kind} client=${clientDist ? 'on' : 'off'}`);
