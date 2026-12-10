@@ -80,7 +80,7 @@ test('every sticker gets its own 12-digit code: transform row id + copy number',
   // 2 ชุด = 2 ดวง รหัสไม่ซ้ำกัน
   assert.match(html, /class="scan-id"[^>]*>0014 6290 0001</);
   assert.match(html, /class="scan-id"[^>]*>0014 6290 0002</);
-  assert.match(html, /วันที่ผลิต<\/div>\s*<div class="date-value">13\/11\/69</);
+  assert.match(html, /<div class="date-value"><small>ผลิต<\/small> 13\/11\/69</);
   const page = readFileSync(new URL('../src/pages/production/ProductionTransform.jsx', import.meta.url), 'utf8');
   assert.match(page, /transactionId: item\.transaction_id/);
   assert.match(page, /transactionId: row\.id/);
@@ -273,9 +273,28 @@ test('sticker page has a screen-only print/close bar', () => {
   assert.equal((html.match(/<section class="sticker/g) || []).length, 2);
 });
 
-test('transform page prints on the real 72x50 mm label (landscape)', () => {
-  assert.equal(TRANSFORM_STICKER_LAYOUT, '72x50');
-  const html = buildTransformStickerHtml([label]);
+test('transform page prints on the 60x40 mm label: name/date/qty left, QR right, barcode full row', () => {
+  assert.equal(TRANSFORM_STICKER_LAYOUT, '60x40');
+  const html = buildTransformStickerHtml([{ ...label, transactionId: 7314506 }]);
+  assert.match(html, /size: 60mm 40mm;/);
+  assert.match(html, /width: 60mm !important;/);
+  assert.match(html, /height: 40mm !important;/);
+  assert.match(html, /padding: 2mm 4mm;/);
+  assert.match(html, /<section class="sticker compact/);
+  assert.doesNotMatch(html, /scale\(/);
+  // แท่งบาร์โค้ด 3 จุด (0.375 มม.) ยังเต็มจุดเครื่องพิมพ์ กว้างไม่เกินพื้นที่ 52 มม.
+  const barcode = buildBarcodeSvg('073145060001', { maxWidthMm: 52, heightMm: 11 });
+  assert.equal(barcode.moduleDots, 3);
+  assert.ok(barcode.widthMm <= 52);
+  assert.ok(html.includes(barcode.svg));
+  // QR 21×21 ที่ 5 จุด = 13.125 มม.
+  const qr = buildQrSvg('731450600000', { maxSizeMm: 13.5 });
+  assert.equal(qr.moduleDots, 5);
+  assert.equal(qr.sizeMm, 13.125);
+});
+
+test('72x50 layout still available', () => {
+  const html = buildTransformStickerHtml([label], { layout: '72x50' });
   assert.match(html, /size: 72mm 50mm;/);
   assert.match(html, /width: 72mm !important;/);
   assert.match(html, /height: 50mm !important;/);
@@ -284,7 +303,7 @@ test('transform page prints on the real 72x50 mm label (landscape)', () => {
   // ไม่ย่อ/ขยายเนื้อหา ไม่งั้นแท่งบาร์โค้ดไม่ตรงจุดเครื่องพิมพ์
   assert.doesNotMatch(html, /scale\(/);
   assert.match(buildTransformStickerHtml([label], { layout: '3x2' }), /size: 76\.2mm 50\.8mm;/);
-  assert.match(buildTransformStickerHtml([label], { layout: 'unknown' }), /size: 72mm 50mm;/);
+  assert.match(buildTransformStickerHtml([label], { layout: 'unknown' }), /size: 60mm 40mm;/);
   const page = readFileSync(new URL('../src/pages/production/ProductionTransform.jsx', import.meta.url), 'utf8');
   assert.doesNotMatch(page, /layout: '3x2'/);
   assert.equal((page.match(/layout: TRANSFORM_STICKER_LAYOUT/g) || []).length, 2);
