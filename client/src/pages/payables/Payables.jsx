@@ -98,13 +98,16 @@ export function Payables() {
   }, [date, fail]);
   useEffect(() => { if (authed && !bill) load(); }, [authed, bill, load]);
 
-  // เปิดกล้องต้องเรียกในจังหวะที่แตะ (เบราว์เซอร์มือถือบล็อกถ้าเรียกทีหลัง); input ไม่อยู่ในหน้า จึงไม่ติดชีตที่เปิดอยู่
-  // ปิดกล้องโดยไม่ถ่าย = ไม่มีรูป; ระหว่างรอรูปไม่ล็อกหน้าจอ (บางเบราว์เซอร์ไม่แจ้งตอนปิดกล้อง)
+  // เปิดกล้องต้องเรียกในจังหวะที่แตะ (เบราว์เซอร์มือถือบล็อกถ้าเรียกทีหลัง). input ต้องอยู่ในหน้า และอยู่ในชีตที่เปิดอยู่
+  // (นอกชีต modal = inert) แบบเดียวกับหน้ารับสินค้า; ปิดกล้องโดยไม่ถ่าย = ไม่มีรูป; ระหว่างรอรูปไม่ล็อกหน้าจอ
   const capture = () => new Promise(resolve => {
     const input = document.createElement('input');
-    input.type = 'file'; input.accept = 'image/*'; input.setAttribute('capture', 'environment');
-    input.addEventListener('change', () => resolve(input.files?.[0] || null), { once: true });
-    input.addEventListener('cancel', () => resolve(null), { once: true });
+    input.type = 'file'; input.accept = 'image/*'; input.setAttribute('capture', 'environment'); input.tabIndex = -1;
+    input.className = 'pb-file';
+    const finish = file => { input.remove(); resolve(file); };
+    input.addEventListener('change', () => finish(input.files?.[0] || null), { once: true });
+    input.addEventListener('cancel', () => finish(null), { once: true });
+    ([...document.querySelectorAll('dialog[open]')].at(-1) || document.body).appendChild(input);
     input.click();
   });
 

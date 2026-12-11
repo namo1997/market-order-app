@@ -52,3 +52,4 @@
 .solao .pb-lines strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .solao .pb-more { display: flex; flex-wrap: wrap; gap: var(--sg-space-2); }
 .solao .pb-delete { color: var(--sg-error); }
+.pb-file { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
