@@ -50,7 +50,13 @@ export const baht = value => value === null || value === undefined || value === 
   : Number(value).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const billState = row => row.status === 'saved' ? 'บันทึกแล้ว' : row.ocr_status === 'pending' ? 'กำลังอ่าน'
   : row.ocr_status === 'failed' ? 'อ่านไม่ได้' : row.ocr_status === 'none' ? 'รออ่าน' : 'ยังไม่บันทึก';
-export const message = error => error?.response?.data?.message || error?.message || 'ทำรายการไม่สำเร็จ ลองอีกครั้ง';
+// ข้อความจาก server ก่อน; error ของ axios ที่ไม่มีข้อความ (อังกฤษ) แปลงเป็นไทย; error อื่น (เช่น ย่อรูป) ใช้ข้อความของมัน
+export const message = error => {
+  if (error?.response?.data?.message) return error.response.data.message;
+  if (error?.response) return 'ทำรายการไม่สำเร็จ ลองอีกครั้ง';
+  if (error?.isAxiosError) return 'เชื่อมต่อไม่ได้ ลองอีกครั้ง';
+  return error?.message || 'ทำรายการไม่สำเร็จ ลองอีกครั้ง';
+};
 // 401/403 จาก API = ต้องใส่ PIN (ใหม่)
 export const needsPin = error => [401, 403].includes(error?.response?.status);
 // ฟอร์มตรวจ → body ที่ส่ง server; ยอดรับ "1,234.50"

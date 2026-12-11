@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { addDays, bangkokToday, billDateChoices, canSave, dayLabel, dayStrip, formBody, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
+import { addDays, bangkokToday, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
 
 // เจ้าของ 11 ธ.ค. 2569: "วางบิลอยากให้ทำคล้ายๆ /receiving แต่สามารถเลือกวันที่ย้อนหลังง่ายๆ"
 // เลือก: บิลทีละใบ · วันที่บนบิล (AI เติม แก้ด้วยปุ่มลัด) · PIN บัญชี · หน้าแรก = บิลตามวัน + ยอดเดือน
@@ -35,6 +35,10 @@ test('payables save: needs a bill date and a total; money accepts commas and bah
   assert.equal(canSave({ doc_date: TODAY, total: '' }), false);
   assert.equal(canSave({ doc_date: '', total: '100' }), false);
   assert.deepEqual(formBody({ doc_ref: ' INV-9 ', doc_date: TODAY, total: '1,500' }, 'saved'), { doc_ref: 'INV-9', doc_date: TODAY, total: 1500, status: 'saved' });
+  assert.equal(message({ isAxiosError: true, message: 'Request failed with status code 404', response: { status: 404, data: {} } }), 'ทำรายการไม่สำเร็จ ลองอีกครั้ง', 'never English');
+  assert.equal(message({ isAxiosError: true, message: 'Network Error' }), 'เชื่อมต่อไม่ได้ ลองอีกครั้ง');
+  assert.equal(message({ response: { status: 422, data: { message: 'วันที่บิลไม่ถูกต้อง' } } }), 'วันที่บิลไม่ถูกต้อง');
+  assert.equal(message(new Error('ย่อรูปไม่สำเร็จ')), 'ย่อรูปไม่สำเร็จ');
   assert.equal(needsPin({ response: { status: 401 } }), true); assert.equal(needsPin({ response: { status: 403 } }), true); assert.equal(needsPin({ response: { status: 422 } }), false);
 });
 
