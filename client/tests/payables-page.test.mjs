@@ -99,3 +99,17 @@ test('payables shop sheet: without typing it lists recent shops then every shop'
   const page = await read('../src/pages/payables/Payables.jsx');
   assert.match(page, /q\.trim\(\) \? result\.items : \[\.\.\.\(result\.recent \|\| \[\]\), \.\.\.\(result\.items \|\| \[\]\)\]/);
 });
+
+// เจ้าของ 11 ธ.ค. 69 "ปุ่มย้อนกลับต้องมีทุกหน้า ย้อนกลับยกเลิก"
+test('payables back: every screen has a back button, back cancels, and the phone Back key does the same', async () => {
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /<PinGate onDone=\{[^}]*\}\} onBack=\{goLogin\} \/>/, 'PIN screen → login');
+  assert.match(page, /<IconButton icon="back" label="ย้อนกลับ" onClick=\{onBack\} \/><h1>วางบิลเจ้าหนี้<\/h1>/);
+  assert.match(page, /<IconButton icon="back" label="ย้อนกลับ" onClick=\{goLogin\} \/><h1>วางบิลเจ้าหนี้<\/h1>/, 'home → login');
+  assert.match(page, /label="ย้อนกลับ \(ยกเลิก\)" disabled=\{busy \|\| reading\} onClick=\{cancelBill\}/, 'bill → cancel');
+  assert.match(page, /<IconButton icon="back" label="ย้อนกลับ \(ยกเลิก\)" onClick=\{onClose\} \/>/, 'many bills → cancel, also while a photo is held');
+  assert.match(page, /const fresh = target && freshBill\.current === target\.id && target\.status !== 'saved';/, 'a just-photographed unsaved bill is dropped');
+  assert.match(page, /if \(fresh\) \{ payablesAPI\.remove\(target\.id\)/);
+  assert.doesNotMatch(page, /payablesAPI\.update\(bill\.id, formBody\(form, bill\.status\)\)/, 'back never keeps edits');
+  assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(showShops \|\| bill \|\| batch\)\)/);
+});

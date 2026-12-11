@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { payablesAPI, payablesSession } from '../../api/payables';
+import { createWebBack } from '../receiving/web-back-guard';
 import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast } from '../../design';
@@ -26,7 +28,7 @@ function BillPage({ id, page }) {
     : <span className="pb-page pb-page-empty">หน้า {page}</span>;
 }
 
-function PinGate({ onDone }) {
+function PinGate({ onDone, onBack }) {
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -36,7 +38,7 @@ function PinGate({ onDone }) {
     try { await payablesAPI.pin(pin.trim()); onDone(); } catch (failure) { setError(message(failure)); setPin(''); } finally { setBusy(false); }
   };
   return <form className="rc-stack pb-pin" onSubmit={submit}>
-    <div className="rc-morning"><h1>วางบิลเจ้าหนี้</h1></div>
+    <div className="pb-bill-head"><IconButton icon="back" label="ย้อนกลับ" onClick={onBack} /><h1>วางบิลเจ้าหนี้</h1></div>
     <label>PIN บัญชี<input type="password" inputMode="numeric" autoComplete="off" autoFocus value={pin} onChange={event => { setPin(event.target.value); setError(''); }} /></label>
     {error && <Toast status="error">{error}</Toast>}
     <PrimaryAction type="submit" icon="check" busy={busy} busyLabel="กำลังเข้า" disabled={!pin.trim()}>เข้า</PrimaryAction>
@@ -79,7 +81,7 @@ function BatchView({ batch, today, minDate, onDate, onNext, onFinish, onClose, o
   const working = batchBusy(batch.items);
   return <section className="rc-stack" aria-labelledby="pb-batch-title">
     <div className="pb-bill-head">
-      <IconButton icon="back" label="กลับหน้าแรก" disabled={!!batch.pending} onClick={onClose} />
+      <IconButton icon="back" label="ย้อนกลับ (ยกเลิก)" onClick={onClose} />
       <h1 id="pb-batch-title">{batch.shop.name}</h1>
     </div>
     <p className="rc-muted">ถ่ายแล้ว {sent} บิล · บันทึกแล้ว {saved}{working ? ' · AI กำลังอ่าน' : ''}</p>
@@ -133,6 +135,8 @@ export function Payables() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   // ถ่ายหลายบิลของร้านเดียว (เจ้าของ 11 ธ.ค. 69): { shop, date, pending: {file,url}|null, items: [], finished }
   const [batch, setBatch] = useState(null);
+  const navigate = useNavigate();
+  const freshBill = useRef(null);
   const [tick, setTick] = useState(0);
   const commits = useRef(Promise.resolve());
   const reads = useRef(Promise.resolve());
@@ -209,6 +213,7 @@ export function Payables() {
     setPicking(true);
     try {
       const created = await payablesAPI.create(supplierKey, date);
+      freshBill.current = created.id;
       showBill(created);
       await sendAndRead(created, 1, file);
     } finally { setPicking(false); }
@@ -225,6 +230,7 @@ export function Payables() {
       setBusy(true); setError('');
       try {
         const saved = await payablesAPI.update(bill.id, formBody(form, 'saved'));
+        freshBill.current = null;
         setDone(`บันทึกแล้ว · ${saved.supplier_name} ${baht(saved.total)} · ${thaiDay(saved.doc_date)}`);
         patchById(saved.id, { state: 'saved', bill: saved });
         setBill(null);
@@ -241,11 +247,15 @@ export function Payables() {
     if (!confirmDelete) { setConfirmDelete(true); return; }
     run(async () => { await payablesAPI.remove(bill.id); patchById(bill.id, { state: 'deleted' }); setDone('ลบบิลแล้ว'); setBill(null); });
   };
-  const leaveBill = () => run(async () => {
-    // กลับโดยไม่กดบันทึก: เก็บที่แก้ไว้เป็นร่าง
-    if (bill && JSON.stringify(form) !== JSON.stringify(formOf(bill)) && pickable(form.doc_date, today)) await payablesAPI.update(bill.id, formBody(form, bill.status));
-    setBill(null);
-  });
+  // ย้อนกลับ = ยกเลิก (เจ้าของ 11 ธ.ค. 69): ไม่เก็บที่แก้; บิลที่เพิ่งถ่ายแล้วยังไม่บันทึกถูกลบทิ้ง
+  // บิลเดิมที่เปิดจากรายการ (หรือจากชุดหลายบิล) แค่ปิด ไม่ลบ
+  const cancelBill = () => {
+    const target = bill;
+    const fresh = target && freshBill.current === target.id && target.status !== 'saved';
+    freshBill.current = null;
+    setBill(null); setError(''); setConfirmDelete(false);
+    if (fresh) { payablesAPI.remove(target.id).catch(() => {}); setDone('ยกเลิกบิลแล้ว'); }
+  };
   const openBill = id => run(async () => { setDone(''); showBill(await payablesAPI.get(id)); });
 
   // ---- ถ่ายหลายบิล: เลือกร้าน → ถ่าย → แตะวันที่ของใบนั้น (แตะแล้วกล้องเปิดใบต่อไป) → ส่ง+AI อ่านเบื้องหลังทีละใบ
@@ -306,11 +316,26 @@ export function Payables() {
     if (batch.pending) { send(batch.shop, batch.pending.file, batch.date); URL.revokeObjectURL(batch.pending.url); }
     setBatch(current => current && { ...current, pending: null, finished: true });
   };
-  const closeBatch = () => { setBatch(null); setDone(''); };
+  // ย้อนกลับจากถ่ายหลายบิล = ยกเลิกรูปที่ถืออยู่ (ยังไม่ส่ง); บิลที่ส่งแล้วยังอยู่ (ลบได้จากรายการ)
+  const closeBatch = () => {
+    if (batch?.pending) URL.revokeObjectURL(batch.pending.url);
+    const sent = (batch?.items || []).filter(item => item.state !== 'deleted' && item.state !== 'failed').length;
+    setBatch(null); setDone(sent ? `ส่งแล้ว ${sent} บิล` : '');
+  };
+  // ปุ่ม Back ของมือถือ/เบราว์เซอร์ = ปุ่มย้อนกลับบนจอ (กลไกเดียวกับหน้ารับสินค้า); หน้าแรกปล่อยให้ออกตามปกติ
+  const backAction = useRef(null);
+  backAction.current = showShops ? () => setShowShops(false) : bill ? cancelBill : batch ? closeBatch : null;
+  const webBack = useRef(null);
+  useEffect(() => {
+    webBack.current = createWebBack(window, () => { if (!busy && !reading) backAction.current?.(); });
+    return () => { webBack.current.dispose(); webBack.current = null; };
+  }, []);
+  useEffect(() => { webBack.current?.want(Boolean(showShops || bill || batch)); }, [showShops, bill, batch]);
+  const goLogin = () => navigate('/login');
 
   if (!authed) return <div className="solao rc-app pb-app" data-chrome="standalone" lang="th">
     <header className="rc-topbar"><div className="rc-identity"><span className="rc-brand">SOLAO</span></div></header>
-    <main className="rc-main"><PinGate onDone={() => { setAuthed(true); setError(''); }} /></main>
+    <main className="rc-main"><PinGate onDone={() => { setAuthed(true); setError(''); }} onBack={goLogin} /></main>
   </div>;
 
   const readDate = bill?.ocr_status === 'done' && !(bill.warnings || []).some(warning => DATE_WARNINGS.includes(warning.code)) ? bill.doc_date : null;
@@ -320,7 +345,7 @@ export function Payables() {
     <main className="rc-main rc-stack">
       {bill || reading || picking ? <section className="rc-stack" aria-labelledby="pb-bill-title">
         <div className="pb-bill-head">
-          <IconButton icon="back" label="กลับ" disabled={busy || reading} onClick={leaveBill} />
+          <IconButton icon="back" label="ย้อนกลับ (ยกเลิก)" disabled={busy || reading} onClick={cancelBill} />
           <h1 id="pb-bill-title">{bill?.supplier_name || 'บิลใหม่'}</h1>
         </div>
         {error && <Toast status="error">{error}</Toast>}
@@ -359,7 +384,7 @@ export function Payables() {
         </>}
       </section> : batch ? <BatchView batch={batch} today={today} minDate={minDate} onDate={value => setBatch(current => current && { ...current, date: value })}
         onNext={nextPhoto} onFinish={finishBatch} onClose={closeBatch} onOpen={openBill} busy={busy} error={error} /> : <>
-        <div className="rc-morning"><h1>วางบิลเจ้าหนี้</h1>
+        <div className="rc-morning"><div className="pb-bill-head"><IconButton icon="back" label="ย้อนกลับ" onClick={goLogin} /><h1>วางบิลเจ้าหนี้</h1></div>
           {/* แตะวันที่ = ปฏิทินของเครื่อง (ย้อนได้ 400 วัน); แถบด้านล่าง = ย้อน 14 วันแตะเดียว */}
           <span className="pb-date-pick"><Icon name="calendar" /><strong>{thaiDay(date)}</strong>
             <input type="date" aria-label={`เลือกวันที่ ตอนนี้ ${thaiDay(date)}`} min={minDate} max={today} value={date} onChange={event => { if (pickable(event.target.value, today)) setDate(event.target.value); }} />
