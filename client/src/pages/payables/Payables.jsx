@@ -4,7 +4,7 @@ import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, baht, bangkokToday, batchBusy, batchDayChips, batchState, billDateChoices, billState, canSave, dayStrip, formBody, formOf,
-  message, needsPin, periodOf, pickable, rateLimited, thaiDay, thaiMonth } from './payables-logic';
+  inQueue, message, needsPin, periodOf, pickable, rateLimited, thaiDay, thaiMonth } from './payables-logic';
 import '../receiving/receiving.css';
 import './payables.css';
 
@@ -168,6 +168,32 @@ export function Payables() {
   // บิลจากชุดถ่ายหลายบิล: อ่านใหม่/เพิ่มหน้า ยังใช้วันที่ที่คนระบุ
   const readOptions = batch ? { keep_date: true } : {};
   const showBill = next => { setBill(next); setForm(formOf(next)); setConfirmDelete(false); };
+  // AI บน iMac อ่านจากคิว: ถามผลซ้ำทุก 5 วิ จนอ่านเสร็จ (ไม่เกิน 30 นาที หรือจนออกจากหน้า)
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
+  const waitForRead = async current => {
+    const until = Date.now() + 30 * 60 * 1000;
+    let latest = current;
+    while (alive.current && inQueue(latest) && Date.now() < until) {
+      await sleep(5000);
+      latest = await payablesAPI.get(latest.id);
+    }
+    return latest;
+  };
+  // บิลที่เปิดอยู่ยังรอ AI: พออ่านเสร็จเติมช่องให้ (ถ้ายังไม่ได้พิมพ์เอง)
+  useEffect(() => {
+    if (!bill || !inQueue(bill)) return undefined;
+    let stop = false;
+    const timer = setInterval(async () => {
+      try {
+        const latest = await payablesAPI.get(bill.id);
+        if (stop || inQueue(latest)) return;
+        setBill(latest);
+        setForm(current => (JSON.stringify(current) === JSON.stringify(formOf(bill)) ? formOf(latest) : current));
+      } catch { /* ลองรอบถัดไป */ }
+    }, 5000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [bill]);
   const sendAndRead = async (target, pageNo, file) => {
     setReading(true);
     try {
@@ -226,13 +252,15 @@ export function Payables() {
   const patchItem = (key, patch) => setBatch(current => current && { ...current, items: current.items.map(item => item.key === key ? { ...item, ...patch } : item) });
   const patchById = (id, patch) => setBatch(current => current && { ...current, items: current.items.map(item => item.id === id ? { ...item, ...patch } : item) });
   const holdPhoto = file => setBatch(current => current && { ...current, pending: { file, url: URL.createObjectURL(file) } });
+  // ขออ่าน (AI บน iMac = เข้าคิว ตอบทันที) ทีละใบ แล้วรอผลแต่ละใบแยกกัน
   const readLater = (key, id) => {
     reads.current = reads.current.then(async () => {
       for (let attempt = 0; ; attempt += 1) {
-        patchItem(key, { state: 'reading' });
         try {
-          const read = await payablesAPI.read(id, { keep_date: true, auto_save: true });
-          patchItem(key, { state: read.status === 'saved' ? 'saved' : 'check', bill: read });
+          const queued = await payablesAPI.read(id, { keep_date: true, auto_save: true });
+          patchItem(key, { state: inQueue(queued) ? 'queued' : 'reading', bill: queued });
+          void waitForRead(queued).then(read => patchItem(key, { state: read.status === 'saved' ? 'saved' : inQueue(read) ? 'queued' : 'check', bill: read }))
+            .catch(failure => patchItem(key, { state: 'check', error: message(failure) })).finally(() => setTick(value => value + 1));
           return;
         } catch (failure) {
           if (rateLimited(failure) && attempt < 3) { patchItem(key, { state: 'waiting' }); await sleep(20000); continue; }
@@ -240,7 +268,7 @@ export function Payables() {
           return;
         }
       }
-    }).finally(() => setTick(value => value + 1));
+    });
   };
   const send = (shop, file, docDate) => {
     const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -297,6 +325,7 @@ export function Payables() {
         {error && <Toast status="error">{error}</Toast>}
         {reading || !bill ? <p className="pb-reading" role="status" aria-busy="true"><span className="sg-spinner" aria-hidden="true" />กำลังอ่านบิล</p> : <>
           {bill.pages?.length > 0 && <div className="pb-pages">{bill.pages.map(page => <BillPage key={page.id} id={bill.id} page={page.page_no} />)}</div>}
+          {inQueue(bill) && <p className="pb-queue" role="status"><span className="sg-spinner" aria-hidden="true" />{bill.ocr_status === 'reading' ? 'AI บน iMac กำลังอ่าน' : 'รอ AI บน iMac อ่าน'} · กลับไปถ่ายใบอื่นได้</p>}
           {bill.warnings?.length > 0 && <ul className="pb-warnings">{bill.warnings.map((warning, index) => <li key={index} data-code={warning.code}><Icon name="warning" />{warning.message}</li>)}</ul>}
           <div className="pb-field">
             <span className="pb-label">วันที่บนบิล</span>

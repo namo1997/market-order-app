@@ -87,8 +87,34 @@ const endpoint = (action, status = 200) => async (req, res, next) => {
 };
 const ctx = req => ({ actor: req.payablesActor, id: req.params.id });
 
+// ตัวอ่านบน iMac: token แยก (env PAYABLES_RUNNER_TOKEN อย่างน้อย 24 ตัว) ใช้ได้แค่ /runner/* — ไม่มี token = 503
+export const runnerToken = (env = process.env) => { const token = String(env.PAYABLES_RUNNER_TOKEN || '').trim(); return token.length >= 24 ? token : ''; };
+export function runnerAccess(req, res, next) {
+  const expected = runnerToken();
+  if (!expected) return res.status(503).json({ success: false, code: 'RUNNER_NOT_SET', message: 'ยังไม่ได้ตั้ง token ตัวอ่าน iMac' });
+  const auth = String(req.headers.authorization || '');
+  if (!auth.startsWith('Bearer ') || !samePin(auth.slice(7).trim(), expected)) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', message: 'token ตัวอ่านไม่ถูกต้อง' });
+  return next();
+}
+
 const router = express.Router();
 router.post('/pin', express.json({ limit: '1kb' }), pinLogin);
+const runner = express.Router();
+runner.use(runnerAccess);
+runner.get('/status', endpoint(() => model.runnerStatus(pool)));
+runner.post('/claim', endpoint(() => model.runnerClaim(pool)));
+runner.post('/bills/:id/result', express.json({ limit: '512kb' }), endpoint(req => model.runnerResult(pool, { id: req.params.id, body: req.body })));
+runner.post('/bills/:id/fail', express.json({ limit: '8kb' }), endpoint(req => model.runnerFail(pool, { id: req.params.id, body: req.body })));
+runner.post('/bills/:id/release', express.json({ limit: '8kb' }), endpoint(req => model.runnerRelease(pool, { id: req.params.id, body: req.body })));
+runner.get('/bills/:id/pages/:page', async (req, res, next) => {
+  try {
+    await model.ensurePayablesTables(pool);
+    const { mime, data } = await model.pageImage(pool, { id: req.params.id, page: req.params.page });
+    res.set('Cache-Control', 'private, no-store'); res.set('Content-Type', mime);
+    return res.send(data);
+  } catch (error) { return handleReceivingError(error, res, next, req); }
+});
+router.use('/runner', runner);
 router.use(payablesAccess);
 router.get('/suppliers', endpoint(req => model.searchSuppliers(pool, { query: req.query })));
 router.get('/summary', endpoint(req => model.summary(pool, { query: req.query })));

@@ -49,7 +49,7 @@ export function batchDayChips(today, current) {
   return days.map(date => dayChip(date, today));
 }
 // สถานะบิลแต่ละใบในชุดถ่ายหลายบิล
-export const batchState = item => ({ sending: 'กำลังส่ง', queued: 'รออ่าน', reading: 'กำลังอ่าน', waiting: 'รอคิวอ่าน', saved: 'บันทึกแล้ว',
+export const batchState = item => ({ sending: 'กำลังส่ง', queued: 'รอ iMac อ่าน', reading: 'กำลังอ่าน', waiting: 'รอคิวอ่าน', saved: 'บันทึกแล้ว',
   check: 'ต้องตรวจ', failed: 'ส่งไม่สำเร็จ', deleted: 'ลบแล้ว' })[item.state] || '';
 export const batchBusy = items => items.some(item => ['sending', 'queued', 'reading', 'waiting'].includes(item.state));
 export const rateLimited = error => error?.response?.status === 429;
@@ -66,7 +66,9 @@ export function billDateChoices(readDate, today) {
 
 export const baht = value => value === null || value === undefined || value === '' ? '—'
   : Number(value).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-export const billState = row => row.status === 'saved' ? 'บันทึกแล้ว' : row.ocr_status === 'pending' ? 'กำลังอ่าน'
+// AI บน iMac (เจ้าของ 11 ธ.ค. 69): บิลรอคิว (queued) หรือกำลังอ่าน (reading) — หน้าเว็บรอผลแล้วเติมให้
+export const inQueue = bill => ['queued', 'reading'].includes(bill?.ocr_status);
+export const billState = row => row.status === 'saved' ? 'บันทึกแล้ว' : row.ocr_status === 'queued' ? 'รอ iMac อ่าน' : ['pending', 'reading'].includes(row.ocr_status) ? 'กำลังอ่าน'
   : row.ocr_status === 'failed' ? 'อ่านไม่ได้' : row.ocr_status === 'none' ? 'รออ่าน' : 'ยังไม่บันทึก';
 // ข้อความจาก server ก่อน; error ของ axios ที่ไม่มีข้อความ (อังกฤษ) แปลงเป็นไทย; error อื่น (เช่น ย่อรูป) ใช้ข้อความของมัน
 export const message = error => {

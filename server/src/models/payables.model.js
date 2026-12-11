@@ -1,5 +1,7 @@
 import { fetchSupplierConfirmedAliases } from './receiving-documents-alias.js';
-import { checkOcrRateLimit, createReceivingError, extractBillWithVision, parseImageDataUrl } from '../services/receiving-ocr.service.js';
+import crypto from 'node:crypto';
+import { BILL_OCR_JSON_SCHEMA, BILL_OCR_SYSTEM_PROMPT, checkOcrRateLimit, createReceivingError, extractBillWithVision, normalizeOcrPayload,
+  parseImageDataUrl } from '../services/receiving-ocr.service.js';
 import { MAX_PAYABLE_PAGES, autoSaveAllowed, bangkokDate, billDateAfterRead, billDateInRange, billFromRead, editsFromBody, payableWarnings,
   periodOfDate, sameRef, summarize, validDate, validPeriod, MAX_BACK_DAYS } from './payables-logic.js';
 
@@ -13,6 +15,16 @@ export function ensurePayablesTables(db) {
   return ready;
 }
 export const resetPayablesTablesForTests = () => { ready = null; };
+// คอลัมน์คิว AI บน iMac (เจ้าของ 11 ธ.ค. 69 "ให้ใช้ของเครื่อง imac แบบรายเดือน"): ตารางเก่าบน staging ไม่มี → เติมให้
+const QUEUE_COLUMNS = {
+  read_keep_date: 'TINYINT NOT NULL DEFAULT 0',
+  read_auto_save: 'TINYINT NOT NULL DEFAULT 0',
+  ocr_claim: 'VARCHAR(40) NULL',
+  ocr_claimed_at: 'DATETIME NULL',
+  ocr_queued_at: 'DATETIME NULL',
+  ocr_attempts: 'INT NOT NULL DEFAULT 0',
+  ocr_error: 'VARCHAR(255) NULL',
+};
 async function createTables(db) {
   await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_bills (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -38,7 +50,9 @@ async function createTables(db) {
     created_by_name VARCHAR(255) NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+${Object.entries(QUEUE_COLUMNS).map(([name, type]) => `    ${name} ${type},`).join('\n')}
     KEY idx_payable_period (period, status),
+    KEY idx_payable_queue (ocr_status, ocr_queued_at),
     KEY idx_payable_supplier (supplier_key, period),
     KEY idx_payable_ref (supplier_key, doc_ref)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
@@ -53,6 +67,12 @@ async function createTables(db) {
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_payable_page (bill_id, page_no)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  const [columns] = await db.query(`SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'receiving_payable_bills'`);
+  const have = new Set(columns.map(column => column.name));
+  for (const [name, type] of Object.entries(QUEUE_COLUMNS)) {
+    if (!have.has(name)) await db.query(`ALTER TABLE receiving_payable_bills ADD COLUMN ${name} ${type}`);
+  }
 }
 
 const fail = (message, code = 'VALIDATION_FAILED') => { throw createReceivingError(code, message); };
@@ -76,7 +96,7 @@ const view = (row, images = []) => ({
   id: Number(row.id), supplier_key: row.supplier_key, supplier_name: row.supplier_name, period: row.period, status: row.status,
   doc_ref: row.doc_ref || null, doc_date: row.doc_date_iso || null, total: num(row.total),
   total_source: row.total_source || null, shop_name_read: row.shop_name_read || null, doc_kind: row.doc_kind || null,
-  lines: json(row.lines_json, []), warnings: json(row.warnings_json, []), ocr_status: row.ocr_status, note: row.note || null,
+  lines: json(row.lines_json, []), warnings: json(row.warnings_json, []), ocr_status: row.ocr_status, ocr_error: row.ocr_error || null, note: row.note || null,
   created_by_name: row.created_by_name || null, created_at: row.created_at, updated_at: row.updated_at,
   pages: images.map(image => ({ id: Number(image.id), page_no: Number(image.page_no) })),
 });
@@ -151,16 +171,51 @@ async function findReceived(db, row, docRef) {
 const warningsFor = async (db, row, bill, dateSource, keptDate = null) =>
   payableWarnings(bill, { dateSource, keptDate, duplicates: await findDuplicates(db, row, bill.doc_ref), received: await findReceived(db, row, bill.doc_ref) });
 
-// options (ถ่ายหลายบิลของร้านเดียว เจ้าของ 11 ธ.ค. 69): keep_date = ใช้วันที่ที่คนระบุ (บิลเขียนวันอื่น = เตือน),
-// auto_save = มียอดและไม่มีเตือนให้บันทึกเลย ใบอื่นค้างเป็นร่างให้ตรวจ
-export async function readBill(db, { actor, id, read = extractBillWithVision, now = new Date(), options = {} }) {
-  const keepDate = options?.keep_date === true;
-  const autoSave = options?.auto_save === true;
-  const billId = positiveId(id);
+// ผลอ่านบิล (จาก API หรือจากตัวอ่านบน iMac) → ช่องในบิล วันที่ เตือน และบันทึกเอง
+// keepDate = ใช้วันที่ที่คนระบุ (ถ่ายหลายบิล) บิลเขียนวันอื่น = เตือน; autoSave = มียอดและไม่มีเตือนให้บันทึกเลย
+// บิลที่คนกดบันทึกไปแล้วก่อนผลมาถึง: เก็บแค่รายการ ไม่ทับยอด/วันที่ที่คนบันทึก
+async function applyRead(db, row, result, { keepDate, autoSave, now }) {
+  const billId = Number(row.id);
+  const bill = billFromRead(result);
+  const model = String(result?.model || '').slice(0, 80) || null;
+  if (row.status === 'saved') {
+    await db.query(`UPDATE receiving_payable_bills SET lines_json = ?, ocr_status = 'done', ocr_model = ?, ocr_claim = NULL WHERE id = ?`, [JSON.stringify(bill.lines), model, billId]);
+    return getBill(db, { id: String(billId) });
+  }
+  const today = bangkokDate(now);
+  const kept = row.doc_date_iso || today;
+  const picked = keepDate ? { date: kept, source: 'kept' } : billDateAfterRead(bill.doc_date, kept, today);
+  const warnings = await warningsFor(db, row, bill, picked.source, keepDate ? kept : null);
+  const status = autoSave && row.status === 'draft' && autoSaveAllowed(bill, warnings) ? 'saved' : row.status;
+  await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, subtotal = ?, discount = ?, vat = ?, total = ?, total_source = ?,
+    shop_name_read = ?, doc_kind = ?, lines_json = ?, warnings_json = ?, ocr_status = 'done', ocr_model = ?, status = ?, ocr_claim = NULL, ocr_error = NULL WHERE id = ?`,
+  [bill.doc_ref, picked.date, periodOfDate(picked.date), bill.subtotal, bill.discount, bill.vat, bill.total, bill.total_source, bill.shop_name_read, bill.doc_kind,
+    JSON.stringify(bill.lines), JSON.stringify(warnings), model, status, billId]);
+  return getBill(db, { id: String(billId) });
+}
+const readFlags = options => ({ keepDate: options?.keep_date === true, autoSave: options?.auto_save === true });
+async function readableRow(db, billId) {
   const row = await loadRow(db, billId);
   if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
+  const [[{ pages }]] = await db.query('SELECT COUNT(*) AS pages FROM receiving_payable_bill_images WHERE bill_id = ?', [billId]);
+  if (!Number(pages)) fail('ถ่ายรูปบิลก่อน');
+  return row;
+}
+
+// ใครอ่านบิล: 'imac' (ค่าเริ่มต้น) = เข้าคิวให้ตัวอ่านบน iMac ใช้ Claude แบบรายเดือน; 'api' = เรียก OpenAI API ทันที (เผื่อย้อนกลับ)
+export const payablesReader = (env = process.env) => (String(env.PAYABLES_AI_READER || '').trim().toLowerCase() === 'api' ? 'api' : 'imac');
+
+// ขออ่านบิล: แบบ iMac = เข้าคิวแล้วตอบทันที (ocr_status 'queued'); แบบ API = อ่านเลย
+export async function readBill(db, { actor, id, read = extractBillWithVision, now = new Date(), options = {}, reader = payablesReader() }) {
+  const billId = positiveId(id);
+  const row = await readableRow(db, billId);
+  const flags = readFlags(options);
+  if (reader === 'imac') {
+    await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'queued', read_keep_date = ?, read_auto_save = ?, ocr_claim = NULL, ocr_claimed_at = NULL,
+      ocr_queued_at = NOW(), ocr_attempts = 0, ocr_error = NULL WHERE id = ?`, [flags.keepDate ? 1 : 0, flags.autoSave ? 1 : 0, billId]);
+    return getBill(db, { id: String(billId) });
+  }
   const [images] = await db.query('SELECT page_no, mime_type, size_bytes, image_data FROM receiving_payable_bill_images WHERE bill_id = ? ORDER BY page_no', [billId]);
-  if (!images.length) fail('ถ่ายรูปบิลก่อน');
   const rateKey = `payable:${actor.rateKey}`;
   checkOcrRateLimit(rateKey, { dryRun: true });
   checkOcrRateLimit(rateKey);
@@ -176,16 +231,63 @@ export async function readBill(db, { actor, id, read = extractBillWithVision, no
     await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'failed' WHERE id = ?`, [billId]);
     throw error;
   }
-  const bill = billFromRead(result);
-  const kept = row.doc_date_iso || today;
-  const picked = keepDate ? { date: kept, source: 'kept' } : billDateAfterRead(bill.doc_date, kept, today);
-  const warnings = await warningsFor(db, row, bill, picked.source, keepDate ? kept : null);
-  const status = autoSave && row.status === 'draft' && autoSaveAllowed(bill, warnings) ? 'saved' : row.status;
-  await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, subtotal = ?, discount = ?, vat = ?, total = ?, total_source = ?,
-    shop_name_read = ?, doc_kind = ?, lines_json = ?, warnings_json = ?, ocr_status = 'done', ocr_model = ?, status = ? WHERE id = ?`,
-  [bill.doc_ref, picked.date, periodOfDate(picked.date), bill.subtotal, bill.discount, bill.vat, bill.total, bill.total_source, bill.shop_name_read, bill.doc_kind,
-    JSON.stringify(bill.lines), JSON.stringify(warnings), String(result?.model || '').slice(0, 80) || null, status, billId]);
-  return getBill(db, { id: String(billId) });
+  return applyRead(db, row, result, { ...flags, now });
+}
+
+// ---- ตัวอ่านบน iMac (scripts/payables-ai-runner.mjs) ใช้ Claude Code ที่ล็อกอินแบบรายเดือน
+const CLAIM_STALE_MINUTES = 15;
+const MAX_ATTEMPTS = 3;
+export async function runnerStatus(db) {
+  const [rows] = await db.query(`SELECT ocr_status, COUNT(*) AS n FROM receiving_payable_bills WHERE status <> 'void' AND ocr_status IN ('queued', 'reading') GROUP BY ocr_status`);
+  const count = name => Number(rows.find(row => row.ocr_status === name)?.n || 0);
+  return { queued: count('queued'), reading: count('reading') };
+}
+// จองบิลที่รอนานสุด 1 ใบ (จองค้างเกิน 15 นาที = ตัวอ่านหลุด จองใหม่ได้) แล้วส่งคำสั่ง+schema+หน้าบิลให้ตัวอ่าน
+export async function runnerClaim(db, { now = new Date() } = {}) {
+  const claim = crypto.randomUUID();
+  const [result] = await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'reading', ocr_claim = ?, ocr_claimed_at = NOW(), ocr_attempts = ocr_attempts + 1
+    WHERE status <> 'void' AND (ocr_status = 'queued' OR (ocr_status = 'reading' AND ocr_claimed_at < NOW() - INTERVAL ${CLAIM_STALE_MINUTES} MINUTE))
+    ORDER BY ocr_queued_at, id LIMIT 1`, [claim]);
+  if (!result.affectedRows) return { task: null };
+  const [rows] = await db.query(`${SELECT_BILL} WHERE b.ocr_claim = ? LIMIT 1`, [claim]);
+  if (!rows.length) return { task: null };
+  const row = rows[0];
+  const [pages] = await db.query('SELECT page_no, mime_type FROM receiving_payable_bill_images WHERE bill_id = ? ORDER BY page_no', [row.id]);
+  const today = bangkokDate(now);
+  const prompt = `${BILL_OCR_SYSTEM_PROMPT.trim()}\n\nอ่านบิลทั้งหมด ${pages.length} หน้า และส่งคืนเฉพาะ JSON ตามโครงสร้างที่กำหนด`
+    + `\ndelivery_date (ใช้อ้างอิงปีเท่านั้น): ${today}\nร้านตามที่ผู้ใช้เลือก: ${row.supplier_name}`;
+  return { task: {
+    bill_id: Number(row.id), claim, supplier_name: row.supplier_name, prompt, schema: BILL_OCR_JSON_SCHEMA,
+    pages: pages.map(page => ({ page_no: Number(page.page_no), path: `/api/payables/runner/bills/${Number(row.id)}/pages/${Number(page.page_no)}`,
+      file_extension: page.mime_type === 'image/png' ? '.png' : page.mime_type === 'image/webp' ? '.webp' : '.jpg' })),
+  } };
+}
+async function claimedRow(db, id, claim) {
+  const billId = positiveId(id);
+  const row = await loadRow(db, billId);
+  if (typeof claim !== 'string' || !claim || row.ocr_claim !== claim || row.ocr_status !== 'reading') throw createReceivingError('CLAIM_EXPIRED', 'การจองหมดอายุ', 409);
+  return row;
+}
+export async function runnerResult(db, { id, body = {}, now = new Date() }) {
+  const row = await claimedRow(db, id, body?.claim);
+  if (!body?.analysis || typeof body.analysis !== 'object' || Array.isArray(body.analysis)) fail('ไม่มีผลอ่านบิล');
+  const model = `imac:${String(body.model || 'claude').slice(0, 60)}`;
+  const result = normalizeOcrPayload(body.analysis, model, { marketOrder: false, deliveryDate: bangkokDate(now) });
+  return applyRead(db, row, result, { keepDate: Number(row.read_keep_date) === 1, autoSave: Number(row.read_auto_save) === 1, now });
+}
+// อ่านไม่สำเร็จ: ลองใหม่ได้ 3 ครั้ง แล้วขึ้น "อ่านไม่ได้" ให้คนกรอกเอง
+export async function runnerFail(db, { id, body = {} }) {
+  const row = await claimedRow(db, id, body?.claim);
+  const giveUp = Number(row.ocr_attempts) >= MAX_ATTEMPTS;
+  await db.query(`UPDATE receiving_payable_bills SET ocr_status = ?, ocr_claim = NULL, ocr_error = ? WHERE id = ?`,
+    [giveUp ? 'failed' : 'queued', String(body?.error || '').slice(0, 255) || null, Number(row.id)]);
+  return { id: Number(row.id), ocr_status: giveUp ? 'failed' : 'queued' };
+}
+// ตัวอ่านใช้ไม่ได้ทั้งรอบ (โควตาหมด/ไม่ได้ล็อกอิน): คืนเข้าคิวโดยไม่นับครั้ง
+export async function runnerRelease(db, { id, body = {} }) {
+  const row = await claimedRow(db, id, body?.claim);
+  await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'queued', ocr_claim = NULL, ocr_attempts = GREATEST(ocr_attempts - 1, 0) WHERE id = ?`, [Number(row.id)]);
+  return { id: Number(row.id), ocr_status: 'queued' };
 }
 
 // แก้/บันทึกจากฟอร์มตรวจ: เปลี่ยนวันที่ = ย้ายเดือนที่นับยอดตามไปด้วย; บันทึกต้องมีวันที่และยอดรวม

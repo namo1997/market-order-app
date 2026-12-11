@@ -41,3 +41,4 @@ client/android/app/src/main/assets/capacitor.plugins.json
 # Owner-managed Firebase configuration and service credentials stay outside git.
 google-services.json
 *service-account*.json
+server/.test-tmp/

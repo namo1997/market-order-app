@@ -72,3 +72,4 @@
 .solao .pb-batch-state strong { font-size: var(--sg-type-body); font-variant-numeric: tabular-nums; }
 .solao .pb-batch-list button[data-state='check'], .solao .pb-batch-list button[data-state='failed'] { background: var(--sg-review-bg); }
 .solao .pb-batch-list button:disabled { cursor: default; opacity: .75; }
+.solao .pb-queue { display: flex; align-items: center; gap: var(--sg-space-2); padding: var(--sg-space-3); border-radius: var(--sg-radius-md); background: var(--sg-surface-secondary); }

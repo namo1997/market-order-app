@@ -84,10 +84,21 @@ function fakeDb() {
     }
     if (s.includes('FROM receiving_payable_bills b WHERE b.id = ?')) return [row(params[0])];
     if (s.startsWith('SELECT id, page_no FROM receiving_payable_bill_images')) return [images.filter(i => i.bill_id === params[0])];
+    if (s.startsWith('SELECT COUNT(*) AS pages FROM receiving_payable_bill_images')) return [[{ pages: images.filter(i => i.bill_id === params[0]).length }]];
+    if (s.startsWith("UPDATE receiving_payable_bills SET ocr_status = 'queued', read_keep_date")) { Object.assign(bills.get(params[2]), { ocr_status: 'queued', read_keep_date: params[0], read_auto_save: params[1], ocr_claim: null, ocr_attempts: 0 }); return [{}]; }
+    if (s.startsWith("UPDATE receiving_payable_bills SET ocr_status = 'reading', ocr_claim = ?")) {
+      const next = [...bills.values()].filter(b => b.status !== 'void' && b.ocr_status === 'queued').sort((a, b) => a.id - b.id)[0];
+      if (!next) return [{ affectedRows: 0 }];
+      Object.assign(next, { ocr_status: 'reading', ocr_claim: params[0], ocr_attempts: (next.ocr_attempts || 0) + 1 }); return [{ affectedRows: 1 }];
+    }
+    if (s.includes('FROM receiving_payable_bills b WHERE b.ocr_claim = ?')) return [[...bills.values()].filter(b => b.ocr_claim === params[0]).map(b => ({ ...b, doc_date_iso: b.doc_date }))];
+    if (s.startsWith('UPDATE receiving_payable_bills SET ocr_status = ?, ocr_claim = NULL, ocr_error = ?')) { Object.assign(bills.get(params[2]), { ocr_status: params[0], ocr_claim: null, ocr_error: params[1] }); return [{}]; }
+    if (s.startsWith("UPDATE receiving_payable_bills SET ocr_status = 'queued', ocr_claim = NULL, ocr_attempts")) { const b = bills.get(params[0]); Object.assign(b, { ocr_status: 'queued', ocr_claim: null, ocr_attempts: Math.max(0, b.ocr_attempts - 1) }); return [{}]; }
+    if (s.startsWith("UPDATE receiving_payable_bills SET lines_json = ?, ocr_status = 'done'")) { Object.assign(bills.get(params[2]), { lines_json: params[0], ocr_status: 'done', ocr_claim: null }); return [{}]; }
     if (s.startsWith('SELECT page_no, mime_type')) return [images.filter(i => i.bill_id === params[0])];
     if (s.startsWith("UPDATE receiving_payable_bills SET ocr_status = 'pending'")) { bills.get(params[0]).ocr_status = 'pending'; return [{}]; }
     if (s.startsWith('UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, subtotal')) {
-      const b = bills.get(params.at(-1)); Object.assign(b, { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[6], total_source: params[7], warnings_json: params[11], ocr_status: 'done', status: params[13] }); return [{}];
+      const b = bills.get(params.at(-1)); Object.assign(b, { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[6], total_source: params[7], warnings_json: params[11], ocr_status: 'done', status: params[13], ocr_claim: null }); return [{}];
     }
     if (s.startsWith('UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?')) {
       const b = bills.get(params.at(-1)); Object.assign(b, { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[3], status: params[6], warnings_json: params[7] }); return [{}];
@@ -117,7 +128,7 @@ test('payables model: a new bill starts on the picked date; the AI date moves it
   db.images.push({ id: 1, bill_id: created.id, page_no: 1, mime_type: 'image/jpeg', size_bytes: 10, image_data: Buffer.from('x') });
   let readInput;
   const read = async input => { readInput = input; return { doc_ref: 'INV-9', doc_date: '2026-11-28', total: 1500, doc_kind: 'bill', lines: [{ bill_text: 'ปลา', amount: 1500 }], model: 'fixture' }; };
-  const afterRead = await model.readBill(db, { actor, id: String(created.id), read, now: NOW });
+  const afterRead = await model.readBill(db, { actor, id: String(created.id), read, now: NOW, reader: 'api' });
   assert.equal(readInput.document.delivery_date, TODAY, 'today anchors the Thai short year');
   assert.equal(readInput.marketOrder, false);
   assert.equal(afterRead.doc_date, '2026-11-28'); assert.equal(afterRead.period, '2026-11', 'counts toward the month printed on the bill');
@@ -140,7 +151,7 @@ test('payables model: an unreadable date keeps the picked date and says so; neve
   const created = await model.createBill(db, { actor, body: { supplier_key: 'sm:32', doc_date: '2026-12-02' }, now: NOW });
   db.images.push({ id: 1, bill_id: created.id, page_no: 1, mime_type: 'image/jpeg', size_bytes: 10, image_data: Buffer.from('x') });
   const read = async () => ({ doc_ref: 'X', doc_date: null, total: 90, doc_kind: 'bill', lines: [] });
-  const bill = await model.readBill(db, { actor, id: String(created.id), read, now: NOW });
+  const bill = await model.readBill(db, { actor, id: String(created.id), read, now: NOW, reader: 'api' });
   assert.equal(bill.doc_date, '2026-12-02'); assert.ok(bill.warnings.some(w => w.code === 'NO_DATE'));
   assert.ok(!db.log.some(sql => /^(INSERT|UPDATE|DELETE)\b/.test(sql) && /receiving_documents|inventory|stock|orders/.test(sql)));
   const text = await source('../src/models/payables.model.js');
@@ -196,25 +207,96 @@ test('payables batch read: keeps the date the person gave, warns when the bill s
   const make = async date => { const b = await model.createBill(db, { actor, body: { supplier_key: 'sm:32', doc_date: date }, now: NOW }); photo(b.id); return b; };
 
   const clean = await make('2026-12-03');
-  const a = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch0' }, id: String(clean.id), now: NOW, options: opts, read: async () => ({ doc_ref: null, doc_date: '2026-12-03', total: 410, doc_kind: 'bill', lines: [] }) });
+  const a = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch0' }, id: String(clean.id), now: NOW, options: opts, reader: 'api', read: async () => ({ doc_ref: null, doc_date: '2026-12-03', total: 410, doc_kind: 'bill', lines: [] }) });
   assert.equal(a.doc_date, '2026-12-03'); assert.equal(a.status, 'saved', 'total read, only "no number" = saved'); assert.deepEqual(a.warnings.map(w => w.code), ['NO_REF']);
 
   const other = await make('2026-12-04');
-  const b = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch1' }, id: String(other.id), now: NOW, options: opts, read: async () => ({ doc_ref: 'K1', doc_date: '2026-11-20', total: 99, doc_kind: 'bill', lines: [] }) });
+  const b = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch1' }, id: String(other.id), now: NOW, options: opts, reader: 'api', read: async () => ({ doc_ref: 'K1', doc_date: '2026-11-20', total: 99, doc_kind: 'bill', lines: [] }) });
   assert.equal(b.doc_date, '2026-12-04', 'the given date stays'); assert.equal(b.period, '2026-12'); assert.equal(b.status, 'draft');
   assert.equal(b.warnings[0].code, 'DATE_DIFFERS'); assert.equal(b.warnings[0].message, 'บิลเขียนวันที่ 20 พ.ย. 2569 แต่ระบุ 4 ธ.ค. 2569');
 
   const noTotal = await make('2026-12-05');
-  const c = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch2' }, id: String(noTotal.id), now: NOW, options: opts, read: async () => ({ doc_ref: 'K2', doc_date: null, total: null, doc_kind: 'bill', lines: [] }) });
+  const c = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch2' }, id: String(noTotal.id), now: NOW, options: opts, reader: 'api', read: async () => ({ doc_ref: 'K2', doc_date: null, total: null, doc_kind: 'bill', lines: [] }) });
   assert.equal(c.status, 'draft'); assert.equal(c.doc_date, '2026-12-05'); assert.ok(c.warnings.some(w => w.code === 'NO_TOTAL'));
   assert.ok(!c.warnings.some(w => w.code === 'NO_DATE'), 'a given date is never "missing"');
 
   const single = await make('2026-12-06');
-  const d = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch3' }, id: String(single.id), now: NOW, read: async () => ({ doc_ref: 'K3', doc_date: '2026-12-01', total: 50, doc_kind: 'bill', lines: [] }) });
+  const d = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch3' }, id: String(single.id), now: NOW, reader: 'api', read: async () => ({ doc_ref: 'K3', doc_date: '2026-12-01', total: 50, doc_kind: 'bill', lines: [] }) });
   assert.equal(d.doc_date, '2026-12-01', 'one bill at a time still follows the bill'); assert.equal(d.status, 'draft', 'and is saved by the person');
 
   const fixed = await model.updateBill(db, { id: String(other.id), body: { status: 'saved' }, now: NOW });
   assert.ok(fixed.warnings.some(w => w.code === 'DATE_DIFFERS'), 'the warning stays until the date is changed');
   const routes = await source('../src/routes/payables.routes.js');
   assert.match(routes, /options: req\.body \|\| \{\}/);
+});
+
+// เจ้าของ 11 ธ.ค. 69 "ให้ใช้ของเครื่อง imac แบบรายเดือน": ขออ่าน = เข้าคิว; ตัวอ่านบน iMac จอง → อ่านด้วย Claude รายเดือน → ส่งผล
+test('payables iMac reader: a read request queues; the runner claims, returns the result and the bill follows the same rules', async () => {
+  assert.equal(model.payablesReader({}), 'imac', 'the iMac subscription is the default');
+  assert.equal(model.payablesReader({ PAYABLES_AI_READER: 'api' }), 'api', 'the paid API only when set');
+  const db = fakeDb();
+  const make = async date => { const b = await model.createBill(db, { actor, body: { supplier_key: 'sm:32', doc_date: date }, now: NOW }); db.images.push({ id: b.id, bill_id: b.id, page_no: 1, mime_type: 'image/jpeg', size_bytes: 10, image_data: Buffer.from('x') }); return b; };
+  const batchBill = await make('2026-12-04');
+  let called = false;
+  const queued = await model.readBill(db, { actor, id: String(batchBill.id), now: NOW, options: { keep_date: true, auto_save: true }, read: async () => { called = true; } });
+  assert.equal(queued.ocr_status, 'queued'); assert.equal(called, false, 'no paid API call');
+
+  const { task } = await model.runnerClaim(db, { now: NOW });
+  assert.equal(task.bill_id, batchBill.id); assert.match(task.prompt, /delivery_date \(ใช้อ้างอิงปีเท่านั้น\): 2026-12-11/); assert.match(task.prompt, /ร้านตามที่ผู้ใช้เลือก: พิสมัยปลาสด/);
+  assert.equal(task.schema.type, 'object'); assert.deepEqual(task.pages, [{ page_no: 1, path: `/api/payables/runner/bills/${batchBill.id}/pages/1`, file_extension: '.jpg' }]);
+  assert.deepEqual(await model.runnerClaim(db, { now: NOW }), { task: null }, 'one claim per bill');
+  await assert.rejects(model.runnerResult(db, { id: String(batchBill.id), body: { claim: 'wrong', analysis: {} }, now: NOW }), error => error.code === 'CLAIM_EXPIRED' && error.statusCode === 409);
+
+  const analysis = { doc_kind: 'bill', doc_ref: 'R-77', doc_date: '2026-12-04', total: 500, supplier_name: 'พิสมัย',
+    lines: [{ bill_text: 'ปลาทับทิม', quantity_billed: 2, unit_text: 'กก.', unit_price: 250, amount: 500 }] };
+  const done = await model.runnerResult(db, { id: String(batchBill.id), body: { claim: task.claim, analysis, model: 'claude' }, now: NOW });
+  assert.equal(done.ocr_status, 'done'); assert.equal(done.total, 500); assert.equal(done.doc_date, '2026-12-04'); assert.equal(done.status, 'saved', 'batch auto-save kept from the request');
+
+  const single = await make('2026-12-11');
+  await model.readBill(db, { actor, id: String(single.id), now: NOW });
+  const second = (await model.runnerClaim(db, { now: NOW })).task;
+  const read = await model.runnerResult(db, { id: String(second.bill_id), body: { claim: second.claim, analysis: { ...analysis, doc_date: '2026-12-02' } }, now: NOW });
+  assert.equal(read.doc_date, '2026-12-02', 'one bill at a time follows the bill date'); assert.equal(read.status, 'draft', 'and waits for the person');
+});
+
+test('payables iMac reader: failures retry 3 times then "อ่านไม่ได้"; an unavailable agent returns the bill without counting', async () => {
+  const db = fakeDb();
+  const b = await model.createBill(db, { actor, body: { supplier_key: 'sm:32', doc_date: '2026-12-10' }, now: NOW });
+  db.images.push({ id: 1, bill_id: b.id, page_no: 1, mime_type: 'image/png', size_bytes: 10, image_data: Buffer.from('x') });
+  await model.readBill(db, { actor, id: String(b.id), now: NOW });
+  const released = (await model.runnerClaim(db)).task;
+  assert.equal(released.pages[0].file_extension, '.png');
+  assert.equal((await model.runnerRelease(db, { id: String(b.id), body: { claim: released.claim } })).ocr_status, 'queued');
+  assert.equal(db.bills.get(b.id).ocr_attempts, 0, 'quota/login problems do not count');
+  for (const expected of ['queued', 'queued', 'failed']) {
+    const task = (await model.runnerClaim(db)).task;
+    assert.equal((await model.runnerFail(db, { id: String(b.id), body: { claim: task.claim, error: 'claude exit 1' } })).ocr_status, expected);
+  }
+  assert.equal((await model.getBill(db, { id: String(b.id) })).ocr_error, 'claude exit 1');
+  const saved = await model.createBill(db, { actor, body: { supplier_key: 'sm:32', doc_date: '2026-12-10' }, now: NOW });
+  db.images.push({ id: 2, bill_id: saved.id, page_no: 1, mime_type: 'image/jpeg', size_bytes: 10, image_data: Buffer.from('x') });
+  await model.readBill(db, { actor, id: String(saved.id), now: NOW });
+  await model.updateBill(db, { id: String(saved.id), body: { total: 77, status: 'saved' }, now: NOW });
+  const late = (await model.runnerClaim(db)).task;
+  const kept = await model.runnerResult(db, { id: String(saved.id), body: { claim: late.claim, analysis: { doc_kind: 'bill', total: 999, lines: [] } }, now: NOW });
+  assert.equal(kept.total, 77, 'a late result never overwrites what the person saved'); assert.equal(kept.ocr_status, 'done');
+});
+
+test('payables iMac reader routes: runner token only (none set = 503); the runner cannot use the accounting API and vice versa', async () => {
+  const { runnerToken } = await import('../src/routes/payables.routes.js');
+  assert.equal(runnerToken({ PAYABLES_RUNNER_TOKEN: 'short' }), '', 'at least 24 characters');
+  const app = express(); app.use('/api/payables', payablesRoutes);
+  const saved = process.env.PAYABLES_RUNNER_TOKEN;
+  try {
+    delete process.env.PAYABLES_RUNNER_TOKEN;
+    assert.equal((await expressRequest(app, '/api/payables/runner/status')).status, 503);
+    process.env.PAYABLES_RUNNER_TOKEN = 'r'.repeat(32);
+    assert.equal((await expressRequest(app, '/api/payables/runner/status', { headers: { authorization: 'Bearer wrong' } })).status, 401);
+    assert.equal((await expressRequest(app, '/api/payables/summary', { headers: { authorization: `Bearer ${'r'.repeat(32)}` } })).status, 401, 'the runner token is not an accounting login');
+    const pin = signScopedToken({ scope: 'payables', sid: 'x' }, '1h');
+    assert.equal((await expressRequest(app, '/api/payables/runner/status', { headers: { 'x-payables-token': pin } })).status, 401, 'a PIN session cannot drive the runner');
+  } finally { if (saved === undefined) delete process.env.PAYABLES_RUNNER_TOKEN; else process.env.PAYABLES_RUNNER_TOKEN = saved; }
+  const runner = await source('../scripts/payables-ai-runner.mjs');
+  assert.match(runner, /STRIPPED_ENV = \/\^\(ANTHROPIC_\|/, 'never falls back to a paid API key');
+  assert.match(runner, /'--allowedTools', 'Read\(\.\/\*\*\)'/, 'the agent reads only the bill folder');
 });
