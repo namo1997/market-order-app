@@ -3691,7 +3691,21 @@ export const failExhaustedAiItems = async ({ maxAttempts = 8, staleBeforeIso } =
          AND COALESCE(ai_attempt_count, 0) >= ?`,
       [`AI อ่านไม่สำเร็จครบ ${limit} ครั้ง`, now, staleCutoff, limit]
     );
-    return { failed: rowsModified(database) };
+    const failed = rowsModified(database);
+    // รูปที่ล้มเหลวแบบชั่วคราวในครั้งสุดท้ายยังมีเวลานัดลองใหม่ค้างอยู่ แต่คิวไม่หยิบแล้ว (ลองครบ)
+    // ต้องปิดเป็นถาวรด้วย ไม่งั้นหน้าจอบอกว่า "กำลังรอลองใหม่" ทั้งที่ไม่มีใครลอง (เก็บ ai_error เดิมไว้ดูสาเหตุ)
+    database.run(
+      `UPDATE capture_items
+       SET ai_error_kind = 'permanent',
+           ai_next_retry_at = NULL,
+           updated_at = ?
+       WHERE status = 'downloaded'
+         AND ai_status = 'failed'
+         AND ai_next_retry_at IS NOT NULL
+         AND COALESCE(ai_attempt_count, 0) >= ?`,
+      [now, limit]
+    );
+    return { failed, retry_closed: rowsModified(database) };
   });
 
 // คืนรูปที่ตัวอ่านภายนอกจองไว้กลับเข้าคิวโดยไม่นับเป็นความพยายาม (เช่น โควตา subscription หมด)
@@ -4328,6 +4342,12 @@ export const updateItemMetadata = async ({ id, category, categoryEditedBy, categ
       params.push(category, categoryEditedAt, categoryEditedBy || editedBy || 'admin-web', String(categoryEditReason || '').trim() || null);
       // ธง "ต้องตรวจยอด" มีความหมายเฉพาะบิล/สลิป เมื่อคนย้ายเป็นหมวดอื่น ธงต้องหายด้วย
       // ไม่งั้นป้ายต้องตรวจยอดนับรายการที่ไม่มีใครต้องแก้ยอดแล้วไปตลอด (แนวเดียวกับ needs_amount)
+      // รูปที่ AI อ่านล้มเหลว เมื่อคนจัดประเภทเองแล้วถือว่างานอ่านจบ (ไม่ต้องรอ AI และไม่ค้างรอบ)
+      // ไม่งั้นรูปที่ AI อ่านไม่ได้จะนับเป็นงานค้างตลอด ปิดรอบไม่ได้ ทั้งที่คนตัดสินไปแล้ว
+      // เก็บ ai_error เดิมไว้เป็นประวัติ; รูปที่ยังรออ่าน/กำลังอ่าน/พักไว้ ไม่แตะ (AI อ่านต่อและคงประเภทที่คนเลือก)
+      if (current.ai_status === 'failed' && !current.generated_document_type) {
+        updates.push("ai_status = 'done'", 'ai_error_kind = NULL', 'ai_next_retry_at = NULL');
+      }
       if (!AMOUNT_REVIEW_CATEGORIES.has(category) && Number(current.amount_review_flag || 0) === 1) {
         updates.push('amount_review_flag = 0', 'flag_resolved_at = ?', 'flag_resolved_by = ?');
         params.push(nowIso(), categoryEditedBy || editedBy || 'admin-web');

@@ -79,10 +79,14 @@
     const x = it.row, pending = it.bucket === 'ai_pending', leftover = it.bucket === 'leftover', orphan = it.bucket === 'orphan_page';
     let title, info, actions = '', note = '';
     if (pending) {
-      title = 'รอ AI อ่านเอกสาร';
-      info = [['na', Thai(x.ai_status)], ['', `${bucketRows('ai_pending').length} รูปในคิว`], ['', typeof when === 'function' ? when(x) : '']];
-      note = x.ai_status === 'failed' ? 'AI อ่านรูปนี้ไม่สำเร็จ กำลังรอลองใหม่' : x.ai_status === 'paused' ? 'พักการอ่านรูปนี้แล้ว' : 'ยังไม่ได้ผลวิเคราะห์ จึงยังไม่มีการตัดสินใจเรื่องบิลหรือสลิป';
-      actions = api.proxyButton('pause-ai', 'หยุดอ่านรอบนี้', 'x');
+      // รูปที่ AI ล้มเหลวและไม่มีนัดลองใหม่ = ไม่มีใครอ่านต่อ ต้องบอกให้คนจัดการเอง ไม่ใช่ "รอ"
+      const dead = typeof aiDead === 'function' && aiDead(x);
+      title = dead ? 'AI อ่านรูปนี้ไม่ได้' : 'รอ AI อ่านเอกสาร';
+      info = [['na', dead ? 'AI อ่านไม่ได้' : Thai(x.ai_status)], ['', `${bucketRows('ai_pending').length} รูปในคิว`], ['', typeof when === 'function' ? when(x) : '']];
+      note = dead ? 'เลือกประเภทเอง หรือให้ AI อ่านใหม่' : x.ai_status === 'failed' ? 'AI อ่านรูปนี้ไม่สำเร็จ กำลังรอลองใหม่' : x.ai_status === 'paused' ? 'พักการอ่านรูปนี้แล้ว' : 'ยังไม่ได้ผลวิเคราะห์ จึงยังไม่มีการตัดสินใจเรื่องบิลหรือสลิป';
+      actions = dead
+        ? api.proxyButton('selected-ai-other', 'จัดเป็นอื่น ๆ', 'other', 'tg b pbtn') + api.proxyButton('selected-ai-retry', 'ให้ AI อ่านใหม่', 'reread')
+        : api.proxyButton('pause-ai', 'หยุดอ่านรอบนี้', 'x');
     } else if (leftover) {
       title = 'รายการนี้ตกหล่นจากถังงาน';
       const reason = typeof leftoverReason === 'function' ? leftoverReason(x) : null;

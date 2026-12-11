@@ -323,7 +323,8 @@ Secrets are never committed. `.env` and `.env.*` are in `.gitignore` and `.docke
 - `ai_error_kind` / `ai_next_retry_at` — separates transient API failures from permanent/storage failures and schedules bounded exponential retries.
   A row left `ai_status='processing'` past the stale lease with `ai_attempt_count >= AI_WORKER_MAX_ATTEMPTS` can never be claimed again,
   so `failExhaustedAiItems` (via `sweepExhaustedAiItems`: each built-in worker cycle, each external `claim`, and `getAiWorkerStatus` at most every 30 s)
-  marks it `failed` / `permanent` with `ai_error='AI อ่านไม่สำเร็จครบ N ครั้ง'`. Retry-failed / reread / manual category still work (they reset the counter).
+  marks it `failed` / `permanent` with `ai_error='AI อ่านไม่สำเร็จครบ N ครั้ง'`. Retry-failed / reread still work (they reset the counter). The same sweep also closes a `failed` row that used all attempts but still carries `ai_next_retry_at` (last failure was transient): `ai_error_kind='permanent'`, `ai_next_retry_at=NULL`, original `ai_error` kept — nothing would ever pick it up again.
+  **Unreadable image = human decides (2026-12-11, Production #8437).** A `failed` row with no `ai_next_retry_at` is dead: the admin UI (`aiDead()` in `public/index.html`) labels it **AI อ่านไม่ได้** (never "กำลังรอลองใหม่") and offers **จัดเป็นอื่น ๆ** (one click, `record_learning:false`) and **ให้ AI อ่านใหม่** (requeue that id only). When a human sets the category of any `failed` row, `updateItemMetadata` sets `ai_status='done'` (keeps `ai_error` as history) so the image stops counting as round work; `pending`/`processing`/`paused` rows are left for the AI, which keeps the human category.
   Resuming a paused queue (`POST ai/pause` with `paused:false`) also resets `ai_attempt_count` to 0, like requeue.
 - Transfer-slip AI results keep `payer_account_name`, `payer_bank`, and `payer_account_masked`
   inside `ai_result_json`. The account value is always masked; a full number read from an image is
@@ -905,6 +906,7 @@ enabled on Railway's non-loopback host.
   `ค้าง`** — so `other` (AI junk) and duplicates are deliberately excluded from work counts.
   Keep both sides in sync if you change either counting rule (see `listDays` in `db.js`).
   Images with `ai_status` pending/processing/failed belong in **รอ AI อ่าน**, never **อื่น ๆ**.
+  Dead failures (no retry scheduled) stay in that bucket but are labelled **AI อ่านไม่ได้** with manual actions; the tab reads **AI อ่านไม่ได้** when every row in it is dead.
   Chat days loaded with the inline previous/next controls are persisted in `S.contexts`; background
   queue refreshes must preserve that expanded date range and scroll position instead of rebuilding
   the timeline from only the selected document's business date.
