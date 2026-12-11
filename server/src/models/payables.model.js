@@ -257,7 +257,7 @@ export async function runnerClaim(db, { now = new Date() } = {}) {
   const prompt = `${BILL_OCR_SYSTEM_PROMPT.trim()}\n\nอ่านบิลทั้งหมด ${pages.length} หน้า และส่งคืนเฉพาะ JSON ตามโครงสร้างที่กำหนด`
     + `\ndelivery_date (ใช้อ้างอิงปีเท่านั้น): ${today}\nร้านตามที่ผู้ใช้เลือก: ${row.supplier_name}`;
   return { task: {
-    bill_id: Number(row.id), claim, supplier_name: row.supplier_name, prompt, schema: BILL_OCR_JSON_SCHEMA,
+    bill_id: Number(row.id), claim, supplier_name: row.supplier_name, prompt, schema: BILL_OCR_JSON_SCHEMA.schema,
     pages: pages.map(page => ({ page_no: Number(page.page_no), path: `/api/payables/runner/bills/${Number(row.id)}/pages/${Number(page.page_no)}`,
       file_extension: page.mime_type === 'image/png' ? '.png' : page.mime_type === 'image/webp' ? '.webp' : '.jpg' })),
   } };

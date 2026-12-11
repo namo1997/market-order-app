@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AgentUnavailableError, extractJsonObject, imageInstruction, pageFiles, parseArgs, processTask, settingsFrom, toAnyOfSchema } from '../scripts/payables-ai-runner.mjs';
 
 // ตัวอ่านบน iMac (เจ้าของ 11 ธ.ค. 69 "ให้ใช้ของเครื่อง imac แบบรายเดือน"): ทดสอบโดยไม่เรียก AI จริง
@@ -17,7 +18,7 @@ test('payables runner: settings default to Production and Claude every 60 s; sch
 
 test('payables runner: downloads every page, sends the answer, and cleans the folder; an unavailable agent releases the bill', async () => {
   // ที่เก็บชั่วคราวอยู่ในโฟลเดอร์โปรเจกต์ (บน SSD ตอนรัน fastcheck) ไม่ใช่ temp ของเครื่อง
-  const base = new URL('../.test-tmp/', import.meta.url).pathname;
+  const base = fileURLToPath(new URL('../.test-tmp/', import.meta.url));
   await fs.mkdir(base, { recursive: true });
   const workDir = await fs.mkdtemp(path.join(base, 'payables-runner-'));
   const calls = []; const logs = [];
