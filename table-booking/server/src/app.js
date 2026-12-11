@@ -7,6 +7,7 @@ import {
 } from './domain/booking.js';
 import { DEFAULT_BRANCH_SETTINGS, normalizeTableNo } from './domain/layout.js';
 import { openTablesForBranch, reconcileDay } from './domain/pos.js';
+import { expandMapLink, parseMapLocation, MAX_UPLOAD_BYTES, MAX_VENUE_PHOTOS, PICTURE_SLOTS, mediaIdOf, pictureUrls, resolvePictures, sniffImage, validateInfoPatch } from './domain/branchInfo.js';
 import { bangkokParts, isDateString, thaiDateLabel, toMinutes } from './time.js';
 import { createAttemptLimiter, createRateLimiter, hashPin, isValidPinFormat, verifyPin } from './auth.js';
 
@@ -20,7 +21,7 @@ const intIn = (value, min, max) => {
   return Number.isInteger(n) && n >= min && n <= max ? n : null;
 };
 
-export const createApp = ({ store, pos, tokens, clock = () => new Date(), clientDist = null, log = console, limits = {} }) => {
+export const createApp = ({ store, pos, tokens, clock = () => new Date(), clientDist = null, log = console, limits = {}, resolveMapLink = null }) => {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -117,6 +118,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
       const hasPin = Number.isFinite(info.lat) && Number.isFinite(info.lng);
       return {
         code: b.code, name: b.name, fullName: b.fullName, phone: b.phone, image: b.image, onlineEnabled: s.onlineEnabled, maxParty: s.maxParty,
+        pictures: pictureUrls(b),
         info: {
           address: info.address || '', hours: info.hours || [], kitchenClose: info.kitchenClose || '', features: info.features || [], photos: info.photos || [],
           lat: hasPin ? info.lat : null, lng: hasPin ? info.lng : null,
@@ -147,7 +149,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
   }));
 
   app.post('/api/public/bookings', wrap(async (req, res) => {
-    if (!bookingLimiter(req.ip, clock().getTime())) throw new BookingError('rate', 'ลองใหม่อีกครั้งในอีกสักครู่', 429);
+    if (!bookingLimiter(req.ip, clock().getTime())) throw new BookingError('rate', 'ขออภัย กรุณาลองใหม่อีกครั้งในอีกสักครู่', 429);
     const ctx = await branchCtx(req.body?.branch);
     const input = validateBookingInput(req.body || {}, ctx.settings);
     const now = clock();
@@ -162,7 +164,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
         if (err.code !== 'code_clash' && err.code !== 'ER_DUP_ENTRY') throw err;
       }
     }
-    if (!created) throw new BookingError('retry', 'ลองใหม่อีกครั้ง', 503);
+    if (!created) throw new BookingError('retry', 'ขออภัย กรุณาลองใหม่อีกครั้ง', 503);
     res.status(201).json({ booking: publicBookingView(created, ctx.branch), token: created.cancelToken });
   }));
 
@@ -182,7 +184,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
   app.post('/api/public/bookings/:code/cancel', wrap(async (req, res) => {
     const booking = await ownBooking(req);
     const updated = await store.updateBooking(booking.id, { status: 'cancelled' }, (row) => {
-      if (row.status !== 'booked') throw new BookingError('locked', 'ยกเลิกไม่ได้แล้ว', 409);
+      if (row.status !== 'booked') throw new BookingError('locked', 'ขออภัย การจองนี้ยกเลิกไม่ได้แล้ว', 409);
     });
     const branch = await store.getBranch(booking.branch);
     res.json({ booking: publicBookingView(updated, branch) });
@@ -301,7 +303,13 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     const out = [];
     for (const b of branches) {
       const ctx = await branchCtx(b.code);
-      out.push({ code: b.code, name: b.name, phone: b.phone, settings: ctx.settings, slots: ctx.slots, closures: ctx.closures, hasStaffPin: Boolean(b.staffPinHash) });
+      const info = b.info || {};
+      const refs = resolvePictures(b);
+      out.push({
+        code: b.code, name: b.name, fullName: b.fullName, phone: b.phone, settings: ctx.settings, slots: ctx.slots, closures: ctx.closures, hasStaffPin: Boolean(b.staffPinHash),
+        info: { address: info.address || '', hours: info.hours || [], kitchenClose: info.kitchenClose || '', features: info.features || [], lat: info.lat ?? null, lng: info.lng ?? null },
+        pictures: { ...pictureUrls(b), uploaded: { hero: mediaIdOf(refs.hero) !== null, ticket: mediaIdOf(refs.ticket) !== null, logo: mediaIdOf(refs.logo) !== null } }
+      });
     }
     res.json(out);
   }));
@@ -354,10 +362,72 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     res.json({ ok: true });
   }));
 
+  app.patch('/api/admin/branches/:code/info', requireAdmin, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    const body = { ...(req.body || {}) };
+    if ('map' in body && !parseMapLocation(body.map)) {
+      const loc = await (resolveMapLink || expandMapLink)(body.map).catch(() => null);
+      if (loc) body.map = `${loc.lat},${loc.lng}`;
+    }
+    const patch = validateInfoPatch(body, ctx.branch.info);
+    await store.updateBranchInfo(ctx.branch.code, patch);
+    res.json({ ok: true });
+  }));
+
+  // Pictures: raw image body (the settings page resizes to WebP first).
+  const imageBody = express.raw({ type: ['image/*', 'application/octet-stream'], limit: MAX_UPLOAD_BYTES });
+  app.post('/api/admin/branches/:code/pictures/:slot', requireAdmin, imageBody, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    const slot = req.params.slot;
+    if (!PICTURE_SLOTS.includes(slot)) throw new BookingError('invalid', 'ตำแหน่งรูปไม่ถูกต้อง');
+    const mime = sniffImage(req.body);
+    if (!mime) throw new BookingError('invalid', 'ไฟล์นี้ไม่ใช่รูปภาพ (รองรับ JPG, PNG, WebP)');
+    const refs = resolvePictures(ctx.branch);
+    if (slot === 'venue' && refs.venue.length >= MAX_VENUE_PHOTOS) throw new BookingError('invalid', `รูปบรรยากาศได้ไม่เกิน ${MAX_VENUE_PHOTOS} รูป`);
+    const { id } = await store.addMedia(ctx.branch.code, mime, req.body);
+    const next = { ...refs };
+    if (slot === 'venue') next.venue = [...refs.venue, `media:${id}`];
+    else next[slot] = `media:${id}`;
+    await store.updateBranchInfo(ctx.branch.code, { info: { ...(ctx.branch.info || {}), pictures: next } });
+    if (slot !== 'venue' && mediaIdOf(refs[slot]) !== null) await store.deleteMedia(mediaIdOf(refs[slot]));
+    res.status(201).json({ url: `/media/${id}` });
+  }));
+
+  // Remove a venue photo by position, or put hero/ticket/logo back to the built-in picture.
+  app.delete('/api/admin/branches/:code/pictures/:slot/:index?', requireAdmin, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    const slot = req.params.slot;
+    const refs = resolvePictures(ctx.branch);
+    const pictures = { ...(ctx.branch.info?.pictures || {}) };
+    let removed;
+    if (slot === 'venue') {
+      const i = intIn(req.params.index, 0, refs.venue.length - 1);
+      if (i === null) throw new BookingError('not_found', 'ไม่พบรูปนี้', 404);
+      removed = refs.venue[i];
+      pictures.venue = refs.venue.filter((_, j) => j !== i);
+    } else if (['hero', 'ticket', 'logo'].includes(slot)) {
+      removed = refs[slot];
+      delete pictures[slot]; // falls back to the built-in picture
+    } else {
+      throw new BookingError('invalid', 'ตำแหน่งรูปไม่ถูกต้อง');
+    }
+    await store.updateBranchInfo(ctx.branch.code, { info: { ...(ctx.branch.info || {}), pictures } });
+    if (mediaIdOf(removed) !== null) await store.deleteMedia(mediaIdOf(removed));
+    res.json({ ok: true });
+  }));
+
+  app.get('/media/:id', wrap(async (req, res) => {
+    const id = intIn(req.params.id, 1, Number.MAX_SAFE_INTEGER);
+    const media = id && await store.getMedia(id);
+    if (!media) return res.status(404).end();
+    res.set({ 'Content-Type': media.mime, 'Cache-Control': 'public, max-age=31536000, immutable' });
+    return res.send(media.data);
+  }));
+
   // ---------- Client ----------
   if (clientDist) {
     app.use(express.static(clientDist, { index: false, maxAge: '1h' }));
-    app.get(/^\/(?!api\/|health$).*/, (req, res) => res.sendFile(path.join(clientDist, 'index.html')));
+    app.get(/^\/(?!api\/|media\/|health$).*/, (req, res) => res.sendFile(path.join(clientDist, 'index.html')));
   }
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'ไม่พบ', code: 'not_found' }));
@@ -370,7 +440,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง', code: 'bad_json' });
     if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
     log.error?.(err);
-    return res.status(500).json({ error: 'ระบบขัดข้อง ลองใหม่อีกครั้ง', code: 'server' });
+    return res.status(500).json({ error: 'ขออภัย ระบบขัดข้อง กรุณาลองใหม่อีกครั้ง', code: 'server' });
   });
 
   return app;

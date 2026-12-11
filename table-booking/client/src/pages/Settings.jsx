@@ -3,6 +3,7 @@ import { api, session } from '../api.js';
 import { useToast } from '../hooks.js';
 import { navigate } from '../router.js';
 import { PinLogin } from './Staff.jsx';
+import { PictureSettings, ShopInfoSettings } from './ShopSettings.jsx';
 import { Back, Close, Minus, Plus } from '../components/Icons.jsx';
 
 const NO_SHOW = [{ v: 15, t: '15 น.' }, { v: 30, t: '30 น.' }, { v: 60, t: '1 ชม.' }, { v: 0, t: 'ปิด' }];
@@ -108,6 +109,9 @@ export default function Settings() {
             <input type="date" value={newClosure} onChange={(e) => setNewClosure(e.target.value)} aria-label="วันที่ปิดรับจอง" />
             <button type="button" className="chip" disabled={!newClosure} onClick={() => { save(() => api('POST', `/api/admin/branches/${code}/closures`, { date: newClosure })); setNewClosure(''); }}>+ ปิดวันนี้</button>
           </div>
+
+          <PictureSettings b={b} code={code} reload={load} showToast={showToast} />
+          <ShopInfoSettings b={b} code={code} save={save} />
 
           <div className="sec-h">PIN พนักงาน {b.name} <small>{b.hasStaffPin ? 'ตั้งแล้ว' : 'ยังไม่ตั้ง'}</small></div>
           <div className="add-row">

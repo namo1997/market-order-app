@@ -31,7 +31,7 @@ export const hoursText = (info, iso) => {
   if (!info?.hours?.length || !iso) return '';
   const wd = d0(iso).getUTCDay();
   const h = info.hours.find((x) => x.days.includes(wd));
-  if (!h) return 'วันนี้ร้านปิด';
+  if (!h) return 'วันนี้ร้านหยุด';
   return `เปิด ${h.open}–${h.close} น.${info.kitchenClose ? ` · ครัวปิด ${info.kitchenClose} น.` : ''}`;
 };
 
@@ -43,9 +43,9 @@ function BranchInfo({ branch, date }) {
   return (
     <section className="info" aria-label="ข้อมูลร้าน">
       <h2>{branch.fullName}</h2>
-      {info.photos.length > 0 && (
+      {branch.pictures?.venue?.length > 0 && (
         <div className="venue">
-          {info.photos.map((p) => <img key={p} src={`/img/${p}.webp`} alt="บรรยากาศร้าน" loading="lazy" />)}
+          {branch.pictures.venue.map((src) => <img key={src} src={src} alt="บรรยากาศร้าน" loading="lazy" />)}
         </div>
       )}
       <ul className="facts">
@@ -121,9 +121,9 @@ export default function Book() {
   const digits = phone.replace(/\D/g, '');
   const dateIdx = dates.findIndex((d) => d.date === date);
 
-  let hint = 'เลือกเวลาก่อน';
-  if (time && !name.trim()) hint = 'ใส่ชื่อก่อน';
-  else if (time && digits.length < 9) hint = 'ใส่เบอร์โทรก่อน';
+  let hint = 'กรุณาเลือกเวลา';
+  if (time && !name.trim()) hint = 'กรุณากรอกชื่อ';
+  else if (time && digits.length < 9) hint = 'กรุณากรอกเบอร์โทรศัพท์';
   const ready = Boolean(time && name.trim() && digits.length >= 9 && !busy);
 
   const pickBranch = (code) => { setBranch(code); setDate(''); setTime(''); setMoreDates(false); setMessage(''); };
@@ -164,16 +164,16 @@ export default function Book() {
       <main className="screen big done-screen">
         <div className="done">
           <div className="check"><Check size={30} /></div>
-          <h1>จองเรียบร้อย</h1>
-          <p className="lead">แสดงหน้านี้ที่ร้านได้เลย</p>
+          <h1>จองเรียบร้อยแล้ว</h1>
+          <p className="lead">ขอบคุณที่จองกับเรา กรุณาแสดงหน้านี้ที่ร้าน</p>
           <div className="ticket">
             <div className="photo">
-              <img src={`/img/${(br?.image || 'kk').toLowerCase()}-ticket.webp`} alt="" />
-              <img className="ticket-logo" src={`/img/logo-${(br?.image || 'kk').toLowerCase()}.webp`} alt="โลโก้ SOLAO" />
+              <img src={br?.pictures?.ticket} alt="" />
+              <img className="ticket-logo" src={br?.pictures?.logo} alt="โลโก้ SOLAO" />
             </div>
             <div className="t-body">
               <div className="t-when">{fullDate(b.date)}</div>
-              <div className="t-time">เวลา {b.time} น. · {b.party} คน</div>
+              <div className="t-time">เวลา {b.time} น. · {b.party} ท่าน</div>
               <div className="t-where">{br?.fullName || b.branch?.name}</div>
               <div className="tear" />
               <div className="t-code">รหัสจอง <b className="code">{b.code}</b></div>
@@ -197,9 +197,9 @@ export default function Book() {
       <div className="book-media">
         <div className="hero">
           {branches.map((b) => (
-            <img key={b.code} src={`/img/${(b.image || 'kk').toLowerCase()}-hero.webp`} alt={b.fullName} style={{ opacity: b.code === branch ? 1 : 0 }} />
+            <img key={b.code} src={b.pictures?.hero} alt={b.fullName} style={{ opacity: b.code === branch ? 1 : 0 }} />
           ))}
-          {current && <img className="brand-logo" src={`/img/logo-${(current.image || 'kk').toLowerCase()}.webp`} alt={`โลโก้ ${current.fullName}`} />}
+          {current && <img className="brand-logo" src={current.pictures?.logo} alt={`โลโก้ ${current.fullName}`} />}
           {current && <a className="call-pill" href={tel(current.phone)}><Phone size={20} /> โทรจอง</a>}
         </div>
       </div>
@@ -211,7 +211,7 @@ export default function Book() {
 
         {!locked && branches.length > 1 && (
           <div className="q">
-            <h2>สาขาไหน</h2>
+            <h2>เลือกสาขา</h2>
             <div className="choice2">
               {branches.map((b) => <button key={b.code} type="button" className="choice" aria-pressed={b.code === branch} onClick={() => pickBranch(b.code)}>{b.name}</button>)}
             </div>
@@ -219,18 +219,18 @@ export default function Book() {
         )}
 
         {offline ? (
-          <div className="note">สาขานี้ปิดรับจองออนไลน์ โทรจองได้ที่ <a href={tel(current?.phone)}>{current?.phone}</a></div>
+          <div className="note">ขออภัย สาขานี้ปิดรับจองออนไลน์ กรุณาโทรจองที่ <a href={tel(current?.phone)}>{current?.phone}</a></div>
         ) : (
           <>
             <div className="q">
-              <h2>วันไหน</h2>
+              <h2>เลือกวันที่</h2>
               <div className="choice3">
                 {dates.slice(0, 2).map((d, i) => {
                   const disabled = (i === 0 && avail && !avail.todayOpen) || d.closed;
                   return (
                     <button key={d.date} type="button" className="choice" disabled={disabled} aria-pressed={d.date === date} onClick={() => { pickDate(d.date); setMoreDates(false); }}>
                       <b>{i === 0 ? 'วันนี้' : 'พรุ่งนี้'}</b>
-                      <small>{disabled ? (d.closed ? 'ปิดรับจอง' : 'เต็ม/เลยเวลา') : shortDate(d.date)}</small>
+                      <small>{disabled ? (d.closed ? 'ปิดรับจอง' : 'เต็มแล้ว') : shortDate(d.date)}</small>
                     </button>
                   );
                 })}
@@ -252,9 +252,9 @@ export default function Book() {
             </div>
 
             <div className="q">
-              <h2>กี่โมง</h2>
+              <h2>เลือกเวลา</h2>
               {avail && open.length === 0 ? (
-                <p className="note" style={{ margin: 0 }}>วันนี้ไม่มีโต๊ะว่างแล้ว ลองวันอื่น หรือ <a href={tel(current?.phone)}>โทรถามร้าน</a></p>
+                <p className="note" style={{ margin: 0 }}>ขออภัย วันนี้โต๊ะเต็มแล้ว กรุณาเลือกวันอื่น หรือ <a href={tel(current?.phone)}>โทรสอบถามร้าน</a></p>
               ) : (
                 <div className="choice3">
                   {open.map((s) => (
@@ -267,14 +267,14 @@ export default function Book() {
             </div>
 
             <div className="q q-row">
-              <h2>กี่คน</h2>
+              <h2>จำนวนท่าน</h2>
               <div className="stepper">
-                <button type="button" className="round" aria-label="ลดจำนวนคน" disabled={party <= 1} onClick={() => setParty((p) => Math.max(1, p - 1))}><Minus size={22} /></button>
+                <button type="button" className="round" aria-label="ลดจำนวนท่าน" disabled={party <= 1} onClick={() => setParty((p) => Math.max(1, p - 1))}><Minus size={22} /></button>
                 <output aria-live="polite">{party}</output>
-                <button type="button" className="round solid" aria-label="เพิ่มจำนวนคน" disabled={party >= maxParty} onClick={() => setParty((p) => Math.min(maxParty, p + 1))}><Plus size={22} /></button>
+                <button type="button" className="round solid" aria-label="เพิ่มจำนวนท่าน" disabled={party >= maxParty} onClick={() => setParty((p) => Math.min(maxParty, p + 1))}><Plus size={22} /></button>
               </div>
             </div>
-            {party >= maxParty && <p className="hint-line">มากกว่า {maxParty} คน <a href={tel(current?.phone)}>โทรจองกับร้าน</a></p>}
+            {party >= maxParty && <p className="hint-line">มากกว่า {maxParty} ท่าน กรุณา<a href={tel(current?.phone)}>โทรจองกับร้าน</a></p>}
 
             <div className="q">
               <label className="field">ชื่อผู้จอง
@@ -283,7 +283,7 @@ export default function Book() {
               </label>
             </div>
             <div className="q">
-              <label className="field">เบอร์โทร
+              <label className="field">เบอร์โทรศัพท์
                 <input type="tel" inputMode="numeric" autoComplete="tel" value={phone} maxLength={12}
                   onChange={(e) => setPhone(formatPhoneInput(e.target.value))} enterKeyHint="done" onKeyDown={(e) => e.key === 'Enter' && submit()} />
                 {errors.phone && <span className="err">{errors.phone}</span>}
@@ -297,8 +297,8 @@ export default function Book() {
 
       {!offline && (
         <div className="dock">
-          {time && <p className="dock-sum">{dateIdx >= 0 ? `${dayName(date)} ${shortDate(date).replace(/^\S+ /, '')}` : ''} · {time} น. · {party} คน</p>}
-          <button type="button" className="btn big-btn" disabled={!ready} onClick={submit}>{busy ? 'กำลังจอง…' : ready ? 'ยืนยันจอง' : hint}</button>
+          {time && <p className="dock-sum">{dateIdx >= 0 ? `${dayName(date)} ${shortDate(date).replace(/^\S+ /, '')}` : ''} · {time} น. · {party} ท่าน</p>}
+          <button type="button" className="btn big-btn" disabled={!ready} onClick={submit}>{busy ? 'กำลังจอง…' : ready ? 'ยืนยันการจอง' : hint}</button>
         </div>
       )}
       </div>

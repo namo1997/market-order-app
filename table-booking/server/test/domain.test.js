@@ -108,3 +108,24 @@ test('reconcile: POS arrival window, no-show, suggestions', () => {
   const otherDay = reconcileDay({ now: NOW, date: '2026-12-11', bookings, openTables, settings: S });
   assert.equal(otherDay.changes.length, 0);
 });
+
+import { expandMapLink, parseMapLocation, sniffImage } from '../src/domain/branchInfo.js';
+
+test('map links and image sniffing', () => {
+  assert.deepEqual(parseMapLocation('18.766902, 98.9494076'), { lat: 18.766902, lng: 98.9494076 });
+  assert.deepEqual(parseMapLocation('https://www.google.com/maps/@18.76,98.94,15z'), { lat: 18.76, lng: 98.94 });
+  assert.deepEqual(parseMapLocation('https://maps.google.com/?q=18.761113,99.0600312'), { lat: 18.761113, lng: 99.0600312 });
+  assert.equal(parseMapLocation('https://maps.app.goo.gl/abc'), null);
+  assert.equal(parseMapLocation('200,10'), null);
+  assert.equal(sniffImage(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])), 'image/jpeg');
+  assert.equal(sniffImage(Buffer.from('<html><body>hello</body></html>')), null);
+});
+
+test('short map links follow redirects only to Google', async () => {
+  const hops = { 'https://maps.app.goo.gl/abc': 'https://www.google.com/maps/place/x/@18.7669,98.9494,17z', 'https://maps.app.goo.gl/evil': 'https://evil.example/@1,2,3z' };
+  const fake = async (url) => ({ headers: { get: () => hops[url] || null } });
+  assert.deepEqual(await expandMapLink('https://maps.app.goo.gl/abc', fake), { lat: 18.7669, lng: 98.9494 });
+  assert.equal(await expandMapLink('https://maps.app.goo.gl/evil', fake), null);
+  assert.equal(await expandMapLink('http://maps.app.goo.gl/abc', fake), null);
+  assert.equal(await expandMapLink('https://example.com/@1,2,3z', fake), null);
+});

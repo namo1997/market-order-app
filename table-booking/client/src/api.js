@@ -34,3 +34,17 @@ export const api = async (method, url, body) => {
   }
   return data;
 };
+
+// Upload one image (already resized) as the raw request body.
+export const uploadImage = async (url, blob) => {
+  const s = session.get();
+  let res;
+  try {
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': blob.type || 'image/webp', ...(s?.token ? { Authorization: `Bearer ${s.token}` } : {}) }, body: blob });
+  } catch {
+    throw new ApiError(0, { error: 'ต่ออินเทอร์เน็ตไม่ได้', code: 'offline' });
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data || { error: res.status === 413 ? 'ไฟล์ใหญ่เกินไป' : 'อัปโหลดไม่สำเร็จ' });
+  return data;
+};

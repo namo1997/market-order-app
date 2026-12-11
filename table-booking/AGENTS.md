@@ -13,7 +13,7 @@
 | POS | `server/src/domain/pos.js` (มาแล้วเอง/ไม่มา/แนะนำโต๊ะ), `server/src/pos/clickhousePos.js` (อ่าน `dedeorderonline.tableinfo`) |
 | ผังโต๊ะ/โซน | `server/src/domain/layout.js` (เลขโต๊ะจริงจาก POS 30 วัน, โซน POS → สาขา) |
 | ฐานข้อมูล | `server/src/schema.sql` (MySQL), `store/mysqlStore.js` (Production), `store/memoryStore.js` (เทสต์/พรีวิวเท่านั้น) |
-| หน้าเว็บ (React/Vite) | `client/src/pages/Book.jsx` ลูกค้า `/` (`?b=kk` / `?b=sk` ซ่อนตัวเลือกสาขา; ออกแบบสำหรับผู้สูงอายุ: ตัวอักษร ≥16px ปุ่ม ≥48px ห้ามลด), `Staff.jsx` คิวจอง `/staff`, `Settings.jsx` ตั้งค่า `/staff/settings` |
+| หน้าเว็บ (React/Vite) | `client/src/pages/Book.jsx` ลูกค้า `/` (`?b=kk` / `?b=sk` ซ่อนตัวเลือกสาขา; ออกแบบสำหรับผู้สูงอายุ: ตัวอักษร ≥16px ปุ่ม ≥48px ห้ามลด), `Staff.jsx` คิวจอง `/staff`, `Settings.jsx` ตั้งค่า `/staff/settings` (+ `ShopSettings.jsx` รูปภาพร้าน/ข้อมูลร้าน/เวลาเปิด/จุดเด่น/ตำแหน่งแผนที่) |
 | รูปอาหาร | `client/public/img/*` มาจากเพจ Facebook ของร้านเอง (โพสต์ ต.ค.–พ.ย. 2569) ครอปตัดตัวหนังสือออก; ต้นฉบับบน SSD `SOLAO/market-order/tmp/table-booking-mockup/photos/raw` |
 
 ## ดีไซน์ (ปรับ 10 ธ.ค. 2569 ตามคำสั่งเจ้าของ)
@@ -25,7 +25,7 @@
 
 ## ตาราง (MySQL)
 
-`tb_branches` (KK คันคลอง, SK บ้านเจ๊ สาขาต้นเปา สันกำแพง; settings JSON, info JSON = ที่อยู่/เวลาเปิด/พิกัด/รูปบรรยากาศ, ผังโต๊ะ, โซน POS, PIN พนักงานแบบ hash) · `tb_slots` (รอบเวลา + ที่นั่ง) · `tb_closures` (วันปิดรับ) · `tb_bookings` (status `booked/arrived/no_show/cancelled`, `arrived_via` `staff/pos/auto`) · `tb_app_settings` (`admin_pin_hash`)
+`tb_branches` (KK คันคลอง, SK บ้านเจ๊ สาขาต้นเปา สันกำแพง; settings JSON, info JSON = ที่อยู่/เวลาเปิด/พิกัด/รูปบรรยากาศ, ผังโต๊ะ, โซน POS, PIN พนักงานแบบ hash) · `tb_slots` (รอบเวลา + ที่นั่ง) · `tb_closures` (วันปิดรับ) · `tb_bookings` (status `booked/arrived/no_show/cancelled`, `arrived_via` `staff/pos/auto`) · `tb_media` (รูปที่เจ้าของอัปโหลด เก็บในฐาน MEDIUMBLOB, เสิร์ฟ `/media/<id>` แคชถาวร; `info.pictures` เก็บ `img:<ชื่อไฟล์ใน public/img>` หรือ `media:<id>`) · `tb_app_settings` (`admin_pin_hash`)
 
 ทุก write ที่กระทบที่นั่งล็อกแถวสาขา (`SELECT … FOR UPDATE`) ก่อนนับที่นั่ง จองชนพร้อมกันจึงไม่เกินความจุ
 
@@ -78,3 +78,13 @@ ssd-workspace.mjs run --project market-order-system --source <worktree> -- bash 
 4. `railway up --ci -p a7a9dbdd-f560-476f-98f4-119330c90e57 -e production -s table-booking -m "<สรุป> <short sha>"` จากโฟลเดอร์ `table-booking/` ของ worktree สะอาดที่ตรง commit บน GitHub (Dockerfile + railway.json, healthcheck `/health`)
 5. ตรวจหลังปล่อย: `/health` = `store:mysql`, `pos:clickhouse`; เปิด `/?b=kk` `/?b=sk` จองทดสอบ 1 รายการแล้วยกเลิก; ล็อกอิน `/staff`; ดูว่าโต๊ะ POS ขึ้นช่วงร้านเปิด
 6. สร้าง branch `booking/production-base` ที่ commit ที่ปล่อยจริง + push; บันทึก deployment id ใน CHANGELOG; ปล่อยกุญแจ
+
+## คำในหน้าลูกค้า (เจ้าของสั่ง 11 ธ.ค. 69: ให้สุภาพ)
+
+หัวข้อ: เลือกสาขา / เลือกวันที่ / เลือกเวลา / จำนวนท่าน / ชื่อผู้จอง / เบอร์โทรศัพท์. ปุ่มที่ยังกดไม่ได้บอกสิ่งที่ขาดแบบ "กรุณา…" ปุ่มพร้อมคือ "ยืนยันการจอง". ข้อความผิดพลาดถึงลูกค้าขึ้นต้น "ขออภัย" และใช้ "ท่าน" ไม่ใช้ "คน". ข้อความใหม่ทุกจุดให้ใช้น้ำเสียงเดียวกัน.
+
+## รูปภาพและข้อมูลร้าน (ตั้งค่าเอง ไม่ต้องแก้โค้ด)
+
+- รูปหน้าจอง / รูปบนใบจอง / โลโก้ / รูปบรรยากาศ (สูงสุด 8) อัปโหลดจากมือถือในหน้าตั้งค่า. หน้าเว็บย่อเป็น WebP ก่อนส่ง (โลโก้ตัดสี่เหลี่ยม 512px, รูปอื่นด้านยาว ≤1600px); เซิร์ฟเวอร์รับเฉพาะ JPEG/PNG/WebP ที่ตรวจจาก byte จริง ≤4 MB.
+- "ใช้รูปเดิม" ลบรูปที่อัปโหลดแล้วกลับไปใช้ไฟล์ใน `client/public/img`.
+- ตำแหน่งแผนที่: วางลิงก์ Google Maps (รวมลิงก์แชร์ `maps.app.goo.gl` ที่เซิร์ฟเวอร์ตามไปหาพิกัด เฉพาะโดเมน Google) หรือพิมพ์ `lat,lng`.

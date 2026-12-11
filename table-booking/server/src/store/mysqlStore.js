@@ -125,6 +125,24 @@ export const createMysqlStore = (dbConfig) => {
         return branchRow(after[0]);
       });
     },
+    async updateBranchInfo(code, { fullName, phone, info }) {
+      const sets = [];
+      const values = [];
+      if (fullName !== undefined) { sets.push('full_name = ?'); values.push(fullName); }
+      if (phone !== undefined) { sets.push('phone = ?'); values.push(phone); }
+      if (info !== undefined) { sets.push('info = ?'); values.push(JSON.stringify(info)); }
+      if (sets.length) await pool.query(`UPDATE tb_branches SET ${sets.join(', ')} WHERE code = ?`, [...values, code]);
+      return this.getBranch(code);
+    },
+    async addMedia(code, mime, data) {
+      const [res] = await pool.query('INSERT INTO tb_media (branch_code, mime, bytes, data, created_at) VALUES (?, ?, ?, ?, ?)', [code, mime, data.length, data, new Date().toISOString()]);
+      return { id: Number(res.insertId) };
+    },
+    async getMedia(id) {
+      const [rows] = await pool.query('SELECT branch_code, mime, data FROM tb_media WHERE id = ?', [id]);
+      return rows[0] ? { mime: rows[0].mime, data: rows[0].data, branch: rows[0].branch_code } : null;
+    },
+    async deleteMedia(id) { await pool.query('DELETE FROM tb_media WHERE id = ?', [id]); },
     async setStaffPinHash(code, hash) {
       await pool.query('UPDATE tb_branches SET staff_pin_hash = ? WHERE code = ?', [hash, code]);
     },

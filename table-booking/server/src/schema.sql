@@ -57,6 +57,19 @@ CREATE TABLE IF NOT EXISTS tb_bookings (
   CONSTRAINT fk_booking_branch FOREIGN KEY (branch_code) REFERENCES tb_branches(code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Pictures the owner uploads on the settings page (hero, ticket, logo, venue photos).
+-- Ids are never reused, so /media/<id> can be cached forever.
+CREATE TABLE IF NOT EXISTS tb_media (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  branch_code VARCHAR(8) NOT NULL,
+  mime VARCHAR(40) NOT NULL,
+  bytes INT NOT NULL,
+  data MEDIUMBLOB NOT NULL,
+  created_at VARCHAR(32) NOT NULL,
+  KEY idx_media_branch (branch_code),
+  CONSTRAINT fk_media_branch FOREIGN KEY (branch_code) REFERENCES tb_branches(code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS tb_app_settings (
   k VARCHAR(40) NOT NULL PRIMARY KEY,
   v TEXT NOT NULL

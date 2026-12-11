@@ -5,7 +5,7 @@
 const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
 export const createMemoryStore = () => {
-  const state = { branches: new Map(), slots: new Map(), closures: new Map(), bookings: [], app: {}, nextId: 1 };
+  const state = { branches: new Map(), slots: new Map(), closures: new Map(), bookings: [], app: {}, media: new Map(), nextId: 1, nextMediaId: 1 };
   const queues = new Map();
 
   const locked = (key, fn) => {
@@ -39,6 +39,21 @@ export const createMemoryStore = () => {
       return clone(b);
     },
     async setStaffPinHash(code, hash) { branchOrThrow(code).staffPinHash = hash; },
+    async updateBranchInfo(code, { fullName, phone, info }) {
+      const b = branchOrThrow(code);
+      if (fullName !== undefined) b.fullName = fullName;
+      if (phone !== undefined) b.phone = phone;
+      if (info !== undefined) b.info = clone(info);
+      return clone(b);
+    },
+    async addMedia(code, mime, data) {
+      branchOrThrow(code);
+      const id = state.nextMediaId++;
+      state.media.set(id, { id, branch: code, mime, data: Buffer.from(data) });
+      return { id };
+    },
+    async getMedia(id) { const m = state.media.get(Number(id)); return m ? { mime: m.mime, data: m.data, branch: m.branch } : null; },
+    async deleteMedia(id) { state.media.delete(Number(id)); },
     async getAppSetting(key) { return state.app[key] ?? null; },
     async setAppSetting(key, value) { state.app[key] = value; },
     async getSlots(code) { return clone(state.slots.get(code) || []); },

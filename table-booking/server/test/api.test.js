@@ -29,7 +29,11 @@ const boot = async ({ posRows = [], bookingMax = 1000 } = {}) => {
     return { status: res.status, body: await res.json().catch(() => null) };
   };
   const login = async (branch, pin) => (await call('POST', '/api/auth/login', { branch, pin })).body.token;
-  return { store, pos, call, login, close: async () => { await new Promise((r) => server.close(r)); await dispose(); } };
+  const raw = async (method, url, body, token, type = 'image/webp') => {
+    const res = await fetch(base + url, { method, headers: { 'Content-Type': type, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body });
+    return { status: res.status, body: res.headers.get('content-type')?.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()), type: res.headers.get('content-type') };
+  };
+  return { store, pos, call, raw, base, login, close: async () => { await new Promise((r) => server.close(r)); await dispose(); } };
 };
 
 const guest = (over = {}) => ({ branch: 'KK', date: '2026-12-11', time: '18:00', party: 4, name: 'แอน', phone: '081-234-5567', ...over });
@@ -190,4 +194,75 @@ test('admin settings: validation, slots, closures, staff PIN', async (t) => {
   assert.equal((await s.call('PUT', '/api/admin/branches/SK/pin', { pin: '12' }, admin)).status, 400);
   await s.call('PUT', '/api/admin/branches/SK/pin', { pin: '5678' }, admin);
   assert.ok(await s.login('SK', '5678'));
+});
+
+const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([20, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(12, 7)]);
+
+test('admin shop info: edit details, hours, features, map link', async (t) => {
+  const s = await boot();
+  t.after(s.close);
+  const admin = await s.login('', '9999');
+  const staff = await s.login('KK', '1111');
+  assert.equal((await s.call('PATCH', '/api/admin/branches/KK/info', { address: 'x' }, staff)).status, 403);
+  assert.equal((await s.call('PATCH', '/api/admin/branches/KK/info', { phone: '12' }, admin)).status, 400);
+  assert.equal((await s.call('PATCH', '/api/admin/branches/KK/info', { hours: [{ days: [1, 2], open: '10:00', close: '20:00' }, { days: [2], open: '11:00', close: '21:00' }] }, admin)).status, 400);
+  assert.equal((await s.call('PATCH', '/api/admin/branches/KK/info', { map: 'ไม่ใช่ลิงก์' }, admin)).status, 400);
+  const ok = await s.call('PATCH', '/api/admin/branches/KK/info', {
+    fullName: '  โซลาว   คันคลอง ', phone: '0532701900', address: 'ที่อยู่ใหม่', kitchenClose: '20:30',
+    hours: [{ days: [5, 6, 0], open: '10:00', close: '22:00' }], features: ['ห้องแอร์', 'ห้องแอร์', 'ที่จอดรถ'],
+    map: 'https://www.google.com/maps/place/x/@18.7701,98.9502,17z/data=!3d18.7700!4d98.9500'
+  }, admin);
+  assert.equal(ok.status, 200);
+  const pub = (await s.call('GET', '/api/public/branches')).body.find((b) => b.code === 'KK');
+  assert.equal(pub.fullName, 'โซลาว คันคลอง');
+  assert.equal(pub.phone, '053-270-1900');
+  assert.equal(pub.info.address, 'ที่อยู่ใหม่');
+  assert.deepEqual(pub.info.hours, [{ days: [0, 5, 6], open: '10:00', close: '22:00' }]);
+  assert.deepEqual(pub.info.features, ['ห้องแอร์', 'ที่จอดรถ']);
+  assert.equal(pub.info.lat, 18.77);
+  assert.match(pub.info.directions, /18\.77,98\.95/);
+  // other info (photos list) is kept
+  assert.ok(pub.pictures.venue.length > 0);
+});
+
+test('admin pictures: upload, replace, serve, remove, reject non-images', async (t) => {
+  const s = await boot();
+  t.after(s.close);
+  const admin = await s.login('', '9999');
+  const before = (await s.call('GET', '/api/public/branches')).body.find((b) => b.code === 'SK');
+  assert.equal(before.pictures.hero, '/img/sk-hero.webp');
+  const venueCount = before.pictures.venue.length;
+
+  assert.equal((await s.raw('POST', '/api/admin/branches/SK/pictures/hero', WEBP)).status, 401);
+  assert.equal((await s.raw('POST', '/api/admin/branches/SK/pictures/hero', Buffer.from('<svg onload=alert(1)></svg>'), admin, 'image/svg+xml')).status, 400);
+  assert.equal((await s.raw('POST', '/api/admin/branches/SK/pictures/menu', WEBP, admin)).status, 400);
+
+  const up1 = await s.raw('POST', '/api/admin/branches/SK/pictures/hero', WEBP, admin);
+  assert.equal(up1.status, 201);
+  const served = await s.raw('GET', up1.body.url);
+  assert.equal(served.type, 'image/webp');
+  assert.ok(served.body.equals(WEBP));
+  const up2 = await s.raw('POST', '/api/admin/branches/SK/pictures/hero', WEBP, admin);
+  assert.equal((await s.raw('GET', up1.body.url)).status, 404, 'replaced picture is deleted');
+  let adminView = (await s.call('GET', '/api/admin/branches', undefined, admin)).body.find((b) => b.code === 'SK');
+  assert.equal(adminView.pictures.hero, up2.body.url);
+  assert.equal(adminView.pictures.uploaded.hero, true);
+
+  const v = await s.raw('POST', '/api/admin/branches/SK/pictures/venue', WEBP, admin);
+  let pub = (await s.call('GET', '/api/public/branches')).body.find((b) => b.code === 'SK');
+  assert.equal(pub.pictures.venue.length, venueCount + 1);
+  assert.equal(pub.pictures.venue.at(-1), v.body.url);
+  assert.equal(pub.pictures.hero, up2.body.url);
+
+  await s.call('DELETE', `/api/admin/branches/SK/pictures/venue/${venueCount}`, undefined, admin);
+  await s.call('DELETE', '/api/admin/branches/SK/pictures/venue/0', undefined, admin);
+  await s.call('DELETE', '/api/admin/branches/SK/pictures/hero', undefined, admin);
+  assert.equal((await s.raw('GET', v.body.url)).status, 404);
+  pub = (await s.call('GET', '/api/public/branches')).body.find((b) => b.code === 'SK');
+  assert.equal(pub.pictures.venue.length, venueCount - 1);
+  assert.equal(pub.pictures.hero, '/img/sk-hero.webp');
+  adminView = (await s.call('GET', '/api/admin/branches', undefined, admin)).body.find((b) => b.code === 'SK');
+  assert.equal(adminView.pictures.uploaded.hero, false);
+  // the other branch is untouched
+  assert.equal((await s.call('GET', '/api/public/branches')).body.find((b) => b.code === 'KK').pictures.hero, '/img/kk-hero.webp');
 });

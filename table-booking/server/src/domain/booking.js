@@ -76,11 +76,11 @@ export const validateBookingInput = (input, { maxParty }) => {
   const name = cleanName(input.name);
   const phone = normalizePhone(input.phone);
   const party = Number(input.party);
-  if (!name) errors.name = 'ใส่ชื่อ';
-  if (!isValidPhone(phone)) errors.phone = 'เบอร์โทรไม่ถูกต้อง';
-  if (!Number.isInteger(party) || party < 1 || party > maxParty) errors.party = `จำนวนคน 1–${maxParty}`;
-  if (!isDateString(input.date)) errors.date = 'วันที่ไม่ถูกต้อง';
-  if (!/^\d{2}:\d{2}$/.test(String(input.time || ''))) errors.time = 'เลือกเวลา';
+  if (!name) errors.name = 'กรุณากรอกชื่อ';
+  if (!isValidPhone(phone)) errors.phone = 'กรุณาตรวจเบอร์โทรศัพท์อีกครั้ง';
+  if (!Number.isInteger(party) || party < 1 || party > maxParty) errors.party = `จำนวน 1–${maxParty} ท่าน`;
+  if (!isDateString(input.date)) errors.date = 'กรุณาเลือกวันที่';
+  if (!/^\d{2}:\d{2}$/.test(String(input.time || ''))) errors.time = 'กรุณาเลือกเวลา';
   if (Object.keys(errors).length) {
     const err = new BookingError('invalid', Object.values(errors)[0]);
     err.fields = errors;
@@ -94,21 +94,21 @@ export const assertCanBook = ({ now, input, slots, bookings, settings, closures,
   const others = bookings.filter((b) => b.id !== excludeId);
   const slot = slotAvailability({ now, date: input.date, party: input.party, slots, bookings: others, settings, closures, forPublic })
     .find((s) => s.time === input.time);
-  if (!slot) throw new BookingError('no_slot', 'ไม่มีรอบเวลานี้');
+  if (!slot) throw new BookingError('no_slot', 'ขออภัย ไม่มีรอบเวลานี้');
   if (!slot.available) {
     const messages = {
-      offline: 'สาขานี้ปิดรับจองออนไลน์',
-      closed: 'วันนี้ปิดรับจอง',
-      out_of_range: 'จองล่วงหน้าเกินกำหนด',
-      past: 'เลยเวลาจองรอบนี้แล้ว',
-      full: 'รอบนี้เต็มแล้ว',
-      not_enough: `รอบนี้เหลือ ${slot.left} ที่`
+      offline: 'ขออภัย สาขานี้ปิดรับจองออนไลน์',
+      closed: 'ขออภัย วันนี้ปิดรับจอง',
+      out_of_range: 'ขออภัย วันที่เลือกเกินช่วงที่รับจอง',
+      past: 'ขออภัย รอบเวลานี้เลยเวลาจองแล้ว',
+      full: 'ขออภัย รอบนี้เต็มแล้ว',
+      not_enough: `ขออภัย รอบนี้เหลือ ${slot.left} ที่นั่ง`
     };
-    throw new BookingError(slot.reason, messages[slot.reason] || 'จองไม่ได้', 409);
+    throw new BookingError(slot.reason, messages[slot.reason] || 'ขออภัย ไม่สามารถจองได้', 409);
   }
   if (forPublic) {
     const dup = others.find((b) => b.date === input.date && b.phone === input.phone && ACTIVE_STATUSES.has(b.status));
-    if (dup) throw new BookingError('duplicate', `เบอร์นี้จองวันนี้แล้ว (${dup.time})`, 409);
+    if (dup) throw new BookingError('duplicate', `เบอร์นี้มีการจองในวันนี้แล้ว (เวลา ${dup.time} น.)`, 409);
   }
   return slot;
 };
