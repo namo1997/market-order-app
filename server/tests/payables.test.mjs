@@ -196,21 +196,21 @@ test('payables batch read: keeps the date the person gave, warns when the bill s
   const make = async date => { const b = await model.createBill(db, { actor, body: { supplier_key: 'sm:32', doc_date: date }, now: NOW }); photo(b.id); return b; };
 
   const clean = await make('2026-12-03');
-  const a = await model.readBill(db, { actor, id: String(clean.id), now: NOW, options: opts, read: async () => ({ doc_ref: null, doc_date: '2026-12-03', total: 410, doc_kind: 'bill', lines: [] }) });
+  const a = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch0' }, id: String(clean.id), now: NOW, options: opts, read: async () => ({ doc_ref: null, doc_date: '2026-12-03', total: 410, doc_kind: 'bill', lines: [] }) });
   assert.equal(a.doc_date, '2026-12-03'); assert.equal(a.status, 'saved', 'total read, only "no number" = saved'); assert.deepEqual(a.warnings.map(w => w.code), ['NO_REF']);
 
   const other = await make('2026-12-04');
-  const b = await model.readBill(db, { actor, id: String(other.id), now: NOW, options: opts, read: async () => ({ doc_ref: 'K1', doc_date: '2026-11-20', total: 99, doc_kind: 'bill', lines: [] }) });
+  const b = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch1' }, id: String(other.id), now: NOW, options: opts, read: async () => ({ doc_ref: 'K1', doc_date: '2026-11-20', total: 99, doc_kind: 'bill', lines: [] }) });
   assert.equal(b.doc_date, '2026-12-04', 'the given date stays'); assert.equal(b.period, '2026-12'); assert.equal(b.status, 'draft');
   assert.equal(b.warnings[0].code, 'DATE_DIFFERS'); assert.equal(b.warnings[0].message, 'บิลเขียนวันที่ 20 พ.ย. 2569 แต่ระบุ 4 ธ.ค. 2569');
 
   const noTotal = await make('2026-12-05');
-  const c = await model.readBill(db, { actor, id: String(noTotal.id), now: NOW, options: opts, read: async () => ({ doc_ref: 'K2', doc_date: null, total: null, doc_kind: 'bill', lines: [] }) });
+  const c = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch2' }, id: String(noTotal.id), now: NOW, options: opts, read: async () => ({ doc_ref: 'K2', doc_date: null, total: null, doc_kind: 'bill', lines: [] }) });
   assert.equal(c.status, 'draft'); assert.equal(c.doc_date, '2026-12-05'); assert.ok(c.warnings.some(w => w.code === 'NO_TOTAL'));
   assert.ok(!c.warnings.some(w => w.code === 'NO_DATE'), 'a given date is never "missing"');
 
   const single = await make('2026-12-06');
-  const d = await model.readBill(db, { actor, id: String(single.id), now: NOW, read: async () => ({ doc_ref: 'K3', doc_date: '2026-12-01', total: 50, doc_kind: 'bill', lines: [] }) });
+  const d = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch3' }, id: String(single.id), now: NOW, read: async () => ({ doc_ref: 'K3', doc_date: '2026-12-01', total: 50, doc_kind: 'bill', lines: [] }) });
   assert.equal(d.doc_date, '2026-12-01', 'one bill at a time still follows the bill'); assert.equal(d.status, 'draft', 'and is saved by the person');
 
   const fixed = await model.updateBill(db, { id: String(other.id), body: { status: 'saved' }, now: NOW });
