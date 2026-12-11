@@ -64,6 +64,32 @@ export function billDateChoices(readDate, today) {
   return choices;
 }
 
+// หน้ารวม (เจ้าของ 11 ธ.ค. 69 แบ่งรอบ 1–15 / 16–สิ้นเดือน): รอบของวันที่ + วันจ่าย (1–15 จ่ายวันที่ 20, 16–สิ้นเดือน จ่ายวันที่ 5 เดือนถัดไป)
+const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+export function roundOf(date) {
+  const { y, m, d } = parts(date);
+  const first = d <= 15;
+  const from = iso(y, m, first ? 1 : 16);
+  const to = iso(y, m, first ? 15 : lastDay(y, m));
+  const pay = first ? iso(y, m, 20) : (m === 12 ? iso(y + 1, 1, 5) : iso(y, m + 1, 5));
+  return { from, to, pay, label: `รอบ ${first ? 1 : 16}–${first ? 15 : lastDay(y, m)} ${MONTH[m - 1]} ${y + 543}` };
+}
+export const shiftRound = (round, step) => roundOf(step < 0 ? addDays(round.from, -1) : addDays(round.to, 1));
+// บิลของรอบแยกตามร้าน (เรียงยอดมากก่อน): บิลที่บันทึกแล้วนับยอด ร่างนับแยก
+export function groupByShop(items = []) {
+  const shops = new Map();
+  for (const bill of items) {
+    if (bill.status === 'void') continue;
+    const shop = shops.get(bill.supplier_key) || { supplier_key: bill.supplier_key, supplier_name: bill.supplier_name, total: 0, saved: [], drafts: [] };
+    if (bill.status === 'saved') { shop.saved.push(bill); shop.total = Math.round((shop.total + (Number(bill.total) || 0)) * 100) / 100; } else shop.drafts.push(bill);
+    shops.set(bill.supplier_key, shop);
+  }
+  const byDate = (a, b) => (a.doc_date || '').localeCompare(b.doc_date || '') || a.id - b.id;
+  return [...shops.values()].map(shop => ({ ...shop, saved: shop.saved.sort(byDate), drafts: shop.drafts.sort(byDate) }))
+    .sort((a, b) => b.total - a.total || a.supplier_name.localeCompare(b.supplier_name, 'th'));
+}
+
 export const baht = value => value === null || value === undefined || value === '' ? '—'
   : Number(value).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // AI บน iMac (เจ้าของ 11 ธ.ค. 69): บิลรอคิว (queued) หรือกำลังอ่าน (reading) — หน้าเว็บรอผลแล้วเติมให้

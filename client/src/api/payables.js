@@ -23,7 +23,8 @@ export const payablesAPI = {
     return result;
   },
   suppliers: q => data(apiClient.get(`${base}/suppliers`, config({ params: { q } }))),
-  summary: period => data(apiClient.get(`${base}/summary`, config({ params: { period } }))),
+  // period 'YYYY-MM' หรือ { from, to } (หน้ารวมแบ่งรอบ)
+  summary: range => data(apiClient.get(`${base}/summary`, config({ params: typeof range === 'string' ? { period: range } : range }))),
   bills: params => data(apiClient.get(`${base}/bills`, config({ params }))),
   create: (supplierKey, docDate) => data(apiClient.post(`${base}/bills`, { supplier_key: supplierKey, doc_date: docDate }, config())),
   get: id => data(apiClient.get(bill(id), config())),

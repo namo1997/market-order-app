@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { addDays, bangkokToday, batchBusy, billState, inQueue, batchDayChips, batchState, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
+import { addDays, bangkokToday, batchBusy, groupByShop, roundOf, shiftRound, billState, inQueue, batchDayChips, batchState, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
 
 // เจ้าของ 11 ธ.ค. 2569: "วางบิลอยากให้ทำคล้ายๆ /receiving แต่สามารถเลือกวันที่ย้อนหลังง่ายๆ"
 // เลือก: บิลทีละใบ · วันที่บนบิล (AI เติม แก้ด้วยปุ่มลัด) · PIN บัญชี · หน้าแรก = บิลตามวัน + ยอดเดือน
@@ -52,7 +52,7 @@ test('payables page: looks like receiving, opens the camera on the tap, saves th
   assert.match(page, /dayStrip\(today, date\)/, 'the day strip on the home page');
   assert.match(page, /className="pb-date-pick"[\s\S]*?type="date"[\s\S]*?min=\{minDate\} max=\{today\}/, 'tap the date for the calendar, today at most');
   assert.match(page, /payablesAPI\.bills\(\{ date \}\)/, 'bills of the picked day');
-  assert.match(page, /payablesAPI\.summary\(periodOf\(date\)\)/, 'and the month of that day');
+  assert.match(page, /payablesAPI\.summary\(\{ from: current\.from, to: current\.to \}\)/, 'and the pay round of that day');
   assert.match(page, /payablesAPI\.create\(supplierKey, date\)/, 'a new bill starts on the picked day');
   assert.match(page, /const pickShop = shop => \{\s*const filePromise = capture\(\);/, 'camera opens within the tap');
   assert.match(page, /const save = next => \{\s*const filePromise = next \? capture\(\) : null;/);
@@ -111,5 +111,33 @@ test('payables back: every screen has a back button, back cancels, and the phone
   assert.match(page, /const fresh = target && freshBill\.current === target\.id && target\.status !== 'saved';/, 'a just-photographed unsaved bill is dropped');
   assert.match(page, /if \(fresh\) \{ payablesAPI\.remove\(target\.id\)/);
   assert.doesNotMatch(page, /payablesAPI\.update\(bill\.id, formBody\(form, bill\.status\)\)/, 'back never keeps edits');
-  assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(showShops \|\| bill \|\| batch\)\)/);
+  assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(showShops \|\| bill \|\| batch \|\| round\)\)/);
+});
+
+// เจ้าของ 11 ธ.ค. 69 "วางบิล ต้องมีหน้ารวมด้วย" → แบ่งรอบ 1–15 / 16–สิ้นเดือน · ยอดรายร้าน แตะดูบิล · พิมพ์ได้
+test('payables rounds: 1–15 pays on the 20th, 16–month end pays on the 5th of next month; rounds step back and forth', () => {
+  assert.deepEqual(roundOf('2026-12-11'), { from: '2026-12-01', to: '2026-12-15', pay: '2026-12-20', label: 'รอบ 1–15 ธ.ค. 2569' });
+  assert.deepEqual(roundOf('2026-12-16'), { from: '2026-12-16', to: '2026-12-31', pay: '2027-01-05', label: 'รอบ 16–31 ธ.ค. 2569' });
+  assert.deepEqual(roundOf('2028-02-20'), { from: '2028-02-16', to: '2028-02-29', pay: '2028-03-05', label: 'รอบ 16–29 ก.พ. 2571' }, 'leap February');
+  assert.equal(shiftRound(roundOf('2026-12-11'), -1).label, 'รอบ 16–30 พ.ย. 2569');
+  assert.equal(shiftRound(roundOf('2026-12-20'), 1).label, 'รอบ 1–15 ม.ค. 2570');
+});
+
+test('payables round summary: shops by amount, saved bills counted, drafts apart, bills by date; page prints and opens bills', async () => {
+  const shops = groupByShop([
+    { id: 3, supplier_key: 'sm:1', supplier_name: 'ก', status: 'saved', total: 100, doc_date: '2026-12-05' },
+    { id: 1, supplier_key: 'sm:1', supplier_name: 'ก', status: 'saved', total: '50.5', doc_date: '2026-12-02' },
+    { id: 2, supplier_key: 'sm:2', supplier_name: 'ข', status: 'saved', total: 500, doc_date: '2026-12-03' },
+    { id: 4, supplier_key: 'sm:1', supplier_name: 'ก', status: 'draft', total: null, doc_date: '2026-12-04' },
+    { id: 5, supplier_key: 'sm:3', supplier_name: 'ค', status: 'void', total: 900, doc_date: '2026-12-04' },
+  ]);
+  assert.deepEqual(shops.map(shop => [shop.supplier_key, shop.total, shop.saved.map(b => b.id), shop.drafts.map(b => b.id)]), [['sm:2', 500, [2], []], ['sm:1', 150.5, [1, 3], [4]]]);
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /className="pb-month" onClick=\{\(\) => \{ setDone\(''\); setRound\(roundOf\(date\)\); \}\}/, 'the home round card opens the summary');
+  assert.match(page, /payablesAPI\.bills\(\{ from: round\.from, to: round\.to \}\)/);
+  assert.match(page, /onClick=\{\(\) => window\.print\(\)\}>พิมพ์</);
+  assert.match(page, /<IconButton icon="back" label="ย้อนกลับ" onClick=\{onBack\} \/>\s*<h1 id="pb-summary-title">หน้ารวม<\/h1>/, 'back on the summary too');
+  assert.match(page, /round \? \(\) => setRound\(null\)/, 'phone Back closes it');
+  const css = await read('../src/pages/payables/payables.css');
+  assert.match(css, /@media print \{[\s\S]*size: A4[\s\S]*\.pb-print \{ display: block;/);
 });

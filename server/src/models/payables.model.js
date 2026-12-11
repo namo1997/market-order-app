@@ -323,17 +323,32 @@ const periodOf = (value, now) => {
   return value;
 };
 
+// ช่วงวันของหน้ารวม (เจ้าของ 11 ธ.ค. 69 แบ่งรอบ 1–15 / 16–สิ้นเดือน): from–to ตามวันที่บนบิล ไม่เกิน 62 วัน
+const rangeOf = query => {
+  if (query.from === undefined && query.to === undefined) return null;
+  if (!validDate(query.from) || !validDate(query.to) || query.from > query.to) fail('ช่วงวันที่ไม่ถูกต้อง');
+  if ((Date.parse(`${query.to}T00:00:00Z`) - Date.parse(`${query.from}T00:00:00Z`)) / 86400000 > 62) fail('ช่วงวันที่ยาวเกิน 62 วัน');
+  return [query.from, query.to];
+};
 export async function summary(db, { query = {}, now = new Date() }) {
+  const range = rangeOf(query);
+  if (range) {
+    const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total FROM receiving_payable_bills WHERE doc_date BETWEEN ? AND ? AND status <> 'void'`, range);
+    return { from: range[0], to: range[1], ...summarize(rows) };
+  }
   const period = periodOf(query.period, now);
   const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total FROM receiving_payable_bills WHERE period = ? AND status <> 'void'`, [period]);
   return { period, ...summarize(rows) };
 }
 
-// บิลของวันที่เลือก (ตามวันที่บนบิล) หรือของร้านในเดือน
+// บิลของวันที่เลือก / ช่วงวัน (หน้ารวม) ตามวันที่บนบิล หรือของร้านในเดือน
 export async function listBills(db, { query = {} }) {
   const params = [];
   let where = `b.status <> 'void'`;
-  if (query.date !== undefined) {
+  const range = rangeOf(query);
+  if (range) {
+    where += ' AND b.doc_date BETWEEN ? AND ?'; params.push(...range);
+  } else if (query.date !== undefined) {
     if (!validDate(query.date)) fail('วันที่ไม่ถูกต้อง');
     where += ' AND b.doc_date = ?'; params.push(query.date);
   } else {
@@ -341,7 +356,7 @@ export async function listBills(db, { query = {} }) {
     where += ' AND b.period = ?'; params.push(query.period);
   }
   if (query.supplier_key) { where += ' AND b.supplier_key = ?'; params.push(parseKey(query.supplier_key).key); }
-  const [rows] = await db.query(`${SELECT_BILL} WHERE ${where} ORDER BY b.doc_date DESC, b.id DESC LIMIT 500`, params);
+  const [rows] = await db.query(`${SELECT_BILL} WHERE ${where} ORDER BY b.doc_date DESC, b.id DESC LIMIT ${range ? 2000 : 500}`, params);
   return { items: rows.map(row => view(row)) };
 }
 

@@ -5,8 +5,8 @@ import { createWebBack } from '../receiving/web-back-guard';
 import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast } from '../../design';
-import { MAX_BACK_DAYS, addDays, baht, bangkokToday, batchBusy, batchDayChips, batchState, billDateChoices, billState, canSave, dayStrip, formBody, formOf,
-  inQueue, message, needsPin, periodOf, pickable, rateLimited, thaiDay, thaiMonth } from './payables-logic';
+import { MAX_BACK_DAYS, addDays, baht, groupByShop, roundOf, shiftRound, bangkokToday, batchBusy, batchDayChips, batchState, billDateChoices, billState, canSave, dayStrip, formBody, formOf,
+  inQueue, message, needsPin, pickable, rateLimited, thaiDay } from './payables-logic';
 import '../receiving/receiving.css';
 import './payables.css';
 
@@ -118,6 +118,63 @@ function BatchView({ batch, today, minDate, onDate, onNext, onFinish, onClose, o
   </section>;
 }
 
+// หน้ารวม (เจ้าของ 11 ธ.ค. 69): แบ่งรอบ 1–15 / 16–สิ้นเดือน ตามวันที่บนบิล · ยอดรายร้าน แตะดูบิล · พิมพ์ได้
+function RoundSummary({ round, onRound, onBack, onOpen, onFail }) {
+  const [state, setState] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setState(null);
+    Promise.all([payablesAPI.summary({ from: round.from, to: round.to }), payablesAPI.bills({ from: round.from, to: round.to })])
+      .then(([totals, list]) => { if (alive) setState({ totals, shops: groupByShop(list.items) }); })
+      .catch(failure => { if (alive) onFail(failure); });
+    return () => { alive = false; };
+  }, [round.from, round.to, onFail]);
+  const shops = state?.shops || [];
+  const savedCount = state?.totals?.bill_count ?? 0;
+  const draftCount = state?.totals?.draft_count ?? 0;
+  return <section className="rc-stack" aria-labelledby="pb-summary-title">
+    <div className="pb-noprint rc-stack">
+      <div className="pb-bill-head">
+        <IconButton icon="back" label="ย้อนกลับ" onClick={onBack} />
+        <h1 id="pb-summary-title">หน้ารวม</h1>
+      </div>
+      <div className="pb-round-nav" role="group" aria-label="เลือกรอบ">
+        <IconButton icon="back" label="รอบก่อน" onClick={() => onRound(shiftRound(round, -1))} />
+        <span><strong>{round.label}</strong><small>จ่าย {thaiDay(round.pay)}</small></span>
+        <IconButton icon="back" className="pb-next" label="รอบถัดไป" onClick={() => onRound(shiftRound(round, 1))} />
+      </div>
+      <div className="pb-round-total"><span>ยอดรวม</span><strong>{state ? baht(state.totals.total) : '…'}</strong>
+        <small>{savedCount} บิล{draftCount ? ` · ร่าง ${draftCount} (ยังไม่นับ)` : ''}</small></div>
+      {state && !shops.length && <EmptyState title="ยังไม่มีบิลในรอบนี้" icon="receipt" />}
+      {shops.map(shop => <details key={shop.supplier_key} className="pb-shop">
+        <summary><span>{shop.supplier_name}<small>{shop.saved.length} บิล{shop.drafts.length ? ` · ร่าง ${shop.drafts.length}` : ''}</small></span>
+          <strong>{shop.saved.length ? baht(shop.total) : '—'}</strong></summary>
+        <ul>{[...shop.saved, ...shop.drafts].map(row => <li key={row.id}>
+          <button type="button" onClick={() => onOpen(row.id)} data-state={row.status}>
+            <span>{thaiDay(row.doc_date)}<small>{row.doc_ref || 'ไม่มีเลขที่'}{row.status === 'saved' ? '' : ` · ${billState(row)}`}</small></span>
+            <strong>{row.total == null ? '—' : baht(row.total)}</strong>
+          </button>
+        </li>)}</ul>
+      </details>)}
+      <GlassBar label="หน้ารวม" className="pb-actions">
+        <PrimaryAction icon="receipt" disabled={!state} onClick={() => window.print()}>พิมพ์</PrimaryAction>
+      </GlassBar>
+    </div>
+    {state && <div className="pb-print" aria-hidden="true">
+      <h2>สรุปวางบิลเจ้าหนี้ · {round.label}</h2>
+      <p>กำหนดจ่าย {thaiDay(round.pay)} · ยอดรวม {baht(state.totals.total)} บาท · {savedCount} บิล{draftCount ? ` · ร่างยังไม่บันทึก ${draftCount} ใบ (ไม่รวมในยอด)` : ''}</p>
+      <table><thead><tr><th>ร้าน</th><th>บิล</th><th>ยอด (บาท)</th></tr></thead>
+        <tbody>{shops.filter(shop => shop.saved.length).map(shop => <tr key={shop.supplier_key}><td>{shop.supplier_name}</td><td>{shop.saved.length}</td><td>{baht(shop.total)}</td></tr>)}</tbody>
+        <tfoot><tr><td>รวม</td><td>{savedCount}</td><td>{baht(state.totals.total)}</td></tr></tfoot></table>
+      {shops.filter(shop => shop.saved.length).map(shop => <section key={shop.supplier_key}>
+        <h3>{shop.supplier_name} · {baht(shop.total)}</h3>
+        <table><thead><tr><th>วันที่บิล</th><th>เลขที่</th><th>ยอด (บาท)</th></tr></thead>
+          <tbody>{shop.saved.map(row => <tr key={row.id}><td>{thaiDay(row.doc_date)}</td><td>{row.doc_ref || '—'}</td><td>{baht(row.total)}</td></tr>)}</tbody></table>
+      </section>)}
+    </div>}
+  </section>;
+}
+
 export function Payables() {
   const today = bangkokToday();
   const [authed, setAuthed] = useState(() => !!payablesSession.get());
@@ -135,6 +192,7 @@ export function Payables() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   // ถ่ายหลายบิลของร้านเดียว (เจ้าของ 11 ธ.ค. 69): { shop, date, pending: {file,url}|null, items: [], finished }
   const [batch, setBatch] = useState(null);
+  const [round, setRound] = useState(null); // หน้ารวมที่เปิดอยู่ (null = ไม่ได้เปิด)
   const navigate = useNavigate();
   const freshBill = useRef(null);
   const [tick, setTick] = useState(0);
@@ -147,11 +205,12 @@ export function Payables() {
   }, []);
   const load = useCallback(async () => {
     try {
-      const [month, day] = await Promise.all([payablesAPI.summary(periodOf(date)), payablesAPI.bills({ date })]);
+      const current = roundOf(date);
+      const [month, day] = await Promise.all([payablesAPI.summary({ from: current.from, to: current.to }), payablesAPI.bills({ date })]);
       setSummary(month); setBills(day.items);
     } catch (failure) { fail(failure); }
   }, [date, fail]);
-  useEffect(() => { if (authed && !bill && !batch) load(); }, [authed, bill, batch, load, tick]);
+  useEffect(() => { if (authed && !bill && !batch && !round) load(); }, [authed, bill, batch, round, load, tick]);
 
   // เปิดกล้องต้องเรียกในจังหวะที่แตะ (เบราว์เซอร์มือถือบล็อกถ้าเรียกทีหลัง). input ต้องอยู่ในหน้า และอยู่ในชีตที่เปิดอยู่
   // (นอกชีต modal = inert) แบบเดียวกับหน้ารับสินค้า; ปิดกล้องโดยไม่ถ่าย = ไม่มีรูป; ระหว่างรอรูปไม่ล็อกหน้าจอ
@@ -324,13 +383,13 @@ export function Payables() {
   };
   // ปุ่ม Back ของมือถือ/เบราว์เซอร์ = ปุ่มย้อนกลับบนจอ (กลไกเดียวกับหน้ารับสินค้า); หน้าแรกปล่อยให้ออกตามปกติ
   const backAction = useRef(null);
-  backAction.current = showShops ? () => setShowShops(false) : bill ? cancelBill : batch ? closeBatch : null;
+  backAction.current = showShops ? () => setShowShops(false) : bill ? cancelBill : batch ? closeBatch : round ? () => setRound(null) : null;
   const webBack = useRef(null);
   useEffect(() => {
     webBack.current = createWebBack(window, () => { if (!busy && !reading) backAction.current?.(); });
     return () => { webBack.current.dispose(); webBack.current = null; };
   }, []);
-  useEffect(() => { webBack.current?.want(Boolean(showShops || bill || batch)); }, [showShops, bill, batch]);
+  useEffect(() => { webBack.current?.want(Boolean(showShops || bill || batch || round)); }, [showShops, bill, batch, round]);
   const goLogin = () => navigate('/login');
 
   if (!authed) return <div className="solao rc-app pb-app" data-chrome="standalone" lang="th">
@@ -383,7 +442,8 @@ export function Payables() {
           </GlassBar>
         </>}
       </section> : batch ? <BatchView batch={batch} today={today} minDate={minDate} onDate={value => setBatch(current => current && { ...current, date: value })}
-        onNext={nextPhoto} onFinish={finishBatch} onClose={closeBatch} onOpen={openBill} busy={busy} error={error} /> : <>
+        onNext={nextPhoto} onFinish={finishBatch} onClose={closeBatch} onOpen={openBill} busy={busy} error={error} />
+      : round ? <RoundSummary round={round} onRound={setRound} onBack={() => setRound(null)} onOpen={openBill} onFail={fail} /> : <>
         <div className="rc-morning"><div className="pb-bill-head"><IconButton icon="back" label="ย้อนกลับ" onClick={goLogin} /><h1>วางบิลเจ้าหนี้</h1></div>
           {/* แตะวันที่ = ปฏิทินของเครื่อง (ย้อนได้ 400 วัน); แถบด้านล่าง = ย้อน 14 วันแตะเดียว */}
           <span className="pb-date-pick"><Icon name="calendar" /><strong>{thaiDay(date)}</strong>
@@ -397,12 +457,12 @@ export function Payables() {
         </div>
         {done && <Toast onDismiss={() => setDone('')}>{done}</Toast>}
         {error && <Toast status="error">{error}</Toast>}
-        <details className="pb-month">
-          <summary><span>ยอด {thaiMonth(periodOf(date))}</span><strong>{baht(summary?.total ?? 0)}</strong>
-            <small>{summary?.bill_count ?? 0} บิล{summary?.draft_count ? ` · ร่าง ${summary.draft_count}` : ''}</small></summary>
-          {summary?.shops?.length ? <ul>{summary.shops.map(shop => <li key={shop.supplier_key}><span>{shop.supplier_name}<small>{shop.bill_count} บิล{shop.draft_count ? ` · ร่าง ${shop.draft_count}` : ''}</small></span><strong>{shop.bill_count ? baht(shop.total) : '—'}</strong></li>)}</ul>
-            : <p className="rc-muted">ยังไม่มีบิลเดือนนี้</p>}
-        </details>
+        {/* การ์ดรอบของวันที่เลือก → แตะเปิดหน้ารวม */}
+        <button type="button" className="pb-month" onClick={() => { setDone(''); setRound(roundOf(date)); }}>
+          <span>{roundOf(date).label}<small>จ่าย {thaiDay(roundOf(date).pay)} · {summary?.bill_count ?? 0} บิล{summary?.draft_count ? ` · ร่าง ${summary.draft_count}` : ''}</small></span>
+          <strong>{baht(summary?.total ?? 0)}</strong>
+          <span className="pb-month-more">หน้ารวม ›</span>
+        </button>
         {bills && !bills.length && <EmptyState title="ยังไม่มีบิลวันนี้" icon="receipt" />}
         {bills?.map(row => <button key={row.id} type="button" className="rc-document-card" disabled={busy} onClick={() => openBill(row.id)}
           aria-label={`เปิดบิล ${row.supplier_name} ${billState(row)}`}>

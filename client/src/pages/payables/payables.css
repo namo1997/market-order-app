@@ -73,3 +73,45 @@
 .solao .pb-batch-list button[data-state='check'], .solao .pb-batch-list button[data-state='failed'] { background: var(--sg-review-bg); }
 .solao .pb-batch-list button:disabled { cursor: default; opacity: .75; }
 .solao .pb-queue { display: flex; align-items: center; gap: var(--sg-space-2); padding: var(--sg-space-3); border-radius: var(--sg-radius-md); background: var(--sg-surface-secondary); }
+
+/* การ์ดรอบบนหน้าแรก (ปุ่มไปหน้ารวม) */
+.solao button.pb-month { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px var(--sg-space-3); width: 100%; padding: var(--sg-space-4); text-align: left; color: var(--sg-text); font: inherit; cursor: pointer; }
+.solao button.pb-month > span:first-child { display: flex; flex-direction: column; font-weight: 600; }
+.solao button.pb-month strong { font-size: var(--sg-type-title); font-variant-numeric: tabular-nums; }
+.solao .pb-month-more { grid-column: 1 / -1; justify-self: end; font-size: var(--sg-type-caption); color: var(--sg-muted); }
+
+/* หน้ารวม */
+.solao .pb-round-nav { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--sg-space-2); text-align: center; }
+.solao .pb-round-nav > span { display: flex; flex-direction: column; }
+.solao .pb-next svg { transform: scaleX(-1); }
+.solao .pb-round-total { display: grid; grid-template-columns: 1fr auto; align-items: baseline; padding: var(--sg-space-4); border-radius: var(--sg-radius-md); background: var(--sg-surface-secondary); }
+.solao .pb-round-total strong { font-size: var(--sg-type-display, 32px); font-variant-numeric: tabular-nums; }
+.solao .pb-round-total small { grid-column: 1 / -1; }
+.solao .pb-shop { border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); }
+.solao .pb-shop summary { display: flex; justify-content: space-between; align-items: center; gap: var(--sg-space-3); min-height: var(--sg-touch); padding: var(--sg-space-3) var(--sg-space-4); cursor: pointer; list-style: none; }
+.solao .pb-shop summary::-webkit-details-marker { display: none; }
+.solao .pb-shop summary > span { display: flex; flex-direction: column; min-width: 0; font-weight: 600; }
+.solao .pb-shop summary strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.solao .pb-shop ul { margin: 0; padding: 0 var(--sg-space-2) var(--sg-space-2); list-style: none; }
+.solao .pb-shop li button { display: flex; justify-content: space-between; align-items: center; gap: var(--sg-space-3); width: 100%; min-height: var(--sg-touch); padding: var(--sg-space-2) var(--sg-space-3);
+  text-align: left; color: var(--sg-text); background: transparent; border: 0; border-top: 1px solid var(--sg-line); font: inherit; }
+.solao .pb-shop li button > span { display: flex; flex-direction: column; }
+.solao .pb-shop li button[data-state='draft'] { background: var(--sg-review-bg); }
+.solao .pb-shop li strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* พิมพ์หน้ารวม (A4): บนจอซ่อน ตอนพิมพ์ซ่อนทุกอย่างอื่น */
+.solao .pb-print { display: none; }
+@media print {
+  @page { size: A4; margin: 14mm; }
+  .solao.pb-app { padding: 0 !important; background: #fff; min-height: 0; }
+  .solao .pb-noprint, .solao .rc-topbar, .solao .sg-bar, .solao .sg-toast { display: none !important; }
+  .solao .pb-print { display: block; color: #000; font-size: 11pt; }
+  .solao .pb-print h2 { font-size: 15pt; margin: 0 0 4pt; }
+  .solao .pb-print h3 { font-size: 12pt; margin: 12pt 0 4pt; break-after: avoid; }
+  .solao .pb-print p { margin: 0 0 8pt; }
+  .solao .pb-print table { width: 100%; border-collapse: collapse; break-inside: auto; }
+  .solao .pb-print th, .solao .pb-print td { border-bottom: 0.5pt solid #999; padding: 3pt 4pt; text-align: left; }
+  .solao .pb-print th:last-child, .solao .pb-print td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .solao .pb-print tfoot td { font-weight: 700; border-top: 1pt solid #000; }
+  .solao .pb-print tr { break-inside: avoid; }
+}

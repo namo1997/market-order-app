@@ -330,3 +330,19 @@ test('payables suppliers: shops switched off for ordering are still found, last,
   assert.match(text, /SELECT name FROM supplier_masters WHERE id = \?', \[parsed\.id\]/, 'a bill can start on a switched-off shop');
   assert.match(text, /SELECT name FROM product_groups WHERE id = \? AND COALESCE\(is_internal, 0\) = 0'/, 'internal groups stay out');
 });
+
+// เจ้าของ 11 ธ.ค. 69 "วางบิล ต้องมีหน้ารวมด้วย" → แบ่งรอบ 1–15 / 16–สิ้นเดือน ยอดรายร้าน แตะดูบิล พิมพ์ได้
+test('payables round summary: totals and bills by bill date between from and to; bad or long ranges refused', async () => {
+  const calls = [];
+  const db = { async query(sql, params) { calls.push([sql.replace(/\s+/g, ' '), params]);
+    return [sql.includes('SELECT supplier_key, supplier_name, status, total') ? [
+      { supplier_key: 'sm:22', supplier_name: 'แม็คโคร', status: 'saved', total: 1200 }, { supplier_key: 'sm:22', supplier_name: 'แม็คโคร', status: 'draft', total: null }] : []]; } };
+  const round = await model.summary(db, { query: { from: '2026-12-01', to: '2026-12-15' } });
+  assert.equal(round.from, '2026-12-01'); assert.equal(round.total, 1200); assert.equal(round.draft_count, 1);
+  assert.match(calls[0][0], /doc_date BETWEEN \? AND \?/); assert.deepEqual(calls[0][1], ['2026-12-01', '2026-12-15']);
+  await model.listBills(db, { query: { from: '2026-12-16', to: '2026-12-31' } });
+  assert.match(calls[1][0], /b\.doc_date BETWEEN \? AND \? ORDER BY b\.doc_date DESC, b\.id DESC LIMIT 2000/);
+  for (const bad of [{ from: '2026-12-15', to: '2026-12-01' }, { from: '2026-10-01', to: '2026-12-31' }, { from: '2026-12-01' }, { from: 'x', to: '2026-12-01' }]) {
+    await assert.rejects(model.summary(db, { query: bad }), /ช่วงวันที่/, JSON.stringify(bad));
+  }
+});
