@@ -530,6 +530,7 @@
         "client/src/pages/production/ProductionTransform.jsx",
         "client/src/pages/production/transformStickerPrint.js",
         "client/src/pages/production/TransformCancel.jsx",
+        "client/src/pages/production/transformEditScale.js",
         "client/src/pages/production/ProductionPacking.jsx",
         "client/src/pages/production/ProductionPackSizeTab.jsx",
         "client/src/pages/admin/masters/RecipeManagement.jsx",

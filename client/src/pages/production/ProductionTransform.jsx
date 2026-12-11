@@ -12,7 +12,7 @@ import { ProductionPackSizeTab } from './ProductionPackSizeTab';
 import { productPackSizesAPI } from '../../api/productPackSizes';
 import { printTestSticker, printTransformStickers, TRANSFORM_STICKER_LAYOUT } from './transformStickerPrint';
 import { bangkokDate } from '../../utils/salesReportDates';
-import { CancelledTransformList, TransformCancelModal } from './TransformCancel';
+import { CancelledTransformList, EditIngredientPreview, TransformCancelModal } from './TransformCancel';
 
 const isBaseIngredientRequired = (product) => {
   return Boolean(
@@ -1076,6 +1076,11 @@ export const ProductionTransform = () => {
               disabled={editSaving}
             />
           </div>
+          <EditIngredientPreview
+            transactionId={editingRow?.id}
+            oldQuantity={editingRow?.quantity}
+            newQuantity={editQuantity}
+          />
           <Input
             label="หมายเหตุ"
             value={editNotes}

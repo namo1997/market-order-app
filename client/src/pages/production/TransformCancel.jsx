@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Modal } from '../../components/common/Modal';
 import { inventoryAPI } from '../../api/inventory';
+import { scaleIngredientQuantity } from './transformEditScale';
 
 const formatQty = (value) => {
   const number = Number(value || 0);
@@ -149,6 +150,53 @@ export const CancelledTransformList = ({ rows }) => {
           </span>
         </div>
       ))}
+    </div>
+  );
+};
+
+
+// ในหน้าต่างแก้ไข: แสดงวัตถุดิบที่จะถูกปรับตามจำนวนใหม่ (โหลดเอง ไม่ต้องกด)
+export const EditIngredientPreview = ({ transactionId, oldQuantity, newQuantity }) => {
+  const [ingredients, setIngredients] = useState([]);
+
+  useEffect(() => {
+    if (!transactionId) return undefined;
+    let ignore = false;
+    setIngredients([]);
+    inventoryAPI.previewProductionTransformCancel(transactionId)
+      .then((data) => {
+        if (!ignore) setIngredients(Array.isArray(data?.ingredients) ? data.ingredients : []);
+      })
+      .catch(() => {
+        if (!ignore) setIngredients([]);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [transactionId]);
+
+  if (ingredients.length === 0) return null;
+  const valid = Number(newQuantity) > 0;
+  return (
+    <div className="rounded-lg border border-gray-200 bg-gray-50 p-3" data-testid="edit-ingredient-preview">
+      <p className="text-xs text-gray-600 mb-1">วัตถุดิบที่ตัด</p>
+      <ul className="space-y-0.5">
+        {ingredients.map((item) => {
+          const after = valid ? scaleIngredientQuantity(item.quantity, oldQuantity, newQuantity) : item.quantity;
+          const changed = Math.abs(after - Number(item.quantity)) >= 0.005;
+          return (
+            <li key={item.product_id} className="flex justify-between gap-2 text-sm">
+              <span className="text-gray-900">{item.product_name}</span>
+              <span className="whitespace-nowrap">
+                {changed && <span className="text-gray-400 line-through mr-1">{formatQty(item.quantity)}</span>}
+                <span className={changed ? 'font-semibold text-blue-700' : 'text-gray-700'}>
+                  {formatQty(after)} {item.unit_label}
+                </span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 };

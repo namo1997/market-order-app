@@ -1889,13 +1889,49 @@ export const updateProductionTransform = async ({
       throw error;
     }
 
+    // PRD-10: แก้จำนวนที่ผลิต → ปรับวัตถุดิบที่ตัดตามสัดส่วนเดียวกัน (เดิมแก้เฉพาะแถวสินค้า วัตถุดิบไม่เปลี่ยน)
+    const ingredientChanges = [];
     if (hasQuantityUpdate) {
+      const previousOutputQuantity = Number(target.quantity);
+      const outputRowsInGroup = relatedRows.filter((row) => Number(row.quantity) > 0);
+      const ingredientRowsInGroup = relatedRows.filter((row) => Number(row.quantity) < 0);
+      const quantityChanged = Math.abs(normalizedOutputQuantity - previousOutputQuantity) > 0.0000005;
+      if (quantityChanged && ingredientRowsInGroup.length > 0 && outputRowsInGroup.length !== 1) {
+        // reference_id ชนกัน: แยกไม่ได้ว่าวัตถุดิบเป็นของสินค้าตัวไหน
+        const error = new Error('รายการนี้ผูกกับการแปรรูปอื่น แก้จำนวนเองไม่ได้ กรุณาแจ้งแอดมิน');
+        error.statusCode = 409;
+        error.code = 'AMBIGUOUS_REFERENCE';
+        throw error;
+      }
+
       await connection.query(
         `UPDATE inventory_transactions
          SET quantity = ?
          WHERE id = ?`,
         [normalizedOutputQuantity, normalizedTransactionId]
       );
+
+      if (quantityChanged && previousOutputQuantity > 0) {
+        const ratio = normalizedOutputQuantity / previousOutputQuantity;
+        for (const row of ingredientRowsInGroup) {
+          const before = Math.abs(Number(row.quantity));
+          // คอลัมน์ quantity เป็น DECIMAL(10,2) ปัด 2 ตำแหน่ง แต่ไม่ให้เหลือ 0 ถ้าเดิมตัดจริง
+          const scaled = Math.max(Math.round(before * ratio * 100) / 100, 0.01);
+          if (Math.abs(scaled - before) < 0.005) continue;
+          await connection.query(
+            `UPDATE inventory_transactions
+             SET quantity = ?
+             WHERE id = ?`,
+            [-scaled, Number(row.id)]
+          );
+          ingredientChanges.push({
+            transaction_id: Number(row.id),
+            product_id: Number(row.product_id),
+            quantity_before: before,
+            quantity_after: scaled
+          });
+        }
+      }
     }
 
     if (hasNotesUpdate) {
@@ -1957,7 +1993,8 @@ export const updateProductionTransform = async ({
 
     return {
       updated: updatedRow || null,
-      affected_products_count: affectedPairs.length
+      affected_products_count: affectedPairs.length,
+      ingredient_changes: ingredientChanges
     };
   } catch (error) {
     await connection.rollback();
