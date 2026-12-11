@@ -75,7 +75,7 @@ export const thaiDay = iso => { const [y, m, d] = iso.split('-').map(Number); re
 // ข้อความเตือนก่อนบันทึก สั้น บรรทัดเดียว. keptDate = วันที่คนระบุเอง (ถ่ายหลายบิล): บิลเขียนวันอื่นให้เตือน ไม่เปลี่ยนวัน
 export function payableWarnings(bill, { duplicates = [], received = [], dateSource = null, keptDate = null } = {}) {
   const warnings = [];
-  if (keptDate && bill.doc_date && bill.doc_date !== keptDate) warnings.push({ code: 'DATE_DIFFERS', message: `บิลเขียนวันที่ ${thaiDay(bill.doc_date)} แต่ระบุ ${thaiDay(keptDate)}` });
+  if (keptDate && bill.doc_date && bill.doc_date !== keptDate) warnings.push({ code: 'DATE_DIFFERS', bill_date: bill.doc_date, message: `บิลเขียนวันที่ ${thaiDay(bill.doc_date)} แต่ระบุ ${thaiDay(keptDate)}` });
   if (bill.doc_kind === 'statement') warnings.push({ code: 'NOT_A_BILL', message: 'อาจเป็นใบวางบิล/ใบสรุปยอด ไม่ใช่บิลรายใบ' });
   else if (bill.doc_kind && bill.doc_kind !== 'bill') warnings.push({ code: 'NOT_A_BILL', message: 'อาจไม่ใช่บิล ตรวจรูปอีกครั้ง' });
   if (dateSource === 'missing') warnings.push({ code: 'NO_DATE', message: 'ไม่พบวันที่บนบิล ใช้วันที่ที่เลือก' });

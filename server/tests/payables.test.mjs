@@ -214,6 +214,7 @@ test('payables batch read: keeps the date the person gave, warns when the bill s
   const b = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch1' }, id: String(other.id), now: NOW, options: opts, reader: 'api', read: async () => ({ doc_ref: 'K1', doc_date: '2026-11-20', total: 99, doc_kind: 'bill', lines: [] }) });
   assert.equal(b.doc_date, '2026-12-04', 'the given date stays'); assert.equal(b.period, '2026-12'); assert.equal(b.status, 'draft');
   assert.equal(b.warnings[0].code, 'DATE_DIFFERS'); assert.equal(b.warnings[0].message, 'บิลเขียนวันที่ 20 พ.ย. 2569 แต่ระบุ 4 ธ.ค. 2569');
+  assert.equal(b.warnings[0].bill_date, '2026-11-20', 'the printed date travels with the warning (one-tap fix on the page)');
 
   const noTotal = await make('2026-12-05');
   const c = await model.readBill(db, { actor: { ...actor, rateKey: 'pin:batch2' }, id: String(noTotal.id), now: NOW, options: opts, reader: 'api', read: async () => ({ doc_ref: 'K2', doc_date: null, total: null, doc_kind: 'bill', lines: [] }) });

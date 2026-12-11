@@ -142,3 +142,16 @@ test('payables round summary: shops by amount, saved bills counted, drafts apart
   assert.match(css, /@media print \{[\s\S]*\.pb-print \{ display: block;/);
   assert.match(page, /className="pb-print print-document"/, 'the app-wide print rule shows only .print-document');
 });
+
+// ไล่ทดสอบแบบผู้ใช้ 11 ธ.ค. 69: คีย์บอร์ดบังช่องยอด, ข้อความชุดหลายบิล, วันที่บนบิลที่ต่างจากที่ระบุแก้ได้แตะเดียว
+test('payables UX pass: keyboard keeps the field above the bar, batch says what a day tap does, a differing printed date is one tap', async () => {
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /root\.addEventListener\('focusin', onFocus\)/);
+  assert.match(page, /if \(box\.bottom > visibleBottom\) window\.scrollBy/);
+  assert.match(page, /--pb-keyboard/);
+  assert.match(page, /แตะวันที่ของบิลที่ \{sent \+ 1\}/);
+  assert.match(page, /ส่งแล้ว \{sent\} บิล/);
+  assert.match(page, /const readDate = differs \? differs\.bill_date/);
+  const css = await read('../src/pages/payables/payables.css');
+  assert.match(css, /bottom: calc\(var\(--sg-space-3\) \+ var\(--sg-safe-bottom\) \+ var\(--pb-keyboard, 0px\)\)/);
+});

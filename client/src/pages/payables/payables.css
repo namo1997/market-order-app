@@ -114,3 +114,6 @@
   .solao .pb-print tfoot td { font-weight: 700; border-top: 1pt solid #000; }
   .solao .pb-print tr { break-inside: avoid; }
 }
+
+/* คีย์บอร์ดมือถือ: แถบล่างลอยเหนือคีย์บอร์ด (--pb-keyboard วัดจาก visualViewport ใน Payables.jsx) */
+.solao.pb-app .sg-bar:not(.sg-bar-inline) { bottom: calc(var(--sg-space-3) + var(--sg-safe-bottom) + var(--pb-keyboard, 0px)); }

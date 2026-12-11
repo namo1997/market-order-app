@@ -84,12 +84,13 @@ function BatchView({ batch, today, minDate, onDate, onNext, onFinish, onClose, o
       <IconButton icon="back" label="ย้อนกลับ (ยกเลิก)" onClick={onClose} />
       <h1 id="pb-batch-title">{batch.shop.name}</h1>
     </div>
-    <p className="rc-muted">ถ่ายแล้ว {sent} บิล · บันทึกแล้ว {saved}{working ? ' · AI กำลังอ่าน' : ''}</p>
+    <p className="rc-muted">ส่งแล้ว {sent} บิล · บันทึกแล้ว {saved}{working ? ' · AI กำลังอ่าน' : ''}</p>
     {error && <Toast status="error">{error}</Toast>}
     {batch.pending && <div className="pb-batch-photo">
       <img src={batch.pending.url} alt={`บิลที่ ${sent + 1}`} />
       <div className="pb-field">
-        <span className="pb-label">วันที่บิลที่ {sent + 1}</span>
+        {/* แตะวัน = ใช้กับบิลนี้แล้วถ่ายใบต่อไปทันที */}
+        <span className="pb-label">แตะวันที่ของบิลที่ {sent + 1}</span>
         <strong className="pb-date">{thaiDay(batch.date)}</strong>
         <div className="pb-chips" role="group" aria-label="วันที่บิลนี้ แตะแล้วถ่ายใบต่อไป">
           {batchDayChips(today, batch.date).map(day => <button key={day.date} type="button" className="pb-chip" aria-pressed={day.date === batch.date} onClick={() => onNext(day.date)}>
@@ -392,15 +393,42 @@ export function Payables() {
   }, []);
   useEffect(() => { webBack.current?.want(Boolean(showShops || bill || batch || round)); }, [showShops, bill, batch, round]);
   const goLogin = () => navigate('/login');
+  // คีย์บอร์ดมือถือ (กติกาเจ้าของ 24 ต.ค. 69): ยกแถบล่างขึ้นเหนือคีย์บอร์ด และเลื่อนช่องที่กำลังพิมพ์ให้อยู่เหนือแถบ
+  const rootRef = useRef(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return undefined;
+    const viewport = window.visualViewport;
+    const fit = () => {
+      root.style.setProperty('--pb-keyboard', `${viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0}px`);
+      const field = document.activeElement;
+      if (!field?.matches?.('input:not([type=date]):not([type=file])') || !root.contains(field) || field.closest('dialog')) return;
+      const bar = root.querySelector('.sg-bar:not(.sg-bar-inline)');
+      const visibleTop = (viewport?.offsetTop || 0) + 8;
+      const visibleBottom = Math.min(bar ? bar.getBoundingClientRect().top - 12 : Infinity, (viewport?.offsetTop || 0) + (viewport?.height || window.innerHeight) - 12);
+      const box = field.getBoundingClientRect();
+      if (box.bottom > visibleBottom) window.scrollBy({ top: box.bottom - visibleBottom, behavior: 'instant' });
+      else if (box.top < visibleTop) window.scrollBy({ top: box.top - visibleTop, behavior: 'instant' });
+    };
+    let timer;
+    const onFocus = () => { clearTimeout(timer); timer = setTimeout(fit, 250); };
+    root.addEventListener('focusin', onFocus);
+    viewport?.addEventListener('resize', fit);
+    window.addEventListener('resize', fit);
+    return () => { clearTimeout(timer); root.removeEventListener('focusin', onFocus); viewport?.removeEventListener('resize', fit); window.removeEventListener('resize', fit); };
+  }, [authed]);
 
-  if (!authed) return <div className="solao rc-app pb-app" data-chrome="standalone" lang="th">
+  if (!authed) return <div ref={rootRef} className="solao rc-app pb-app" data-chrome="standalone" lang="th">
     <header className="rc-topbar"><div className="rc-identity"><span className="rc-brand">SOLAO</span></div></header>
     <main className="rc-main"><PinGate onDone={() => { setAuthed(true); setError(''); }} onBack={goLogin} /></main>
   </div>;
 
-  const readDate = bill?.ocr_status === 'done' && !(bill.warnings || []).some(warning => DATE_WARNINGS.includes(warning.code)) ? bill.doc_date : null;
+  // ปุ่ม "ตามบิล": วันที่ AI อ่านได้ หรือวันที่บนบิลที่ต่างจากที่ระบุ (ถ่ายหลายบิล) ให้แก้ได้แตะเดียว
+  const differs = (bill?.warnings || []).find(warning => warning.code === 'DATE_DIFFERS' && warning.bill_date);
+  const readDate = differs ? differs.bill_date
+    : bill?.ocr_status === 'done' && !(bill.warnings || []).some(warning => DATE_WARNINGS.includes(warning.code)) ? bill.doc_date : null;
   const minDate = addDays(today, -MAX_BACK_DAYS);
-  return <div className="solao rc-app sg-with-bar pb-app" data-chrome="standalone" lang="th">
+  return <div ref={rootRef} className="solao rc-app sg-with-bar pb-app" data-chrome="standalone" lang="th">
     <header className="rc-topbar"><div className="rc-identity"><span className="rc-brand">SOLAO</span></div></header>
     <main className="rc-main rc-stack">
       {bill || reading || picking ? <section className="rc-stack" aria-labelledby="pb-bill-title">
