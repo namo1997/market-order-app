@@ -11,6 +11,7 @@ import { Loading } from '../../components/common/Loading';
 import { Modal } from '../../components/common/Modal';
 import { groupLoginBranches } from '../../utils/loginBranches.js';
 import { clearLastLogin, readLastLogin, saveLastLogin } from '../../utils/lastLogin.js';
+import { ACCOUNTING_SYSTEMS } from '../../utils/accountingSystems.js';
 import { GoogleLoginButton } from './GoogleLoginButton';
 
 const getBranchCode = (branch) => String(branch?.code || '').toUpperCase();
@@ -68,6 +69,7 @@ export const Login = () => {
   const [generalPurchasePinModalOpen, setGeneralPurchasePinModalOpen] = useState(false);
   const [generalPurchasePinValue, setGeneralPurchasePinValue] = useState('');
   const [generalPurchasePinError, setGeneralPurchasePinError] = useState('');
+  const [accountingModalOpen, setAccountingModalOpen] = useState(false);
   const bypassStorePin = !import.meta.env.PROD || isLocalRuntime();
   const showSyncButton = !import.meta.env.PROD;
   const { storefrontBranches, kitchenBranches, storeBranch, centralBranch } = groupLoginBranches(branches);
@@ -472,6 +474,15 @@ export const Login = () => {
                           </span>
                         </button>
 
+                        {/* ระบบบัญชี: แตะแล้วเลือกระบบ (เปิดแท็บใหม่) */}
+                        <button
+                          onClick={() => setAccountingModalOpen(true)}
+                          className="group relative flex items-center gap-3 p-3 w-full rounded-xl border-2 border-slate-200 bg-white hover:border-teal-500 hover:shadow-md transition-all duration-200"
+                        >
+                          <span className="text-2xl shrink-0 group-hover:scale-110 transition-transform duration-200">📒</span>
+                          <span className="text-sm font-bold text-slate-600 group-hover:text-teal-700">ระบบบัญชี</span>
+                        </button>
+
                         {/* Super Admin: LINE Login เท่านั้น */}
                         {superAdminLineEnabled && (
                           <button
@@ -677,6 +688,46 @@ export const Login = () => {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={accountingModalOpen}
+        onClose={() => setAccountingModalOpen(false)}
+        title="ระบบบัญชี"
+        size="small"
+      >
+        <div className="space-y-2">
+          {ACCOUNTING_SYSTEMS.map((system) => (system.href ? (
+            <a
+              key={system.key}
+              href={system.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setAccountingModalOpen(false)}
+              className="group flex items-center gap-3 p-3 w-full rounded-xl border-2 border-slate-200 bg-white hover:border-teal-500 hover:bg-teal-50/40 transition-colors duration-200"
+            >
+              <span className="text-2xl shrink-0">{system.icon}</span>
+              <span className="min-w-0 flex-1 leading-tight">
+                <span className="block text-base font-bold text-slate-700 group-hover:text-teal-700">{system.title}</span>
+                <span className="block text-xs text-slate-400 truncate">{system.description}</span>
+              </span>
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 shrink-0 text-slate-300 group-hover:text-teal-600" aria-hidden="true">
+                <path fillRule="evenodd" d="M5.22 14.78a.75.75 0 001.06 0l7.22-7.22v5.69a.75.75 0 001.5 0v-7.5a.75.75 0 00-.75-.75h-7.5a.75.75 0 000 1.5h5.69l-7.22 7.22a.75.75 0 000 1.06z" clipRule="evenodd" />
+              </svg>
+            </a>
+          ) : (
+            <button
+              key={system.key}
+              type="button"
+              disabled
+              className="flex items-center gap-3 p-3 w-full rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 text-left cursor-not-allowed"
+            >
+              <span className="text-2xl shrink-0 grayscale opacity-60">{system.icon}</span>
+              <span className="min-w-0 flex-1 text-base font-bold text-slate-400">{system.title}</span>
+              <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-500">เร็วๆ นี้</span>
+            </button>
+          )))}
+        </div>
       </Modal>
 
       <Modal

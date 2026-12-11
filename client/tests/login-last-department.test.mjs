@@ -51,3 +51,21 @@ test('last login shortcut: confirm with the department name before entering; sto
   assert.match(page, /const handleLastLoginConfirm = async \(\) => \{\s*setConfirmLastOpen\(false\);\s*if \(lastLogin\) await handleBranchCardClick\(lastLogin\.branch, lastLogin\.department\);/);
   assert.match(page, /\{pendingLastDepartment && \([\s\S]*?pendingLastDepartment\.name/, 'the store PIN sheet names the department it will open');
 });
+
+// Owner 2026-12-11 "ระบบอื่นๆ เพิ่ม ระบบบัญชีเข้าไปหน่อย" → one "ระบบบัญชี" card that opens a chooser:
+// General Cashflow, Bill Capture, and "วางบิลเจ้าหนี้" as a coming-soon button until its page exists.
+test('login other systems: the accounting card opens a chooser of Cashflow, Bill Capture and a coming-soon supplier billing', async () => {
+  const { ACCOUNTING_SYSTEMS } = await import('../src/utils/accountingSystems.js');
+  assert.deepEqual(ACCOUNTING_SYSTEMS.map(s => s.title), ['General Cashflow', 'Bill Capture', 'วางบิลเจ้าหนี้']);
+  assert.equal(ACCOUNTING_SYSTEMS[0].href, 'https://general-cashflow-production.up.railway.app/');
+  assert.equal(ACCOUNTING_SYSTEMS[1].href, 'https://line-bill-capture-production.up.railway.app/admin');
+  assert.equal(ACCOUNTING_SYSTEMS[2].href, null, 'supplier billing has no page yet');
+  for (const s of ACCOUNTING_SYSTEMS.filter(x => x.href)) assert.match(s.href, /^https:\/\/[a-z0-9-]+\.up\.railway\.app\//);
+  const page = await readFile(new URL('../src/pages/auth/Login.jsx', import.meta.url), 'utf8');
+  const otherSystems = page.slice(page.indexOf('ระบบอื่นๆ'), page.indexOf('Step 2: Department Selection'));
+  assert.match(otherSystems, /onClick=\{\(\) => setAccountingModalOpen\(true\)\}[\s\S]*?>ระบบบัญชี</, 'one card in ระบบอื่นๆ');
+  assert.match(page, /isOpen=\{accountingModalOpen\}[\s\S]*?title="ระบบบัญชี"/);
+  assert.match(page, /target="_blank"\s*rel="noopener noreferrer"/, 'other systems open in a new tab with their own login');
+  const chooser = page.slice(page.indexOf('isOpen={accountingModalOpen}'), page.indexOf('isOpen={generalPurchasePinModalOpen}'));
+  assert.match(chooser, /type="button"\s*disabled[\s\S]*?เร็วๆ นี้/, 'the coming-soon entry cannot be tapped');
+});
