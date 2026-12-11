@@ -13,9 +13,11 @@ test('payables days: one tap back — today, yesterday, then weekday + day for 1
   const strip = dayStrip(TODAY, TODAY);
   assert.equal(strip.length, 14);
   assert.deepEqual(strip.slice(0, 4).map(day => day.label), ['วันนี้', 'เมื่อวาน', 'พ. 9', 'อ. 8']);
-  assert.equal(strip.at(-1).date, '2026-11-28');
+  assert.deepEqual(strip.at(-1), { date: '2026-11-28', label: 'ส. 28', month: 'พ.ย.' }, 'another month says which');
+  assert.equal(strip[0].month, null);
   const old = dayStrip(TODAY, '2026-10-02');
-  assert.equal(old.length, 15); assert.deepEqual(old.at(-1), { date: '2026-10-02', label: 'ศ. 2', month: 'ต.ค. 2569' }, 'a calendar pick shows with its month');
+  assert.equal(old.length, 15); assert.deepEqual(old.at(-1), { date: '2026-10-02', label: 'ศ. 2', month: 'ต.ค.' }, 'a calendar pick shows with its month');
+  assert.equal(dayStrip('2027-01-03', '2026-12-30').at(-1).month, 'ธ.ค. 2569', 'the Thai year when it differs');
   assert.equal(dayLabel('2026-12-01', TODAY), 'อ. 1');
   assert.equal(thaiDay('2026-12-11'), '11 ธ.ค. 2569'); assert.equal(thaiMonth('2027-01'), 'ม.ค. 2570');
   assert.equal(pickable(TODAY, TODAY), true); assert.equal(pickable(addDays(TODAY, 1), TODAY), false); assert.equal(pickable('2025-11-05', TODAY), false, 'over 400 days');
@@ -48,6 +50,7 @@ test('payables page: looks like receiving, opens the camera on the tap, saves th
   assert.match(page, /import '\.\.\/receiving\/receiving\.css'/);
   assert.match(page, /<PrimaryAction icon="scan"[^\n]*\}>สแกนบิล<\/PrimaryAction>/);
   assert.match(page, /dayStrip\(today, date\)/, 'the day strip on the home page');
+  assert.match(page, /className="pb-date-pick"[\s\S]*?type="date"[\s\S]*?min=\{minDate\} max=\{today\}/, 'tap the date for the calendar, today at most');
   assert.match(page, /payablesAPI\.bills\(\{ date \}\)/, 'bills of the picked day');
   assert.match(page, /payablesAPI\.summary\(periodOf\(date\)\)/, 'and the month of that day');
   assert.match(page, /payablesAPI\.create\(supplierKey, date\)/, 'a new bill starts on the picked day');

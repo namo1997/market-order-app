@@ -29,11 +29,17 @@ export const dayLabel = (iso, today) => {
   const { d, weekday } = parts(iso);
   return `${WEEKDAY[weekday]} ${d}`;
 };
-// ปุ่มลัดวันบนหน้าแรก: วันนี้ → ย้อน 14 วัน; วันที่เลือกเองที่เก่ากว่านั้นต่อท้ายให้เห็นว่ากำลังดูวันไหน
+// เดือนกำกับใต้ปุ่มวันที่อยู่คนละเดือนกับวันนี้ (ปีไทยเมื่อข้ามปี) เช่น "พ.ย." / "ธ.ค. 2568"
+const otherMonth = (date, today) => {
+  if (periodOf(date) === periodOf(today)) return null;
+  const { y, m } = parts(date);
+  return date.slice(0, 4) === today.slice(0, 4) ? MONTH[m - 1] : `${MONTH[m - 1]} ${y + 543}`;
+};
+// ปุ่มลัดวันบนหน้าแรก: วันนี้ → ย้อน 14 วัน; วันที่เลือกจากปฏิทินที่เก่ากว่านั้นต่อท้ายให้เห็นว่ากำลังดูวันไหน
 export function dayStrip(today, selected) {
   const days = Array.from({ length: BACK_DAYS }, (_, index) => addDays(today, -index));
   if (selected && !days.includes(selected)) days.push(selected);
-  return days.map(date => ({ date, label: dayLabel(date, today), month: daysBefore(date, today) >= BACK_DAYS ? thaiMonth(periodOf(date)) : null }));
+  return days.map(date => ({ date, label: dayLabel(date, today), month: otherMonth(date, today) }));
 }
 // ปุ่มวันที่ในหน้าตรวจบิล: วันที่ AI อ่านจากบิล + วันนี้ + เมื่อวาน + 2 วันก่อน (ไม่ซ้ำ)
 export function billDateChoices(readDate, today) {
@@ -66,6 +72,6 @@ export const parseMoney = value => {
   const number = Number(clean);
   return Number.isFinite(number) && number >= 0 ? Math.round(number * 100) / 100 : NaN;
 };
-export const formOf = bill => ({ doc_ref: bill?.doc_ref || '', doc_date: bill?.doc_date || '', total: bill?.total === null || bill?.total === undefined ? '' : String(bill.total) });
+export const formOf = bill => ({ doc_ref: bill?.doc_ref || '', doc_date: bill?.doc_date || '', total: bill?.total === null || bill?.total === undefined ? '' : Number(bill.total).toFixed(2) });
 export const canSave = form => validDay(form.doc_date) && Number.isFinite(parseMoney(form.total));
 export const formBody = (form, status) => ({ doc_ref: form.doc_ref.trim(), doc_date: form.doc_date, total: parseMoney(form.total) ?? '', status });

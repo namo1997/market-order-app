@@ -193,9 +193,9 @@ export function Payables() {
             <div className="pb-chips" role="group" aria-label="เลือกวันที่บิล">
               {billDateChoices(readDate, today).map(choice => <button key={choice.date} type="button" className="pb-chip" aria-pressed={form.doc_date === choice.date}
                 onClick={() => setForm({ ...form, doc_date: choice.date })}>{choice.label}</button>)}
-              <label className="pb-chip pb-chip-calendar"><Icon name="calendar" />เลือกวัน
+              <span className="pb-chip pb-chip-calendar"><Icon name="calendar" />เลือกวัน
                 <input type="date" aria-label="เลือกวันที่บิล" min={minDate} max={today} value={form.doc_date || ''} onChange={event => { if (pickable(event.target.value, today)) setForm({ ...form, doc_date: event.target.value }); }} />
-              </label>
+              </span>
             </div>
           </div>
           <label className="pb-field">ยอดรวม (บาท)<input className="pb-amount" inputMode="decimal" value={form.total} onChange={event => setForm({ ...form, total: event.target.value })} /></label>
@@ -215,21 +215,23 @@ export function Payables() {
           </GlassBar>
         </>}
       </section> : <>
-        <div className="rc-morning"><h1>วางบิลเจ้าหนี้</h1><p>{thaiDay(date)}</p></div>
+        <div className="rc-morning"><h1>วางบิลเจ้าหนี้</h1>
+          {/* แตะวันที่ = ปฏิทินของเครื่อง (ย้อนได้ 400 วัน); แถบด้านล่าง = ย้อน 14 วันแตะเดียว */}
+          <span className="pb-date-pick"><Icon name="calendar" /><strong>{thaiDay(date)}</strong>
+            <input type="date" aria-label={`เลือกวันที่ ตอนนี้ ${thaiDay(date)}`} min={minDate} max={today} value={date} onChange={event => { if (pickable(event.target.value, today)) setDate(event.target.value); }} />
+          </span>
+        </div>
         <div className="pb-days" role="group" aria-label="วันที่บิล">
           {dayStrip(today, date).map(day => <button key={day.date} type="button" className="pb-day" aria-pressed={day.date === date} onClick={() => setDate(day.date)}>
             {day.label}{day.month && <small>{day.month}</small>}
           </button>)}
-          <label className="pb-day pb-chip-calendar"><Icon name="calendar" />เลือกวัน
-            <input type="date" aria-label="เลือกวันที่" min={minDate} max={today} value={date} onChange={event => { if (pickable(event.target.value, today)) setDate(event.target.value); }} />
-          </label>
         </div>
         {done && <Toast onDismiss={() => setDone('')}>{done}</Toast>}
         {error && <Toast status="error">{error}</Toast>}
         <details className="pb-month">
           <summary><span>ยอด {thaiMonth(periodOf(date))}</span><strong>{baht(summary?.total ?? 0)}</strong>
             <small>{summary?.bill_count ?? 0} บิล{summary?.draft_count ? ` · ร่าง ${summary.draft_count}` : ''}</small></summary>
-          {summary?.shops?.length ? <ul>{summary.shops.map(shop => <li key={shop.supplier_key}><span>{shop.supplier_name}<small>{shop.bill_count} บิล{shop.draft_count ? ` · ร่าง ${shop.draft_count}` : ''}</small></span><strong>{baht(shop.total)}</strong></li>)}</ul>
+          {summary?.shops?.length ? <ul>{summary.shops.map(shop => <li key={shop.supplier_key}><span>{shop.supplier_name}<small>{shop.bill_count} บิล{shop.draft_count ? ` · ร่าง ${shop.draft_count}` : ''}</small></span><strong>{shop.bill_count ? baht(shop.total) : '—'}</strong></li>)}</ul>
             : <p className="rc-muted">ยังไม่มีบิลเดือนนี้</p>}
         </details>
         {bills && !bills.length && <EmptyState title="ยังไม่มีบิลวันนี้" icon="receipt" />}
