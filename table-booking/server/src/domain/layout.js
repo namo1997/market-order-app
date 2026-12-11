@@ -78,7 +78,9 @@ export const DEFAULT_BRANCH_SETTINGS = {
   leadMinutes: 30,
   maxParty: 20,
   posAutoArrive: true,
-  noShowMinutes: 30
+  noShowMinutes: 30,
+  staffOverbook: false, // staff may take a phone booking past the seat count
+  notice: '' // short message shown on the customer page, empty = none
 };
 
 // POS writes table names like "59 52" for KK zone 2; the booking app uses the last token.

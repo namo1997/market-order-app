@@ -3,12 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   BookingError, ACTIVE_STATUSES, STATUSES, assertCanBook, bookableDates, formatPhone, newBookingCode,
-  newCancelToken, publicBookingView, slotAvailability, validateBookingInput, seatsUsed
+  newCancelToken, overridesFor, publicBookingView, slotAvailability, slotsForDate, validateBookingInput, seatsUsed
 } from './domain/booking.js';
 import { DEFAULT_BRANCH_SETTINGS, normalizeTableNo } from './domain/layout.js';
 import { openTablesForBranch, reconcileDay } from './domain/pos.js';
 import { expandMapLink, parseMapLocation, MAX_UPLOAD_BYTES, MAX_VENUE_PHOTOS, PICTURE_SLOTS, mediaIdOf, pictureUrls, resolvePictures, sniffImage, validateInfoPatch } from './domain/branchInfo.js';
-import { bangkokParts, isDateString, thaiDateLabel, toMinutes } from './time.js';
+import { addDays, bangkokParts, daysBetween, isDateString, thaiDateLabel, toMinutes } from './time.js';
 import { createAttemptLimiter, createRateLimiter, hashPin, isValidPinFormat, verifyPin } from './auth.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -40,9 +40,10 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
   const branchCtx = async (code) => {
     const branch = await store.getBranch(String(code || '').toUpperCase());
     if (!branch) throw new BookingError('no_branch', 'ไม่พบสาขา', 404);
-    const [slots, closures] = await Promise.all([store.getSlots(branch.code), store.getClosures(branch.code)]);
+    const from = addDays(bangkokParts(clock()).date, -31);
+    const [slots, closures, dayRounds] = await Promise.all([store.getSlots(branch.code), store.getClosures(branch.code), store.getDayRounds(branch.code, from)]);
     const settings = { ...DEFAULT_BRANCH_SETTINGS, ...(branch.settings || {}) };
-    return { branch, slots, closures, settings };
+    return { branch, slots, closures, dayRounds, settings };
   };
 
   const posRows = async () => {
@@ -107,6 +108,9 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     next();
   });
 
+  // Branch settings: the owner (admin) for every branch, staff for their own branch.
+  const requireManage = requireStaff((req) => req.params.code);
+
   app.get('/health', (req, res) => res.json({ ok: true, store: store.kind, pos: pos.kind }));
 
   // ---------- Public (customer link) ----------
@@ -119,6 +123,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
       return {
         code: b.code, name: b.name, fullName: b.fullName, phone: b.phone, image: b.image, onlineEnabled: s.onlineEnabled, maxParty: s.maxParty,
         pictures: pictureUrls(b),
+        notice: s.notice || '',
         info: {
           address: info.address || '', hours: info.hours || [], kitchenClose: info.kitchenClose || '', features: info.features || [], photos: info.photos || [],
           lat: hasPin ? info.lat : null, lng: hasPin ? info.lng : null,
@@ -137,13 +142,13 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     const date = isDateString(req.query.date) ? req.query.date : dates[0].date;
     const party = intIn(req.query.party, 1, ctx.settings.maxParty) || 2;
     const bookings = await store.listBookings(ctx.branch.code, date);
-    const slots = slotAvailability({ now, date, party, slots: ctx.slots, bookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
+    const slots = slotAvailability({ now, date, party, slots: ctx.slots, overrides: ctx.dayRounds, bookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
       .map(({ time, left, available, reason }) => ({ time, left, available, reason }));
     // Lets the page skip "today" when every slot has passed or is full (older users then
     // land on tomorrow instead of an empty list).
     const today = dates[0].date;
     const todayBookings = date === today ? bookings : await store.listBookings(ctx.branch.code, today);
-    const todayOpen = slotAvailability({ now, date: today, party, slots: ctx.slots, bookings: todayBookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
+    const todayOpen = slotAvailability({ now, date: today, party, slots: ctx.slots, overrides: ctx.dayRounds, bookings: todayBookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
       .some((x) => x.available);
     res.json({ branch: ctx.branch.code, date, party, dates, slots, todayOpen, onlineEnabled: ctx.settings.onlineEnabled, maxParty: ctx.settings.maxParty });
   }));
@@ -158,7 +163,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
       try {
         created = await store.createBooking(
           { ...input, branch: ctx.branch.code, code: newBookingCode(ctx.branch.code), source: 'link', status: 'booked', cancelToken: newCancelToken(), createdBy: 'link' },
-          (dayBookings) => assertCanBook({ now, input, slots: ctx.slots, bookings: dayBookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
+          (dayBookings) => assertCanBook({ now, input, slots: ctx.slots, overrides: ctx.dayRounds, bookings: dayBookings, settings: ctx.settings, closures: ctx.closures, forPublic: true })
         );
       } catch (err) {
         if (err.code !== 'code_clash' && err.code !== 'ER_DUP_ENTRY') throw err;
@@ -219,9 +224,8 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     const date = isDateString(req.query.date) ? req.query.date : today;
     const { bookings, suggestions, posState, isToday, now } = await reconcile(ctx, date);
     const openMap = new Map(posState.openTables.map((t) => [t.table, t]));
-    const slots = [...ctx.slots].filter((s) => s.active !== false)
-      .sort((a, b) => toMinutes(a.time) - toMinutes(b.time))
-      .map((s) => ({ time: s.time, capacity: s.capacity, used: seatsUsed(bookings, date, s.time) }));
+    const slots = slotsForDate(ctx.slots, ctx.dayRounds, date)
+      .map((s) => ({ time: s.time, capacity: s.capacity, closed: s.capacity === 0, used: seatsUsed(bookings, date, s.time) }));
     res.json({
       branch: { code: ctx.branch.code, name: ctx.branch.name, phone: ctx.branch.phone, tableGroups: ctx.branch.tableGroups },
       date, dateLabel: thaiDateLabel(date), isToday, now: bangkokParts(now).time, today,
@@ -231,7 +235,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
         updatedAt: posState.updatedAt ? hhmm(posState.updatedAt) : null,
         openTables: posState.openTables.map((t) => ({ table: t.table, openedAt: hhmm(t.openedAt.toISOString()) }))
       },
-      settings: { posAutoArrive: ctx.settings.posAutoArrive, noShowMinutes: ctx.settings.noShowMinutes },
+      settings: { posAutoArrive: ctx.settings.posAutoArrive, noShowMinutes: ctx.settings.noShowMinutes, staffOverbook: ctx.settings.staffOverbook },
       slots,
       bookings: bookings
         .filter((b) => b.status !== 'cancelled')
@@ -252,7 +256,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     const now = clock();
     const created = await store.createBooking(
       { ...input, branch: ctx.branch.code, code: newBookingCode(ctx.branch.code), source: 'phone', status: 'booked', cancelToken: '', createdBy: req.claims.role },
-      (dayBookings) => assertCanBook({ now, input, slots: ctx.slots, bookings: dayBookings, settings: ctx.settings, closures: [], forPublic: false })
+      (dayBookings) => assertCanBook({ now, input, slots: ctx.slots, overrides: ctx.dayRounds, bookings: dayBookings, settings: ctx.settings, closures: [], forPublic: false })
     );
     res.status(201).json({ id: created.id, code: created.code });
   }));
@@ -298,8 +302,9 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
   }));
 
   // ---------- Admin ----------
-  app.get('/api/admin/branches', requireAdmin, wrap(async (req, res) => {
-    const branches = await store.getBranches();
+  app.get('/api/admin/branches', requireStaff(() => ''), wrap(async (req, res) => {
+    const branches = (await store.getBranches()).filter((b) => req.claims.role === 'admin' || b.code === req.claims.branch);
+    const today = bangkokParts(clock()).date;
     const out = [];
     for (const b of branches) {
       const ctx = await branchCtx(b.code);
@@ -307,6 +312,10 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
       const refs = resolvePictures(b);
       out.push({
         code: b.code, name: b.name, fullName: b.fullName, phone: b.phone, settings: ctx.settings, slots: ctx.slots, closures: ctx.closures, hasStaffPin: Boolean(b.staffPinHash),
+        today, tableGroups: b.tableGroups || [],
+        specialDays: [...new Set([...ctx.dayRounds.map((d) => d.date), ...ctx.closures.map((c) => c.date)])]
+          .filter((d) => d >= today).sort()
+          .map((d) => ({ date: d, label: thaiDateLabel(d), closed: ctx.closures.some((c) => c.date === d), changed: ctx.dayRounds.some((x) => x.date === d) })),
         info: { address: info.address || '', hours: info.hours || [], kitchenClose: info.kitchenClose || '', features: info.features || [], lat: info.lat ?? null, lng: info.lng ?? null },
         pictures: { ...pictureUrls(b), uploaded: { hero: mediaIdOf(refs.hero) !== null, ticket: mediaIdOf(refs.ticket) !== null, logo: mediaIdOf(refs.logo) !== null } }
       });
@@ -314,19 +323,20 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     res.json(out);
   }));
 
-  app.patch('/api/admin/branches/:code', requireAdmin, wrap(async (req, res) => {
+  app.patch('/api/admin/branches/:code', requireManage, wrap(async (req, res) => {
     const ctx = await branchCtx(req.params.code);
     const b = req.body || {};
     const patch = {};
     const bool = (k) => { if (k in b) { if (typeof b[k] !== 'boolean') throw new BookingError('invalid', k); patch[k] = b[k]; } };
     const int = (k, min, max) => { if (k in b) { const v = intIn(b[k], min, max); if (v === null) throw new BookingError('invalid', `${k} ${min}–${max}`); patch[k] = v; } };
-    bool('onlineEnabled'); bool('posAutoArrive');
+    bool('onlineEnabled'); bool('posAutoArrive'); bool('staffOverbook');
+    if ('notice' in b) patch.notice = String(b.notice ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
     int('advanceDays', 0, 60); int('leadMinutes', 0, 240); int('maxParty', 1, 60); int('noShowMinutes', 0, 240);
     const updated = await store.updateBranchSettings(ctx.branch.code, patch);
     res.json({ settings: { ...DEFAULT_BRANCH_SETTINGS, ...updated.settings } });
   }));
 
-  app.put('/api/admin/branches/:code/slots', requireAdmin, wrap(async (req, res) => {
+  app.put('/api/admin/branches/:code/slots', requireManage, wrap(async (req, res) => {
     const ctx = await branchCtx(req.params.code);
     const list = Array.isArray(req.body) ? req.body : req.body?.slots;
     if (!Array.isArray(list) || list.length > 24) throw new BookingError('invalid', 'รอบเวลาไม่ถูกต้อง');
@@ -339,20 +349,94 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
         throw new BookingError('invalid', `รอบ ${time || '?'} ไม่ถูกต้อง`);
       }
       seen.add(time);
-      return { time, capacity, active: s.active !== false };
+      const days = s.days == null ? null : [...new Set((Array.isArray(s.days) ? s.days : []).map(Number))].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+      if (days && !days.length) throw new BookingError('invalid', `รอบ ${time} ต้องมีอย่างน้อย 1 วัน`);
+      return { time, capacity, active: s.active !== false, days: days && days.length < 7 ? days : null };
     });
     res.json({ slots: await store.replaceSlots(ctx.branch.code, slots) });
   }));
 
-  app.post('/api/admin/branches/:code/closures', requireAdmin, wrap(async (req, res) => {
+  app.post('/api/admin/branches/:code/closures', requireManage, wrap(async (req, res) => {
     const ctx = await branchCtx(req.params.code);
     if (!isDateString(req.body?.date)) throw new BookingError('invalid', 'วันที่ไม่ถูกต้อง');
     res.json({ closures: await store.addClosure(ctx.branch.code, req.body.date, String(req.body.note || '').slice(0, 120)) });
   }));
 
-  app.delete('/api/admin/branches/:code/closures/:date', requireAdmin, wrap(async (req, res) => {
+  app.delete('/api/admin/branches/:code/closures/:date', requireManage, wrap(async (req, res) => {
     const ctx = await branchCtx(req.params.code);
     res.json({ closures: await store.removeClosure(ctx.branch.code, req.params.date) });
+  }));
+
+  // One date: its rounds (weekly rounds + that day's changes) with seats already booked.
+  const dayView = async (ctx, date) => {
+    const bookings = await store.listBookings(ctx.branch.code, date);
+    const rounds = slotsForDate(ctx.slots, ctx.dayRounds, date);
+    const times = new Set(rounds.map((x) => x.time));
+    // A round closed or removed after people booked it still shows, so nobody is lost.
+    for (const b of bookings) {
+      if (ACTIVE_STATUSES.has(b.status) && !times.has(b.time)) { rounds.push({ time: b.time, capacity: 0, weekly: null, extra: true, changed: true }); times.add(b.time); }
+    }
+    rounds.sort((a, b) => toMinutes(a.time) - toMinutes(b.time));
+    return {
+      date, label: thaiDateLabel(date), closed: ctx.closures.some((c) => c.date === date),
+      changed: ctx.dayRounds.some((x) => x.date === date),
+      rounds: rounds.map((x) => ({ ...x, booked: seatsUsed(bookings, date, x.time) }))
+    };
+  };
+  const editableDate = (date) => {
+    const today = bangkokParts(clock()).date;
+    if (!isDateString(date) || daysBetween(today, date) < 0 || daysBetween(today, date) > 366) throw new BookingError('invalid', 'เลือกวันนี้หรือวันข้างหน้า');
+    return date;
+  };
+
+  app.get('/api/admin/branches/:code/day', requireManage, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    res.json(await dayView(ctx, editableDate(req.query.date)));
+  }));
+
+  app.put('/api/admin/branches/:code/day/:date', requireManage, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    const date = editableDate(req.params.date);
+    const list = req.body?.rounds;
+    if (!Array.isArray(list) || list.length > 24) throw new BookingError('invalid', 'รอบเวลาไม่ถูกต้อง');
+    const seen = new Set();
+    const rounds = list.map((x) => {
+      const time = String(x.time || '');
+      const m = toMinutes(time);
+      const capacity = intIn(x.capacity, 0, 500);
+      if (!/^\d{2}:\d{2}$/.test(time) || !(m >= 360 && m <= 1410) || capacity === null || seen.has(time)) throw new BookingError('invalid', `รอบ ${time || '?'} ไม่ถูกต้อง`);
+      seen.add(time);
+      return { time, capacity };
+    });
+    await store.replaceDayRounds(ctx.branch.code, date, overridesFor(ctx.slots, date, rounds));
+    res.json(await dayView(await branchCtx(ctx.branch.code), date));
+  }));
+
+  app.delete('/api/admin/branches/:code/day/:date', requireManage, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    const date = editableDate(req.params.date);
+    await store.replaceDayRounds(ctx.branch.code, date, []);
+    res.json(await dayView(await branchCtx(ctx.branch.code), date));
+  }));
+
+  app.put('/api/admin/branches/:code/tables', requireManage, wrap(async (req, res) => {
+    const ctx = await branchCtx(req.params.code);
+    const groups = req.body?.groups;
+    if (!Array.isArray(groups) || groups.length > 20) throw new BookingError('invalid', 'กลุ่มโต๊ะไม่ถูกต้อง');
+    const seen = new Set();
+    const clean = groups.map((g) => {
+      const label = String(g.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 20);
+      if (!label || !Array.isArray(g.tables) || g.tables.length > 80) throw new BookingError('invalid', 'กลุ่มโต๊ะไม่ถูกต้อง');
+      const tables = g.tables.map((t) => normalizeTableNo(t)).filter(Boolean);
+      for (const t of tables) {
+        if (!/^[A-Z0-9-]{1,6}$/.test(t)) throw new BookingError('invalid', `ชื่อโต๊ะ ${t} ยาวหรือมีอักษรพิเศษ`);
+        if (seen.has(t)) throw new BookingError('invalid', `โต๊ะ ${t} ซ้ำ`);
+        seen.add(t);
+      }
+      return { label, tables };
+    });
+    const updated = await store.updateTableGroups(ctx.branch.code, clean);
+    res.json({ tableGroups: updated.tableGroups });
   }));
 
   app.put('/api/admin/branches/:code/pin', requireAdmin, wrap(async (req, res) => {
@@ -362,7 +446,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     res.json({ ok: true });
   }));
 
-  app.patch('/api/admin/branches/:code/info', requireAdmin, wrap(async (req, res) => {
+  app.patch('/api/admin/branches/:code/info', requireManage, wrap(async (req, res) => {
     const ctx = await branchCtx(req.params.code);
     const body = { ...(req.body || {}) };
     if ('map' in body && !parseMapLocation(body.map)) {
@@ -376,7 +460,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
 
   // Pictures: raw image body (the settings page resizes to WebP first).
   const imageBody = express.raw({ type: ['image/*', 'application/octet-stream'], limit: MAX_UPLOAD_BYTES });
-  app.post('/api/admin/branches/:code/pictures/:slot', requireAdmin, imageBody, wrap(async (req, res) => {
+  app.post('/api/admin/branches/:code/pictures/:slot', requireManage, imageBody, wrap(async (req, res) => {
     const ctx = await branchCtx(req.params.code);
     const slot = req.params.slot;
     if (!PICTURE_SLOTS.includes(slot)) throw new BookingError('invalid', 'ตำแหน่งรูปไม่ถูกต้อง');
@@ -394,7 +478,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
   }));
 
   // Remove a venue photo by position, or put hero/ticket/logo back to the built-in picture.
-  app.delete('/api/admin/branches/:code/pictures/:slot/:index?', requireAdmin, wrap(async (req, res) => {
+  app.delete('/api/admin/branches/:code/pictures/:slot/:index?', requireManage, wrap(async (req, res) => {
     const ctx = await branchCtx(req.params.code);
     const slot = req.params.slot;
     const refs = resolvePictures(ctx.branch);

@@ -5,7 +5,7 @@
 const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
 export const createMemoryStore = () => {
-  const state = { branches: new Map(), slots: new Map(), closures: new Map(), bookings: [], app: {}, media: new Map(), nextId: 1, nextMediaId: 1 };
+  const state = { branches: new Map(), slots: new Map(), closures: new Map(), bookings: [], app: {}, media: new Map(), dayRounds: [], nextId: 1, nextMediaId: 1 };
   const queues = new Map();
 
   const locked = (key, fn) => {
@@ -58,6 +58,17 @@ export const createMemoryStore = () => {
     async setAppSetting(key, value) { state.app[key] = value; },
     async getSlots(code) { return clone(state.slots.get(code) || []); },
     async replaceSlots(code, slots) { branchOrThrow(code); state.slots.set(code, clone(slots)); return clone(slots); },
+    async getDayRounds(code, fromDate) {
+      return clone(state.dayRounds.filter((r) => r.branch === code && r.date >= fromDate)
+        .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time))
+        .map(({ date, time, capacity }) => ({ date, time, capacity })));
+    },
+    async replaceDayRounds(code, date, rounds) {
+      branchOrThrow(code);
+      state.dayRounds = state.dayRounds.filter((r) => !(r.branch === code && r.date === date))
+        .concat(rounds.map((r) => ({ branch: code, date, time: r.time, capacity: r.capacity })));
+    },
+    async updateTableGroups(code, groups) { branchOrThrow(code).tableGroups = clone(groups); return clone(state.branches.get(code)); },
     async getClosures(code) { return clone(state.closures.get(code) || []); },
     async addClosure(code, date, note = '') {
       const list = state.closures.get(code) || [];

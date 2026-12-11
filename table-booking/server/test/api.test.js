@@ -108,7 +108,7 @@ test('PIN login, branch scoping and lockout', async (t) => {
   assert.equal((await s.call('GET', '/api/staff/day?branch=KK', undefined, kk)).status, 200);
   assert.equal((await s.call('GET', '/api/staff/day?branch=SK', undefined, kk)).status, 403);
   assert.equal((await s.call('GET', '/api/staff/day?branch=KK')).status, 401);
-  assert.equal((await s.call('GET', '/api/admin/branches', undefined, kk)).status, 403);
+  assert.equal((await s.call('PUT', '/api/admin/branches/KK/pin', { pin: '4321' }, kk)).status, 403);
   const admin = await s.login('', '9999');
   assert.equal((await s.call('GET', '/api/staff/day?branch=SK', undefined, admin)).status, 200);
   for (let i = 0; i < 5; i += 1) assert.equal((await s.call('POST', '/api/auth/login', { branch: 'SK', pin: '0000' })).status, 401);
@@ -203,7 +203,7 @@ test('admin shop info: edit details, hours, features, map link', async (t) => {
   t.after(s.close);
   const admin = await s.login('', '9999');
   const staff = await s.login('KK', '1111');
-  assert.equal((await s.call('PATCH', '/api/admin/branches/KK/info', { address: 'x' }, staff)).status, 403);
+  assert.equal((await s.call('PATCH', '/api/admin/branches/SK/info', { address: 'x' }, staff)).status, 403);
   assert.equal((await s.call('PATCH', '/api/admin/branches/KK/info', { phone: '12' }, admin)).status, 400);
   assert.equal((await s.call('PATCH', '/api/admin/branches/KK/info', { hours: [{ days: [1, 2], open: '10:00', close: '20:00' }, { days: [2], open: '11:00', close: '21:00' }] }, admin)).status, 400);
   assert.equal((await s.call('PATCH', '/api/admin/branches/KK/info', { map: 'ไม่ใช่ลิงก์' }, admin)).status, 400);
@@ -265,4 +265,83 @@ test('admin pictures: upload, replace, serve, remove, reject non-images', async 
   assert.equal(adminView.pictures.uploaded.hero, false);
   // the other branch is untouched
   assert.equal((await s.call('GET', '/api/public/branches')).body.find((b) => b.code === 'KK').pictures.hero, '/img/kk-hero.webp');
+});
+
+test('staff manage their own branch settings, not others, not PINs', async (t) => {
+  const s = await boot();
+  t.after(s.close);
+  const kk = await s.login('KK', '1111');
+  const list = await s.call('GET', '/api/admin/branches', undefined, kk);
+  assert.deepEqual(list.body.map((b) => b.code), ['KK']);
+  assert.equal((await s.call('PATCH', '/api/admin/branches/KK', { maxParty: 12 }, kk)).status, 200);
+  assert.equal((await s.call('PATCH', '/api/admin/branches/SK', { maxParty: 12 }, kk)).status, 403);
+  assert.equal((await s.call('PUT', '/api/admin/branches/KK/pin', { pin: '4444' }, kk)).status, 403);
+  assert.equal((await s.call('PUT', '/api/admin/branches/SK/day/2026-12-11', { rounds: [] }, kk)).status, 403);
+  assert.equal((await s.call('GET', '/api/admin/branches', undefined)).status, 401);
+});
+
+test('weekly rounds by weekday, one-day changes, notice and overbooking', async (t) => {
+  const s = await boot();
+  t.after(s.close);
+  const kk = await s.login('KK', '1111');
+  await s.call('PATCH', '/api/admin/branches/KK', { advanceDays: 14 }, kk);
+  const times = async (date) => (await s.call('GET', `/api/public/availability?branch=KK&date=${date}&party=2`)).body.slots.filter((x) => x.available).map((x) => x.time);
+
+  // 20:00 only Fri–Sun (2026-12-11 is a Friday, 2026-12-14 a Monday)
+  const slots = [{ time: '12:00', capacity: 10 }, { time: '18:00', capacity: 4 }, { time: '20:00', capacity: 10, days: [5, 6, 0] }];
+  assert.equal((await s.call('PUT', '/api/admin/branches/KK/slots', [{ time: '20:00', capacity: 5, days: [] }], kk)).status, 400);
+  await s.call('PUT', '/api/admin/branches/KK/slots', slots, kk);
+  assert.deepEqual(await times('2026-12-11'), ['12:00', '18:00', '20:00']);
+  assert.deepEqual(await times('2026-12-14'), ['12:00', '18:00']);
+
+  // Friday only: close 12:00, 18:00 down to 2 seats, extra 21:00
+  const day = await s.call('PUT', '/api/admin/branches/KK/day/2026-12-11', { rounds: [{ time: '18:00', capacity: 2 }, { time: '20:00', capacity: 10 }, { time: '21:00', capacity: 6 }] }, kk);
+  assert.equal(day.status, 200);
+  assert.deepEqual(day.body.rounds.map((r) => [r.time, r.capacity, r.extra]), [['12:00', 0, false], ['18:00', 2, false], ['20:00', 10, false], ['21:00', 6, true]]);
+  assert.deepEqual(await times('2026-12-11'), ['18:00', '20:00', '21:00']);
+  assert.deepEqual(await times('2026-12-18'), ['12:00', '18:00', '20:00'], 'next Friday untouched');
+  const closedRound = await s.call('POST', '/api/public/bookings', guest({ date: '2026-12-11', time: '12:00', party: 2 }));
+  assert.equal(closedRound.body.code, 'round_closed');
+  assert.equal((await s.call('POST', '/api/public/bookings', guest({ date: '2026-12-11', time: '18:00', party: 2 }))).status, 201);
+
+  // staff may not overbook until the switch is on
+  const phone = { branch: 'KK', date: '2026-12-11', time: '18:00', party: 3, name: 'โทรมา', phone: '0899999999' };
+  assert.equal((await s.call('POST', '/api/staff/bookings', phone, kk)).status, 409);
+  await s.call('PATCH', '/api/admin/branches/KK', { staffOverbook: true, notice: '  วันศุกร์นี้   ปิดรอบเที่ยง ' }, kk);
+  assert.equal((await s.call('POST', '/api/staff/bookings', phone, kk)).status, 201);
+  const pub = (await s.call('GET', '/api/public/branches')).body.find((b) => b.code === 'KK');
+  assert.equal(pub.notice, 'วันศุกร์นี้ ปิดรอบเที่ยง');
+
+  // special days list, and reset brings the weekly rounds back
+  const admin = (await s.call('GET', '/api/admin/branches', undefined, kk)).body[0];
+  assert.deepEqual(admin.specialDays.map((d) => d.date), ['2026-12-11']);
+  const reset = await s.call('DELETE', '/api/admin/branches/KK/day/2026-12-11', undefined, kk);
+  assert.deepEqual(reset.body.rounds.map((r) => [r.time, r.booked]), [['12:00', 0], ['18:00', 5], ['20:00', 0]]);
+  assert.equal((await s.call('GET', '/api/admin/branches/KK/day?date=2026-12-01', undefined, kk)).status, 400, 'past dates are not editable');
+});
+
+test('a closed round with bookings stays visible to staff', async (t) => {
+  const s = await boot();
+  t.after(s.close);
+  const kk = await s.login('KK', '1111');
+  await s.call('POST', '/api/public/bookings', guest({ time: '19:00' }));
+  const day = await s.call('PUT', '/api/admin/branches/KK/day/2026-12-11', { rounds: [{ time: '11:00', capacity: 30 }] }, kk);
+  const r19 = day.body.rounds.find((r) => r.time === '19:00');
+  assert.equal(r19.capacity, 0);
+  assert.equal(r19.booked, 4);
+  const staffDay = await s.call('GET', '/api/staff/day?branch=KK&date=2026-12-11', undefined, kk);
+  assert.equal(staffDay.body.bookings.length, 1);
+  assert.ok(staffDay.body.slots.find((x) => x.time === '19:00').closed);
+});
+
+test('table list can be edited', async (t) => {
+  const s = await boot();
+  t.after(s.close);
+  const kk = await s.login('KK', '1111');
+  assert.equal((await s.call('PUT', '/api/admin/branches/KK/tables', { groups: [{ label: 'ใน', tables: ['1', '1'] }] }, kk)).status, 400);
+  assert.equal((await s.call('PUT', '/api/admin/branches/KK/tables', { groups: [{ label: 'ใน', tables: ['โต๊ะยาวมาก'] }] }, kk)).status, 400);
+  const ok = await s.call('PUT', '/api/admin/branches/KK/tables', { groups: [{ label: 'ในร้าน', tables: ['01', '2', 'v10'] }, { label: 'สวน', tables: ['S1'] }] }, kk);
+  assert.deepEqual(ok.body.tableGroups, [{ label: 'ในร้าน', tables: ['1', '2', 'V10'] }, { label: 'สวน', tables: ['S1'] }]);
+  const day = await s.call('GET', '/api/staff/day?branch=KK', undefined, kk);
+  assert.deepEqual(day.body.branch.tableGroups[1].tables, ['S1']);
 });

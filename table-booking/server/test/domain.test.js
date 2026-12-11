@@ -129,3 +129,17 @@ test('short map links follow redirects only to Google', async () => {
   assert.equal(await expandMapLink('http://maps.app.goo.gl/abc', fake), null);
   assert.equal(await expandMapLink('https://example.com/@1,2,3z', fake), null);
 });
+
+import { overridesFor, slotsForDate } from '../src/domain/booking.js';
+
+test('rounds for a date and the changes needed to reach a wanted list', () => {
+  const slots = [{ time: '12:00', capacity: 10 }, { time: '20:00', capacity: 8, days: [5, 6] }, { time: '13:00', capacity: 5, active: false }];
+  assert.deepEqual(slotsForDate(slots, [], '2026-12-14').map((x) => x.time), ['12:00']); // Monday
+  assert.deepEqual(slotsForDate(slots, [], '2026-12-12').map((x) => x.time), ['12:00', '20:00']); // Saturday
+  const want = [{ time: '12:00', capacity: 10 }, { time: '21:00', capacity: 4 }];
+  const ov = overridesFor(slots, '2026-12-12', want);
+  assert.deepEqual(ov, [{ time: '20:00', capacity: 0 }, { time: '21:00', capacity: 4 }]);
+  const after = slotsForDate(slots, ov.map((o) => ({ ...o, date: '2026-12-12' })), '2026-12-12');
+  assert.deepEqual(after.map((x) => [x.time, x.capacity]), [['12:00', 10], ['20:00', 0], ['21:00', 4]]);
+  assert.deepEqual(overridesFor(slots, '2026-12-12', [{ time: '12:00', capacity: 10 }, { time: '20:00', capacity: 8 }]), []);
+});

@@ -14,4 +14,4 @@ MPID=$!
 trap 'kill "$MPID" 2>/dev/null || true; wait "$MPID" 2>/dev/null || true' EXIT
 for i in $(seq 1 60); do mysqladmin --no-defaults -h 127.0.0.1 -P "$PORT" -u root ping >/dev/null 2>&1 && break; sleep 0.5; done
 mysqladmin --no-defaults -h 127.0.0.1 -P "$PORT" -u root ping
-BOOKING_TEST_DB_HOST=127.0.0.1 BOOKING_TEST_DB_PORT="$PORT" BOOKING_TEST_DB_USER=root BOOKING_TEST_DB_PASSWORD= node --test --test-concurrency=1 test/*.test.js
+BOOKING_TEST_DB_HOST=127.0.0.1 BOOKING_TEST_DB_PORT="$PORT" BOOKING_TEST_DB_USER=root BOOKING_TEST_DB_PASSWORD= node --test --test-concurrency=1 --test-timeout="${BOOKING_TEST_TIMEOUT:-60000}" test/*.test.js

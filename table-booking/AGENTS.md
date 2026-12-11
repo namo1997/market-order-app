@@ -13,7 +13,7 @@
 | POS | `server/src/domain/pos.js` (มาแล้วเอง/ไม่มา/แนะนำโต๊ะ), `server/src/pos/clickhousePos.js` (อ่าน `dedeorderonline.tableinfo`) |
 | ผังโต๊ะ/โซน | `server/src/domain/layout.js` (เลขโต๊ะจริงจาก POS 30 วัน, โซน POS → สาขา) |
 | ฐานข้อมูล | `server/src/schema.sql` (MySQL), `store/mysqlStore.js` (Production), `store/memoryStore.js` (เทสต์/พรีวิวเท่านั้น) |
-| หน้าเว็บ (React/Vite) | `client/src/pages/Book.jsx` ลูกค้า `/` (`?b=kk` / `?b=sk` ซ่อนตัวเลือกสาขา; ออกแบบสำหรับผู้สูงอายุ: ตัวอักษร ≥16px ปุ่ม ≥48px ห้ามลด), `Staff.jsx` คิวจอง `/staff`, `Settings.jsx` ตั้งค่า `/staff/settings` (+ `ShopSettings.jsx` รูปภาพร้าน/ข้อมูลร้าน/เวลาเปิด/จุดเด่น/ตำแหน่งแผนที่) |
+| หน้าเว็บ (React/Vite) | `client/src/pages/Book.jsx` ลูกค้า `/` (`?b=kk` / `?b=sk` ซ่อนตัวเลือกสาขา; ออกแบบสำหรับผู้สูงอายุ: ตัวอักษร ≥16px ปุ่ม ≥48px ห้ามลด), `Staff.jsx` คิวจอง `/staff`, `Settings.jsx` ตั้งค่า `/staff/settings` แบบแท็บ รายวัน/รอบเวลา/กติกา/โต๊ะ/ร้าน (`SettingsTabs.jsx`, `ShopSettings.jsx`) |
 | รูปอาหาร | `client/public/img/*` มาจากเพจ Facebook ของร้านเอง (โพสต์ ต.ค.–พ.ย. 2569) ครอปตัดตัวหนังสือออก; ต้นฉบับบน SSD `SOLAO/market-order/tmp/table-booking-mockup/photos/raw` |
 
 ## ดีไซน์ (ปรับ 10 ธ.ค. 2569 ตามคำสั่งเจ้าของ)
@@ -25,7 +25,7 @@
 
 ## ตาราง (MySQL)
 
-`tb_branches` (KK คันคลอง, SK บ้านเจ๊ สาขาต้นเปา สันกำแพง; settings JSON, info JSON = ที่อยู่/เวลาเปิด/พิกัด/รูปบรรยากาศ, ผังโต๊ะ, โซน POS, PIN พนักงานแบบ hash) · `tb_slots` (รอบเวลา + ที่นั่ง) · `tb_closures` (วันปิดรับ) · `tb_bookings` (status `booked/arrived/no_show/cancelled`, `arrived_via` `staff/pos/auto`) · `tb_media` (รูปที่เจ้าของอัปโหลด เก็บในฐาน MEDIUMBLOB, เสิร์ฟ `/media/<id>` แคชถาวร; `info.pictures` เก็บ `img:<ชื่อไฟล์ใน public/img>` หรือ `media:<id>`) · `tb_app_settings` (`admin_pin_hash`)
+`tb_branches` (KK คันคลอง, SK บ้านเจ๊ สาขาต้นเปา สันกำแพง; settings JSON, info JSON = ที่อยู่/เวลาเปิด/พิกัด/รูปบรรยากาศ, ผังโต๊ะ, โซน POS, PIN พนักงานแบบ hash) · `tb_slots` (รอบเวลา + ที่นั่ง) · `tb_closures` (วันปิดรับ) · `tb_bookings` (status `booked/arrived/no_show/cancelled`, `arrived_via` `staff/pos/auto`) · `tb_day_rounds` (รอบของวันเดียว: capacity 0 = ปิดรอบวันนั้น, เวลาที่ไม่ใช่รอบประจำ = รอบพิเศษวันนั้น) · `tb_slots.days` (วันในสัปดาห์ที่มีรอบ, NULL = ทุกวัน) · `tb_media` (รูปที่เจ้าของอัปโหลด เก็บในฐาน MEDIUMBLOB, เสิร์ฟ `/media/<id>` แคชถาวร; `info.pictures` เก็บ `img:<ชื่อไฟล์ใน public/img>` หรือ `media:<id>`) · `tb_app_settings` (`admin_pin_hash`)
 
 ทุก write ที่กระทบที่นั่งล็อกแถวสาขา (`SELECT … FOR UPDATE`) ก่อนนับที่นั่ง จองชนพร้อมกันจึงไม่เกินความจุ
 
@@ -88,3 +88,12 @@ ssd-workspace.mjs run --project market-order-system --source <worktree> -- bash 
 - รูปหน้าจอง / รูปบนใบจอง / โลโก้ / รูปบรรยากาศ (สูงสุด 8) อัปโหลดจากมือถือในหน้าตั้งค่า. หน้าเว็บย่อเป็น WebP ก่อนส่ง (โลโก้ตัดสี่เหลี่ยม 512px, รูปอื่นด้านยาว ≤1600px); เซิร์ฟเวอร์รับเฉพาะ JPEG/PNG/WebP ที่ตรวจจาก byte จริง ≤4 MB.
 - "ใช้รูปเดิม" ลบรูปที่อัปโหลดแล้วกลับไปใช้ไฟล์ใน `client/public/img`.
 - ตำแหน่งแผนที่: วางลิงก์ Google Maps (รวมลิงก์แชร์ `maps.app.goo.gl` ที่เซิร์ฟเวอร์ตามไปหาพิกัด เฉพาะโดเมน Google) หรือพิมพ์ `lat,lng`.
+
+## หน้าตั้งค่า: พนักงานใช้เองได้ (เจ้าของสั่ง 11 ธ.ค. 69 "ต้องยืดหยุ่นมากๆ สำหรับพนักงาน")
+
+- PIN พนักงานสาขาเข้า `/staff/settings` ได้ เห็นและแก้ได้เฉพาะสาขาตัวเอง (API ใช้ `requireManage` = admin ทุกสาขา หรือ staff สาขานั้น). เฉพาะ PIN แอดมินเท่านั้นที่ตั้ง PIN พนักงานและสลับสาขาได้.
+- รายวัน: เปิด/ปิดรับจองทั้งวัน, ปิดบางรอบ, ปรับที่นั่ง, เพิ่มรอบพิเศษ ของวันเดียว แล้ว "กลับเป็นรอบปกติ" ได้. รอบที่ปิดแต่มีคนจองแล้วยังแสดง "ปิด · มีจอง N" ไม่ให้ลูกค้าหาย.
+- รอบเวลา: รอบประจำ + เลือกวันในสัปดาห์ที่มีรอบ (เช่น 20:00 เฉพาะ ศ.–อา.).
+- กติกา: รับจองผ่านลิงก์, ประกาศบนหน้าจอง (≤200 ตัวอักษร), จองล่วงหน้า, ต้องจองก่อนถึงเวลา, สูงสุดต่อครั้ง, POS มาแล้ว, ไม่มา, พนักงานรับจองเกินที่นั่งได้ (`staffOverbook`, ค่าเริ่ม ปิด).
+- โต๊ะ: แก้ผังโต๊ะเอง เพิ่มแบบช่วง `10-19` / `V1-V5`, แตะ 2 ครั้งเพื่อลบ. เลขโต๊ะต้องตรง POS เพราะใช้จับคู่ POS.
+- ตอนสร้างตาราง ตัดคอมเมนต์ท้ายบรรทัดของ schema ก่อนแยกคำสั่งด้วย `;` แล้ว (เคยพังเพราะมี `;` ในคอมเมนต์); `scripts/test-mysql.sh` มี time limit ต่อเทสต์ (`BOOKING_TEST_TIMEOUT`).

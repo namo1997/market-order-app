@@ -39,6 +39,43 @@ export const seatsUsed = (bookings, date, time) => bookings
   .filter((b) => b.date === date && b.time === time && ACTIVE_STATUSES.has(b.status))
   .reduce((sum, b) => sum + Number(b.party || 0), 0);
 
+export const weekdayOf = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();
+
+// The rounds of one date: weekly rounds that run on that weekday (days empty = every day),
+// then that date's own changes. A change with capacity 0 closes the round for the day; a
+// time that is not a weekly round adds a round for that day only.
+export const slotsForDate = (slots, overrides, date) => {
+  const wd = weekdayOf(date);
+  const map = new Map();
+  for (const s of slots || []) {
+    if (s.active === false) continue;
+    if (Array.isArray(s.days) && s.days.length && !s.days.includes(wd)) continue;
+    map.set(s.time, { time: s.time, capacity: Number(s.capacity), weekly: Number(s.capacity), extra: false, changed: false });
+  }
+  for (const o of overrides || []) {
+    if (o.date !== date) continue;
+    const cur = map.get(o.time);
+    if (cur) map.set(o.time, { ...cur, capacity: Number(o.capacity), changed: Number(o.capacity) !== cur.weekly });
+    else if (Number(o.capacity) > 0) map.set(o.time, { time: o.time, capacity: Number(o.capacity), weekly: null, extra: true, changed: true });
+  }
+  return [...map.values()].sort((a, b) => toMinutes(a.time) - toMinutes(b.time));
+};
+
+// What to store for one date so that its rounds become `rounds` ({time, capacity}).
+export const overridesFor = (slots, date, rounds) => {
+  const weekly = slotsForDate(slots, [], date);
+  const want = new Map(rounds.map((r) => [r.time, Number(r.capacity)]));
+  const out = [];
+  for (const w of weekly) {
+    if (!want.has(w.time)) out.push({ time: w.time, capacity: 0 });
+    else if (want.get(w.time) !== w.weekly) out.push({ time: w.time, capacity: want.get(w.time) });
+  }
+  for (const [time, capacity] of want) {
+    if (!weekly.some((w) => w.time === time) && capacity > 0) out.push({ time, capacity });
+  }
+  return out;
+};
+
 // Dates a customer may pick: today .. today+advanceDays, flagged when closed.
 export const bookableDates = ({ now, settings, closures }) => {
   const today = bangkokParts(now).date;
@@ -51,20 +88,21 @@ export const bookableDates = ({ now, settings, closures }) => {
 
 // Per-slot availability for one branch/day. `forPublic` applies lead time and the
 // online switch; staff may still book any slot with seats (e.g. a phone call at 11:55).
-export const slotAvailability = ({ now, date, party, slots, bookings, settings, closures, forPublic = true }) => {
+export const slotAvailability = ({ now, date, party, slots, overrides = [], bookings, settings, closures, forPublic = true }) => {
   const nowParts = bangkokParts(now);
   const dayOffset = daysBetween(nowParts.date, date);
   const closed = (closures || []).some((c) => c.date === date);
-  return slots
-    .filter((s) => s.active !== false)
-    .sort((a, b) => toMinutes(a.time) - toMinutes(b.time))
+  const overbook = !forPublic && settings.staffOverbook;
+  return slotsForDate(slots, overrides, date)
     .map((slot) => {
       const left = Math.max(0, Number(slot.capacity) - seatsUsed(bookings, date, slot.time));
       let reason = null;
       if (forPublic && !settings.onlineEnabled) reason = 'offline';
       else if (closed) reason = 'closed';
+      else if (forPublic && Number(slot.capacity) === 0) reason = 'round_closed';
       else if (dayOffset < 0 || (forPublic && dayOffset > settings.advanceDays)) reason = 'out_of_range';
       else if (dayOffset === 0 && toMinutes(slot.time) < nowParts.minutes + (forPublic ? settings.leadMinutes : -30)) reason = 'past';
+      else if (overbook) reason = null;
       else if (left === 0) reason = 'full';
       else if (left < party) reason = 'not_enough';
       return { time: slot.time, capacity: Number(slot.capacity), left, available: reason === null, reason };
@@ -90,15 +128,16 @@ export const validateBookingInput = (input, { maxParty }) => {
 };
 
 // Final capacity / rule check inside the store's write lock or transaction.
-export const assertCanBook = ({ now, input, slots, bookings, settings, closures, forPublic, excludeId = null }) => {
+export const assertCanBook = ({ now, input, slots, overrides = [], bookings, settings, closures, forPublic, excludeId = null }) => {
   const others = bookings.filter((b) => b.id !== excludeId);
-  const slot = slotAvailability({ now, date: input.date, party: input.party, slots, bookings: others, settings, closures, forPublic })
+  const slot = slotAvailability({ now, date: input.date, party: input.party, slots, overrides, bookings: others, settings, closures, forPublic })
     .find((s) => s.time === input.time);
   if (!slot) throw new BookingError('no_slot', 'ขออภัย ไม่มีรอบเวลานี้');
   if (!slot.available) {
     const messages = {
       offline: 'ขออภัย สาขานี้ปิดรับจองออนไลน์',
       closed: 'ขออภัย วันนี้ปิดรับจอง',
+      round_closed: 'ขออภัย รอบเวลานี้ปิดรับจอง',
       out_of_range: 'ขออภัย วันที่เลือกเกินช่วงที่รับจอง',
       past: 'ขออภัย รอบเวลานี้เลยเวลาจองแล้ว',
       full: 'ขออภัย รอบนี้เต็มแล้ว',

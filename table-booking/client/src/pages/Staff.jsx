@@ -102,7 +102,7 @@ function TableSheet({ booking, day, onPick, onCancel, onClose }) {
 
 function PhoneSheet({ day, onSaved, onClose }) {
   const nowMin = toMin(day.now);
-  const times = day.slots.map((s) => s.time).filter((t) => !day.isToday || toMin(t) >= nowMin - 30);
+  const times = day.slots.filter((s) => !s.closed || day.settings.staffOverbook).map((s) => s.time).filter((t) => !day.isToday || toMin(t) >= nowMin - 30);
   const [time, setTime] = useState(times[0] || '');
   const [party, setParty] = useState(2);
   const [name, setName] = useState('');
@@ -226,7 +226,7 @@ export default function Staff() {
               {BRANCHES.map((b) => <button key={b.code} type="button" aria-pressed={b.code === branch} onClick={() => { setBranch(b.code); setDismissed({}); }}>{b.name}</button>)}
             </div>
           ) : <b className="branch-tag">{BRANCHES.find((b) => b.code === branch)?.name}</b>}
-          {isAdmin && <button type="button" className="icon-btn" aria-label="ตั้งค่า" onClick={() => navigate('/staff/settings')}><Gear size={20} /></button>}
+          <button type="button" className="icon-btn" aria-label="ตั้งค่า" onClick={() => navigate('/staff/settings')}><Gear size={20} /></button>
         </div>
       </div>
 

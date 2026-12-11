@@ -207,6 +207,7 @@ export default function Book() {
         <div className="sheet-top">
           <h1>จองโต๊ะ</h1>
           <p className="lead">{current?.fullName || ' '}</p>
+          {current?.notice && <p className="notice-box" role="note">{current.notice}</p>}
         </div>
 
         {!locked && branches.length > 1 && (

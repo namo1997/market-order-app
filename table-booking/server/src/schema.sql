@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS tb_slots (
   time CHAR(5) NOT NULL,
   capacity INT NOT NULL,
   active TINYINT(1) NOT NULL DEFAULT 1,
+  days VARCHAR(20) NULL, -- weekdays the round runs, "0,5,6" (0 = Sunday), NULL = every day
   UNIQUE KEY uq_slot (branch_code, time),
   CONSTRAINT fk_slot_branch FOREIGN KEY (branch_code) REFERENCES tb_branches(code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -31,6 +32,17 @@ CREATE TABLE IF NOT EXISTS tb_closures (
   note VARCHAR(120) NOT NULL DEFAULT '',
   PRIMARY KEY (branch_code, date),
   CONSTRAINT fk_closure_branch FOREIGN KEY (branch_code) REFERENCES tb_branches(code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One date's own rounds: capacity 0 closes a weekly round that day, a time that is not a
+-- weekly round adds a round for that day only.
+CREATE TABLE IF NOT EXISTS tb_day_rounds (
+  branch_code VARCHAR(8) NOT NULL,
+  date DATE NOT NULL,
+  time CHAR(5) NOT NULL,
+  capacity INT NOT NULL,
+  PRIMARY KEY (branch_code, date, time),
+  CONSTRAINT fk_dayround_branch FOREIGN KEY (branch_code) REFERENCES tb_branches(code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS tb_bookings (

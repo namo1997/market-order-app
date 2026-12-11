@@ -87,7 +87,10 @@ export const createMysqlStore = (dbConfig) => {
     kind: 'mysql',
     async migrate(schemaPath) {
       const sql = (await fs.readFile(schemaPath, 'utf8'))
-        .split('\n').filter((line) => !line.trim().startsWith('--')).join('\n');
+        .split('\n')
+        .filter((line) => !line.trim().startsWith('--'))
+        .map((line) => line.replace(/\s--\s.*$/, '')) // trailing comments may contain ';'
+        .join('\n');
       for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) {
         await pool.query(stmt);
       }
@@ -154,18 +157,37 @@ export const createMysqlStore = (dbConfig) => {
       await pool.query('INSERT INTO tb_app_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)', [key, value]);
     },
     async getSlots(code) {
-      const [rows] = await pool.query('SELECT time, capacity, active FROM tb_slots WHERE branch_code = ? ORDER BY time', [code]);
-      return rows.map((r) => ({ time: r.time, capacity: Number(r.capacity), active: Boolean(r.active) }));
+      const [rows] = await pool.query('SELECT time, capacity, active, days FROM tb_slots WHERE branch_code = ? ORDER BY time', [code]);
+      return rows.map((r) => ({
+        time: r.time, capacity: Number(r.capacity), active: Boolean(r.active),
+        days: r.days ? String(r.days).split(',').map(Number) : null
+      }));
     },
     async replaceSlots(code, slots) {
       await inTx(async (c) => {
         await c.query('SELECT code FROM tb_branches WHERE code = ? FOR UPDATE', [code]);
         await c.query('DELETE FROM tb_slots WHERE branch_code = ?', [code]);
         for (const s of slots) {
-          await c.query('INSERT INTO tb_slots (branch_code, time, capacity, active) VALUES (?, ?, ?, ?)', [code, s.time, s.capacity, s.active === false ? 0 : 1]);
+          await c.query('INSERT INTO tb_slots (branch_code, time, capacity, active, days) VALUES (?, ?, ?, ?, ?)',
+            [code, s.time, s.capacity, s.active === false ? 0 : 1, Array.isArray(s.days) && s.days.length ? s.days.join(',') : null]);
         }
       });
       return this.getSlots(code);
+    },
+    async getDayRounds(code, fromDate) {
+      const [rows] = await pool.query('SELECT date, time, capacity FROM tb_day_rounds WHERE branch_code = ? AND date >= ? ORDER BY date, time', [code, fromDate]);
+      return rows.map((r) => ({ date: String(r.date).slice(0, 10), time: r.time, capacity: Number(r.capacity) }));
+    },
+    async replaceDayRounds(code, date, rounds) {
+      await inTx(async (c) => {
+        await c.query('SELECT code FROM tb_branches WHERE code = ? FOR UPDATE', [code]);
+        await c.query('DELETE FROM tb_day_rounds WHERE branch_code = ? AND date = ?', [code, date]);
+        for (const r of rounds) await c.query('INSERT INTO tb_day_rounds (branch_code, date, time, capacity) VALUES (?, ?, ?, ?)', [code, date, r.time, r.capacity]);
+      });
+    },
+    async updateTableGroups(code, groups) {
+      await pool.query('UPDATE tb_branches SET table_groups = ? WHERE code = ?', [JSON.stringify(groups), code]);
+      return this.getBranch(code);
     },
     async getClosures(code) {
       const [rows] = await pool.query('SELECT date, note FROM tb_closures WHERE branch_code = ? ORDER BY date', [code]);
