@@ -6,6 +6,22 @@ export const session = {
   clear() { localStorage.removeItem(TOKEN_KEY); }
 };
 
+// No-PIN mode (server BOOKING_OPEN_ACCESS): store an owner session without a token so the
+// staff and settings pages open straight away. If PINs come back, the 401 clears it.
+export const openSession = async () => {
+  if (session.get()) return session.get();
+  try {
+    const res = await fetch('/api/auth/mode');
+    const mode = await res.json();
+    if (mode.pin === false) {
+      const s = { token: '', role: 'admin', branch: null, open: true };
+      session.set(s);
+      return s;
+    }
+  } catch { /* offline: fall back to the PIN screen */ }
+  return null;
+};
+
 export class ApiError extends Error {
   constructor(status, body) {
     super(body?.error || 'ระบบขัดข้อง');

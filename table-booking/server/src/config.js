@@ -14,6 +14,9 @@ export const config = {
   // memory = in-process store for tests/local preview only; mysql = Production.
   store: process.env.BOOKING_STORE || (process.env.BOOKING_DB_HOST ? 'mysql' : 'memory'),
   serveClient: process.env.SERVE_CLIENT === 'true',
+  // Owner decision 11 Dec 2026 (test site): no PIN — anyone with the link can open the
+  // staff and settings pages. Turn off before real use (the queue shows customer phones).
+  openAccess: process.env.BOOKING_OPEN_ACCESS === 'true',
   tokenSecret: process.env.BOOKING_TOKEN_SECRET || '',
   tokenHours: num(process.env.BOOKING_TOKEN_HOURS, 14),
   adminPin: process.env.BOOKING_ADMIN_PIN || '',

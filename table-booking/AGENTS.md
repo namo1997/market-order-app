@@ -105,6 +105,7 @@ ssd-workspace.mjs run --project market-order-system --source <worktree> -- bash 
 - service `table-booking` (id `766c87e8-34b8-456f-8b04-d591e1a97c9b`) ใน project market-order-system / production, ไม่ผูก GitHub, ปล่อยด้วย `railway up` จาก commit `2f879b33`
 - ลิงก์: https://table-booking-production-75d0217a.up.railway.app (ลูกค้า `/`, ร้าน `/staff`, ตั้งค่า `/staff/settings`)
 - `BOOKING_STORE=memory` → การจองหายทุกครั้งที่รีสตาร์ท/ปล่อยใหม่ (ตั้งใจสำหรับช่วงทดสอบ); `CLICKHOUSE_*` อ้างอิงตัวแปรของ `market-order-app` (`${{market-order-app.CLICKHOUSE_*}}`) ไม่ได้คัดลอกค่า; `BOOKING_TOKEN_SECRET` สุ่มแล้ว
-- ยังไม่ได้ตั้ง PIN → หน้าร้าน/ตั้งค่าเข้าไม่ได้จนเจ้าของเพิ่ม `BOOKING_ADMIN_PIN`, `BOOKING_STAFF_PIN_KK`, `BOOKING_STAFF_PIN_SK` ในหน้า Variables ของ service (ใน memory store PIN ที่เปลี่ยนในหน้าตั้งค่าจะหายเมื่อรีสตาร์ท ให้ตั้งที่ตัวแปร)
+- เจ้าของสั่ง "เอาระบบ PIN ออก" (11 ธ.ค. 69) → `BOOKING_OPEN_ACCESS=true`: ไม่มีหน้า PIN ทุกคนที่มีลิงก์เข้าหน้าร้าน/ตั้งค่าได้แบบเจ้าของ (เห็นทุกสาขา). โค้ด PIN ยังอยู่ ปิดสวิตช์นี้ก็กลับมาใช้ PIN ได้
+- **ก่อนใช้งานจริงต้องคุยเรื่องนี้อีกครั้ง**: หน้าคิวแสดงชื่อ+เบอร์ลูกค้า และหน้าตั้งค่าเปลี่ยนรูป/ประกาศบนหน้าที่ใช้ชื่อ SOLAO ได้ (ทางเลือกที่ไม่ต้องพิมพ์ PIN: ลิงก์ลับสำหรับร้าน หรือจำเครื่องไว้นาน)
 - ยังไม่ได้ตรวจการอ่าน POS จริงจาก Railway (ต้องเข้าหน้าร้านด้วย PIN ก่อน)
 - ก่อนเปิดใช้จริง: เปลี่ยนเป็น MySQL ตามขั้นตอนด้านบน (`table_booking_db`) แล้วปล่อยใหม่

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { api, session } from '../api.js';
+import { api, openSession, session } from '../api.js';
 import { useToast } from '../hooks.js';
 import { navigate } from '../router.js';
 import { PinLogin } from './Staff.jsx';
@@ -30,8 +30,11 @@ export default function Settings() {
     }
   }, [showToast]);
   useEffect(() => { if (auth) load(); }, [auth, load]);
+  const [checked, setChecked] = useState(Boolean(session.get()));
+  useEffect(() => { if (!auth) openSession().then((s) => { if (s) setAuth(s); setChecked(true); }); }, [auth]);
   useEffect(() => { sessionStorage.setItem('tb_settings_tab', tab); }, [tab]);
 
+  if (!auth && !checked) return <main className="screen" />;
   if (!auth) return <PinLogin title="ตั้งค่าจอง" onDone={() => setAuth(session.get())} />;
   const isAdmin = auth.role === 'admin';
   const code = isAdmin ? pick : auth.branch;
@@ -69,7 +72,7 @@ export default function Settings() {
             <>
               <PictureSettings b={b} code={code} reload={load} showToast={showToast} />
               <ShopInfoSettings key={code} b={b} code={code} save={save} />
-              {isAdmin && (
+              {isAdmin && !auth.open && (
                 <>
                   <div className="sec-h">PIN พนักงาน {b.name} <small>{b.hasStaffPin ? 'ตั้งแล้ว' : 'ยังไม่ตั้ง'}</small></div>
                   <div className="add-row">
@@ -79,9 +82,11 @@ export default function Settings() {
                   </div>
                 </>
               )}
-              <div style={{ padding: '28px 20px 0' }}>
-                <button type="button" className="text-btn" style={{ color: 'var(--muted)' }} onClick={() => { session.clear(); setAuth(null); }}>ออกจากระบบ</button>
-              </div>
+              {!auth.open && (
+                <div style={{ padding: '28px 20px 0' }}>
+                  <button type="button" className="text-btn" style={{ color: 'var(--muted)' }} onClick={() => { session.clear(); setAuth(null); }}>ออกจากระบบ</button>
+                </div>
+              )}
             </>
           )}
         </div>

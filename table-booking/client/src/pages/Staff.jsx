@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, session } from '../api.js';
+import { api, openSession, session } from '../api.js';
 import { useConfirmTap, useToast } from '../hooks.js';
 import { navigate } from '../router.js';
 import { Close, Gear, Left, LinkIcon, Minus, Phone, Plus, Right } from '../components/Icons.jsx';
@@ -161,7 +161,9 @@ function PhoneSheet({ day, onSaved, onClose }) {
 
 export default function Staff() {
   const [auth, setAuth] = useState(session.get());
-  const [branch, setBranch] = useState(auth?.branch || 'KK');
+  const [checked, setChecked] = useState(Boolean(session.get()));
+  const [branch, setBranchState] = useState(auth?.branch || localStorage.getItem('tb_branch') || 'KK');
+  const setBranch = (code) => { setBranchState(code); localStorage.setItem('tb_branch', code); };
   const [date, setDate] = useState('');
   const [day, setDay] = useState(null);
   const [sheet, setSheet] = useState(null);
@@ -182,6 +184,7 @@ export default function Staff() {
   }, [branch, date, showToast]);
 
   useEffect(() => { if (auth) load(); }, [auth, load]);
+  useEffect(() => { if (!auth) openSession().then((s) => { if (s) setAuth(s); setChecked(true); }); }, [auth]);
   useEffect(() => {
     if (!auth || !day?.isToday) return undefined;
     const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000);
@@ -201,6 +204,7 @@ export default function Staff() {
     });
   }, [day]);
 
+  if (!auth && !checked) return <main className="screen" />;
   if (!auth) return <PinLogin title="คิวจอง" onDone={(res) => { setBranch(res.branch || 'KK'); setAuth(session.get()); }} />;
 
   const patch = async (b, body, okText) => {

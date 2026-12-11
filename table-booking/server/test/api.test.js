@@ -10,14 +10,14 @@ import { createStaticPos } from '../src/pos/clickhousePos.js';
 const NOW = new Date('2026-12-10T11:05:00Z'); // 18:05 Bangkok
 const silent = { warn() {}, error() {} };
 
-const boot = async ({ posRows = [], bookingMax = 1000 } = {}) => {
+const boot = async ({ posRows = [], bookingMax = 1000, openAccess = false } = {}) => {
   const { store, dispose } = await openTestStore(createMemoryStore);
   await store.seed({ branches: DEFAULT_BRANCHES, slots: DEFAULT_SLOTS, settings: DEFAULT_BRANCH_SETTINGS });
   await store.setAppSetting('admin_pin_hash', hashPin('9999'));
   await store.setStaffPinHash('KK', hashPin('1111'));
   await store.setStaffPinHash('SK', hashPin('2222'));
   const pos = createStaticPos(posRows);
-  const app = createApp({ store, pos, tokens: createTokens('test-secret-0123456789', 12), clock: () => NOW, log: silent, limits: { bookingMax } });
+  const app = createApp({ store, pos, tokens: createTokens('test-secret-0123456789', 12), clock: () => NOW, log: silent, limits: { bookingMax }, openAccess });
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, url, body, token) => {
@@ -344,4 +344,22 @@ test('table list can be edited', async (t) => {
   assert.deepEqual(ok.body.tableGroups, [{ label: 'ในร้าน', tables: ['1', '2', 'V10'] }, { label: 'สวน', tables: ['S1'] }]);
   const day = await s.call('GET', '/api/staff/day?branch=KK', undefined, kk);
   assert.deepEqual(day.body.branch.tableGroups[1].tables, ['S1']);
+});
+
+test('no-PIN mode opens staff and settings pages; PIN mode stays locked', async (t) => {
+  const locked = await boot();
+  t.after(locked.close);
+  assert.deepEqual((await locked.call('GET', '/api/auth/mode')).body, { pin: true });
+  assert.equal((await locked.call('GET', '/api/staff/day?branch=KK')).status, 401);
+  assert.equal((await locked.call('GET', '/api/admin/branches')).status, 401);
+
+  const open = await boot({ openAccess: true });
+  t.after(open.close);
+  assert.deepEqual((await open.call('GET', '/api/auth/mode')).body, { pin: false });
+  assert.equal((await open.call('GET', '/api/staff/day?branch=SK')).status, 200);
+  assert.deepEqual((await open.call('GET', '/api/admin/branches')).body.map((b) => b.code), ['KK', 'SK']);
+  assert.equal((await open.call('PATCH', '/api/admin/branches/KK', { maxParty: 10 })).status, 200);
+  assert.equal((await open.call('POST', '/api/staff/bookings', { branch: 'KK', date: '2026-12-11', time: '18:00', party: 2, name: 'โทรมา', phone: '0899999999' })).status, 201);
+  // a stale token from PIN days still works as the owner
+  assert.equal((await open.call('GET', '/api/staff/day?branch=KK', undefined, 'not-a-token')).status, 200);
 });

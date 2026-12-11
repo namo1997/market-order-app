@@ -38,10 +38,10 @@ const main = async () => {
   const pos = demo ? createDemoPos(clock) : posConfigured() ? createClickhousePos(config.clickhouse) : createDisabledPos();
   const tokens = createTokens(config.tokenSecret, config.tokenHours);
   const clientDist = config.serveClient && fs.existsSync(defaultClientDist) ? defaultClientDist : null;
-  const app = createApp({ store, pos, tokens, clientDist, clock });
+  const app = createApp({ store, pos, tokens, clientDist, clock, openAccess: config.openAccess });
 
   const server = app.listen(config.port, config.host, () => {
-    console.log(`[table-booking] :${config.port} store=${store.kind} pos=${pos.kind} client=${clientDist ? 'on' : 'off'}`);
+    console.log(`[table-booking] :${config.port} store=${store.kind} pos=${pos.kind} client=${clientDist ? 'on' : 'off'} pin=${config.openAccess ? 'off' : 'on'}`);
   });
   const stop = () => server.close(() => store.close().finally(() => process.exit(0)));
   process.on('SIGTERM', stop);

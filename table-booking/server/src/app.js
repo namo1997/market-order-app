@@ -21,7 +21,7 @@ const intIn = (value, min, max) => {
   return Number.isInteger(n) && n >= min && n <= max ? n : null;
 };
 
-export const createApp = ({ store, pos, tokens, clock = () => new Date(), clientDist = null, log = console, limits = {}, resolveMapLink = null }) => {
+export const createApp = ({ store, pos, tokens, clock = () => new Date(), clientDist = null, log = console, limits = {}, resolveMapLink = null, openAccess = false }) => {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -88,7 +88,9 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     return { bookings, suggestions, posState, isToday, now };
   };
 
-  const auth = (req) => tokens.read((req.get('authorization') || '').replace(/^Bearer\s+/i, ''));
+  // Without a PIN (openAccess) everyone acts as the owner.
+  const OPEN_CLAIMS = { role: 'admin', branch: null, open: true };
+  const auth = (req) => tokens.read((req.get('authorization') || '').replace(/^Bearer\s+/i, '')) || (openAccess ? OPEN_CLAIMS : null);
 
   const requireStaff = (getBranch) => wrap(async (req, res, next) => {
     const claims = auth(req);
@@ -111,7 +113,8 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
   // Branch settings: the owner (admin) for every branch, staff for their own branch.
   const requireManage = requireStaff((req) => req.params.code);
 
-  app.get('/health', (req, res) => res.json({ ok: true, store: store.kind, pos: pos.kind }));
+  app.get('/health', (req, res) => res.json({ ok: true, store: store.kind, pos: pos.kind, pin: !openAccess }));
+  app.get('/api/auth/mode', (req, res) => res.json({ pin: !openAccess }));
 
   // ---------- Public (customer link) ----------
   app.get('/api/public/branches', wrap(async (req, res) => {
