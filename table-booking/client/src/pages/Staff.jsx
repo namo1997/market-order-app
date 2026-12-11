@@ -31,7 +31,7 @@ export function PinLogin({ title, branchPick = true, onDone }) {
   return (
     <main className="screen login-screen">
       <div className="login">
-        <span className="login-brand">SOLAO</span>
+        <img className="login-logo" src={`/img/logo-${branchPick ? branch.toLowerCase() : 'kk'}.webp`} alt="โลโก้ SOLAO" />
         <h1>{title}</h1>
         {branchPick && (
           <div className="seg">

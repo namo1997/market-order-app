@@ -167,7 +167,10 @@ export default function Book() {
           <h1>จองเรียบร้อย</h1>
           <p className="lead">แสดงหน้านี้ที่ร้านได้เลย</p>
           <div className="ticket">
-            <div className="photo"><img src={`/img/${(br?.image || 'kk').toLowerCase()}-ticket.webp`} alt="" /></div>
+            <div className="photo">
+              <img src={`/img/${(br?.image || 'kk').toLowerCase()}-ticket.webp`} alt="" />
+              <img className="ticket-logo" src={`/img/logo-${(br?.image || 'kk').toLowerCase()}.webp`} alt="โลโก้ SOLAO" />
+            </div>
             <div className="t-body">
               <div className="t-when">{fullDate(b.date)}</div>
               <div className="t-time">เวลา {b.time} น. · {b.party} คน</div>
@@ -196,7 +199,7 @@ export default function Book() {
           {branches.map((b) => (
             <img key={b.code} src={`/img/${(b.image || 'kk').toLowerCase()}-hero.webp`} alt={b.fullName} style={{ opacity: b.code === branch ? 1 : 0 }} />
           ))}
-          <span className="brand-chip"><b>SOLAO</b><i>อาหารไทย-อีสาน</i></span>
+          {current && <img className="brand-logo" src={`/img/logo-${(current.image || 'kk').toLowerCase()}.webp`} alt={`โลโก้ ${current.fullName}`} />}
           {current && <a className="call-pill" href={tel(current.phone)}><Phone size={20} /> โทรจอง</a>}
         </div>
       </div>
