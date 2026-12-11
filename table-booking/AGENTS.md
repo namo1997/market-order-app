@@ -57,6 +57,22 @@ node /Users/surachart/.solao-tools/ssd-workspace.mjs run --project market-order-
 
 พรีวิว: รัน server ด้วย `BOOKING_STORE=memory SERVE_CLIENT=true BOOKING_DEMO=1 BOOKING_FAKE_NOW=2026-12-10T18:05:00+07:00` (ค่า PIN ตัวอย่างอยู่ใน `.env.example`) แล้วปิดด้วย `ssd-servers.mjs stop` ทุกครั้งที่ตรวจเสร็จ
 
-## Deploy (ยังไม่เคย deploy)
+## Deploy (ยังไม่เคย deploy — รอเจ้าของอนุมัติ)
 
-ต้องได้รับอนุมัติเจ้าของก่อน และทำตามข้อ 7 ของ `AGENTS.md` root: เทสต์บน SSD → push branch + ตรวจ `git ls-remote` → `railway up` จากโฟลเดอร์ `table-booking` (มี `Dockerfile`, `railway.json`, healthcheck `/health`) พร้อม message; ใช้กุญแจ deploy ข้ามเครื่อง (`deploy-lock.mjs`). ต้องสร้าง service ใหม่ + ฐาน/ผู้ใช้ MySQL แยก (`table_booking_db`, สิทธิ์เฉพาะฐานนี้) + ผู้ใช้ ClickHouse อ่านอย่างเดียว ก่อน deploy ครั้งแรก
+ต้องได้รับอนุมัติเจ้าของก่อนทุกครั้ง และทำตามข้อ 7 ของ `AGENTS.md` root + กุญแจ `table-booking/production` (`~/.solao-tools/deploy-locks/deploy-lock.mjs`)
+
+เทสต์ก่อนปล่อย (บน SSD ทั้งสองชุด):
+
+```sh
+ssd-workspace.mjs run --project market-order-system --source <worktree> -- bash -c 'cd table-booking/server && npm ci && npm test'
+ssd-workspace.mjs run --project market-order-system --source <worktree> -- bash -c 'cd table-booking/server && npm ci && bash scripts/test-mysql.sh'   # mysqld ชั่วคราวบน SSD
+ssd-workspace.mjs run --project market-order-system --source <worktree> -- bash -c 'cd table-booking/client && npm ci && npm run build'
+```
+
+ครั้งแรก (Railway project market-order-system, env production):
+1. ฐานข้อมูล: ใน service `MySQL` เดิม สร้าง schema `table_booking_db` + ผู้ใช้ `table_booking_app` สิทธิ์เฉพาะ schema นี้ (แบบเดียวกับ `cashflow_app`) — ไม่สร้าง MySQL ใหม่ (ประหยัดหน่วยความจำ); สำรอง/ไม่แตะ schema อื่น
+2. service ใหม่ `table-booking` แบบไม่ผูก GitHub (ปล่อยด้วย `railway up` เท่านั้น จะได้ไม่ build เองเมื่อแก้ตัวแปร)
+3. ตัวแปร (ตั้งด้วย `--skip-deploys`): `BOOKING_DB_HOST=mysql.railway.internal`, `BOOKING_DB_PORT=3306`, `BOOKING_DB_USER=table_booking_app`, `BOOKING_DB_PASSWORD`, `BOOKING_DB_NAME=table_booking_db`, `BOOKING_TOKEN_SECRET` (สุ่ม 48 ตัว), `BOOKING_ADMIN_PIN`, `BOOKING_STAFF_PIN_KK`, `BOOKING_STAFF_PIN_SK` (ใช้ครั้งแรกเท่านั้น), `CLICKHOUSE_*` (ผู้ใช้อ่านอย่างเดียว), `SERVE_CLIENT=true`
+4. `railway up --ci -p a7a9dbdd-f560-476f-98f4-119330c90e57 -e production -s table-booking -m "<สรุป> <short sha>"` จากโฟลเดอร์ `table-booking/` ของ worktree สะอาดที่ตรง commit บน GitHub (Dockerfile + railway.json, healthcheck `/health`)
+5. ตรวจหลังปล่อย: `/health` = `store:mysql`, `pos:clickhouse`; เปิด `/?b=kk` `/?b=sk` จองทดสอบ 1 รายการแล้วยกเลิก; ล็อกอิน `/staff`; ดูว่าโต๊ะ POS ขึ้นช่วงร้านเปิด
+6. สร้าง branch `booking/production-base` ที่ commit ที่ปล่อยจริง + push; บันทึก deployment id ใน CHANGELOG; ปล่อยกุญแจ

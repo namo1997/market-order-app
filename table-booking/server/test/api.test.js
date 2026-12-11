@@ -4,13 +4,14 @@ import { createApp } from '../src/app.js';
 import { createTokens, hashPin } from '../src/auth.js';
 import { DEFAULT_BRANCHES, DEFAULT_BRANCH_SETTINGS, DEFAULT_SLOTS } from '../src/domain/layout.js';
 import { createMemoryStore } from '../src/store/memoryStore.js';
+import { openTestStore } from './testStore.js';
 import { createStaticPos } from '../src/pos/clickhousePos.js';
 
 const NOW = new Date('2026-12-10T11:05:00Z'); // 18:05 Bangkok
 const silent = { warn() {}, error() {} };
 
 const boot = async ({ posRows = [], bookingMax = 1000 } = {}) => {
-  const store = createMemoryStore();
+  const { store, dispose } = await openTestStore(createMemoryStore);
   await store.seed({ branches: DEFAULT_BRANCHES, slots: DEFAULT_SLOTS, settings: DEFAULT_BRANCH_SETTINGS });
   await store.setAppSetting('admin_pin_hash', hashPin('9999'));
   await store.setStaffPinHash('KK', hashPin('1111'));
@@ -28,7 +29,7 @@ const boot = async ({ posRows = [], bookingMax = 1000 } = {}) => {
     return { status: res.status, body: await res.json().catch(() => null) };
   };
   const login = async (branch, pin) => (await call('POST', '/api/auth/login', { branch, pin })).body.token;
-  return { store, pos, call, login, close: () => new Promise((r) => server.close(r)) };
+  return { store, pos, call, login, close: async () => { await new Promise((r) => server.close(r)); await dispose(); } };
 };
 
 const guest = (over = {}) => ({ branch: 'KK', date: '2026-12-11', time: '18:00', party: 4, name: 'แอน', phone: '081-234-5567', ...over });
