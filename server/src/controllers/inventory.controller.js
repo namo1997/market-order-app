@@ -6,7 +6,8 @@ import { withProductGroupAliases } from '../utils/product-group.js';
 import pool from '../config/database.js';
 import { getBranchById } from '../models/branch.model.js';
 import { queryClickHouse } from '../services/clickhouse.service.js';
-import { buildBangkokDateRangeSql } from '../utils/stock-ledger.js';
+import { buildBangkokDateRangeSql, bangkokDateRangeToUtc } from '../utils/stock-ledger.js';
+import * as transformCancelModel from '../models/production-transform-cancel.model.js';
 
 const PRODUCTION_BRANCH_ID = 4;
 const CLICKHOUSE_SHOP_ID =
@@ -1016,6 +1017,82 @@ export const getProductionTransformHistory = async (req, res, next) => {
       data: history,
       count: history.length
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const transformActor = (req) => ({
+  userId: req.user?.id || null,
+  userDepartmentId: Number(req.user?.department_id),
+  isAdmin: ['admin', 'super_admin'].includes(req.user?.role)
+});
+
+/**
+ * GET /api/inventory/production/transform/:transactionId/cancel-preview
+ * พรีวิวการยกเลิกรายการแปรรูป (สินค้าที่เอาออก + วัตถุดิบที่คืน + ยกเลิกได้ไหม)
+ */
+export const previewProductionTransformCancel = async (req, res, next) => {
+  try {
+    if (!canUseProductionTransform(req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    const { userDepartmentId, isAdmin } = transformActor(req);
+    const data = await transformCancelModel.previewProductionTransformCancel({
+      transactionId: req.params.transactionId,
+      userDepartmentId,
+      isAdmin
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/inventory/production/transform/:transactionId/cancel
+ * ยกเลิกรายการแปรรูป: คืนวัตถุดิบ + เอาสินค้าที่ผลิตออก (เก็บสำเนาใน production_transform_cancellations)
+ */
+export const cancelProductionTransform = async (req, res, next) => {
+  try {
+    if (!canUseProductionTransform(req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    const data = await transformCancelModel.cancelProductionTransform({
+      transactionId: req.params.transactionId,
+      ...transformActor(req)
+    });
+    return res.json({ success: true, data, message: 'ยกเลิกรายการแปรรูปแล้ว' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/inventory/production/transform/cancellations?date=YYYY-MM-DD&department_id=
+ * รายการแปรรูปที่ถูกยกเลิก ตามวันที่ผลิต (เวลาไทย)
+ */
+export const getProductionTransformCancellations = async (req, res, next) => {
+  try {
+    if (!canUseProductionTransform(req.user)) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+    const { userDepartmentId, isAdmin } = transformActor(req);
+    const requested = req.query?.department_id ? Number(req.query.department_id) : null;
+    let departmentId = requested;
+    if (!isAdmin && Number.isFinite(userDepartmentId)) {
+      if (Number.isFinite(requested) && requested !== userDepartmentId) {
+        return res.status(403).json({ success: false, message: 'ไม่สามารถดูประวัติข้ามแผนกได้' });
+      }
+      departmentId = userDepartmentId;
+    }
+    const range = req.query?.date ? bangkokDateRangeToUtc(String(req.query.date)) : {};
+    const data = await transformCancelModel.listProductionTransformCancellations({
+      departmentId: Number.isFinite(departmentId) ? departmentId : null,
+      startUtc: range.startUtc,
+      endUtcExclusive: range.endUtcExclusive
+    });
+    return res.json({ success: true, data });
   } catch (error) {
     next(error);
   }

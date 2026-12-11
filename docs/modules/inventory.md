@@ -78,8 +78,10 @@
 | PRD-08 | กลาง | `transformStickerPrint.js` | บาร์โค้ดยืดเต็มความกว้าง (แท่ง ~1.7 จุดที่ 203 dpi ไม่เป็นจุดเต็ม) + รหัสยาว 19 ตัว + QR ข้อความยาวช่องเล็ก → สแกนยาก | fixed local: รหัส 12 หลักเดียวกันทั้งสองแบบ, แท่ง 4 จุด, QR 21×21 ช่องละ 7 จุด |
 | PRD-05 | ต่ำ | `ProductionTransform.jsx` | การ์ดสินค้าแสดงแค่ 120 รายการแรก ไม่มีข้อความบอกว่ามีอีก (ต้องค้นหา) | open |
 | PRD-06 | ต่ำ | `transformStickerPrint.js` `getStickerCopies` | จำนวนดวง = จำนวนเต็มที่ผลิต ไม่ดูหน่วย (10 กก. = 10 ดวง, 2.5 กก. = 1 ดวง) ทุกดวงใช้ล็อตเดียวกัน | open (รอเจ้าของยืนยันว่าตั้งใจ) |
+| PRD-09 | สูง | หน้าประวัติแปรรูป | ไม่มีทางยกเลิกรายการที่บันทึกผิด และแก้จำนวนได้ไม่ต่ำกว่า 0 | fixed local 11 ธ.ค. 69: ปุ่ม "ยกเลิก" คืนวัตถุดิบ + เอาสินค้าออก (branch `market/transform-cancel-20261211`) |
+| PRD-10 | กลาง | `updateProductionTransform` | แก้จำนวนที่ผลิตย้อนหลังเปลี่ยนเฉพาะแถวสินค้า ยอดวัตถุดิบที่ตัดไม่เปลี่ยนตาม | open (ทางเลี่ยง: ยกเลิกแล้วบันทึกใหม่) |
 
 ## จุดเชื่อมระบบอื่น
 - `ordering`/`receiving`, `store-po`, `withdraw`: เขียน ledger ผ่าน `createTransaction` หรือ SQL ของตัวเอง (ณ เวลาปัจจุบัน)
 - `stock-check`: ต้นทางยอดนับ (`stock_checks`) และ safety gate ก่อน apply (ต้องมี recipe_sale ของวันนั้นหรือผ่าน ClickHouse)
-- `production`: `recipe.controller.js` sync ขายตามสูตร, `createProductionTransform`/`updateProductionTransform`
+- `production`: `recipe.controller.js` sync ขายตามสูตร, `createProductionTransform`/`updateProductionTransform`, ยกเลิกแปรรูป `production-transform-cancel.model.js` (ลบชุดแถว + reflow)

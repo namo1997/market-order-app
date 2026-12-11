@@ -12,6 +12,7 @@ import { ProductionPackSizeTab } from './ProductionPackSizeTab';
 import { productPackSizesAPI } from '../../api/productPackSizes';
 import { printTestSticker, printTransformStickers, TRANSFORM_STICKER_LAYOUT } from './transformStickerPrint';
 import { bangkokDate } from '../../utils/salesReportDates';
+import { CancelledTransformList, TransformCancelModal } from './TransformCancel';
 
 const isBaseIngredientRequired = (product) => {
   return Boolean(
@@ -78,6 +79,8 @@ export const ProductionTransform = () => {
   const [editQuantity, setEditQuantity] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editSaving, setEditSaving] = useState(false);
+  const [cancelRow, setCancelRow] = useState(null);
+  const [cancelledRows, setCancelledRows] = useState([]);
   const [ingredientModal, setIngredientModal] = useState({
     isOpen: false,
     product: null,
@@ -134,6 +137,10 @@ export const ProductionTransform = () => {
         limit: 100
       });
       setHistoryRows(Array.isArray(data) ? data : []);
+      // รายการที่ยกเลิกแล้วเป็นข้อมูลประกอบ โหลดไม่ได้ก็ไม่ต้องเตือน
+      inventoryAPI.getProductionTransformCancellations({ departmentId, date: targetDate })
+        .then((rows) => setCancelledRows(Array.isArray(rows) ? rows : []))
+        .catch(() => setCancelledRows([]));
     } catch (error) {
       console.error('Error loading production history:', error);
       alert('โหลดประวัติการแปรรูปไม่สำเร็จ');
@@ -810,7 +817,10 @@ export const ProductionTransform = () => {
             {historyLoading ? (
               <div className="text-sm text-gray-500">กำลังโหลดประวัติ...</div>
             ) : historyRows.length === 0 ? (
-              <div className="text-sm text-gray-500">ยังไม่มีประวัติการแปรรูปในวันที่เลือก</div>
+              <>
+                <div className="text-sm text-gray-500">ยังไม่มีประวัติการแปรรูปในวันที่เลือก</div>
+                <CancelledTransformList rows={cancelledRows} />
+              </>
             ) : (
               <div className="space-y-2">
                 {historyRows.map((row) => (
@@ -857,6 +867,13 @@ export const ProductionTransform = () => {
                         >
                           พิมพ์สติกเกอร์
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setCancelRow(row)}
+                          className="ml-2 mt-1 text-xs text-rose-600 hover:text-rose-700"
+                        >
+                          ยกเลิก
+                        </button>
                       </div>
                     </div>
                     <div className="mt-2 text-xs text-gray-500 flex flex-wrap gap-2">
@@ -865,6 +882,7 @@ export const ProductionTransform = () => {
                     </div>
                   </div>
                 ))}
+                <CancelledTransformList rows={cancelledRows} />
               </div>
             )}
           </div>
@@ -1027,6 +1045,12 @@ export const ProductionTransform = () => {
           </div>
         )}
       </Modal>
+
+      <TransformCancelModal
+        row={cancelRow}
+        onClose={() => setCancelRow(null)}
+        onCancelled={() => Promise.all([loadHistory(historyDate), loadData()])}
+      />
 
       <Modal
         isOpen={Boolean(editingRow)}

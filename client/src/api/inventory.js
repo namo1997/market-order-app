@@ -251,6 +251,27 @@ export const inventoryAPI = {
     return response.data;
   },
 
+  /**
+   * พรีวิว/ยกเลิกรายการแปรรูป (คืนวัตถุดิบ + เอาสินค้าที่ผลิตออก)
+   */
+  previewProductionTransformCancel: async (transactionId) => {
+    const response = await apiClient.get(`/inventory/production/transform/${transactionId}/cancel-preview`);
+    return unwrapData(response, null);
+  },
+
+  cancelProductionTransform: async (transactionId) => {
+    const response = await apiClient.post(`/inventory/production/transform/${transactionId}/cancel`);
+    return unwrapData(response, null);
+  },
+
+  getProductionTransformCancellations: async ({ departmentId, date } = {}) => {
+    const params = new URLSearchParams();
+    if (departmentId) params.append('department_id', departmentId);
+    if (date) params.append('date', date);
+    const response = await apiClient.get(`/inventory/production/transform/cancellations?${params.toString()}`);
+    return unwrapData(response);
+  },
+
   // ====================================
   // Reorder Point (ROP)
   // ====================================

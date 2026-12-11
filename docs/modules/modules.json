@@ -517,6 +517,7 @@
         "server/src/controllers/recipe.controller.js",
         "server/src/models/recipe.model.js",
         "server/src/models/production-transform-config.model.js",
+        "server/src/models/production-transform-cancel.model.js",
         "server/src/controllers/unit-conversion.controller.js",
         "server/src/controllers/production-usage-unit.controller.js",
         "server/src/models/production-packing.model.js",
@@ -528,6 +529,7 @@
       "client": [
         "client/src/pages/production/ProductionTransform.jsx",
         "client/src/pages/production/transformStickerPrint.js",
+        "client/src/pages/production/TransformCancel.jsx",
         "client/src/pages/production/ProductionPacking.jsx",
         "client/src/pages/production/ProductionPackSizeTab.jsx",
         "client/src/pages/admin/masters/RecipeManagement.jsx",
@@ -539,6 +541,7 @@
         "menu_recipe_items",
         "production_transform_product_configs",
         "production_transform_config_required_ingredients",
+        "production_transform_cancellations",
         "product_group_transform_scopes",
         "unit_conversions",
         "production_packing_scans",
