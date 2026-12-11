@@ -94,3 +94,8 @@ test('payables iMac queue: queued bills say so, the page polls until read, and n
   assert.match(page, /JSON\.stringify\(current\) === JSON\.stringify\(formOf\(bill\)\) \? formOf\(latest\) : current/, 'typed values stay');
   assert.match(page, /กลับไปถ่ายใบอื่นได้/);
 });
+
+test('payables shop sheet: without typing it lists recent shops then every shop', async () => {
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /q\.trim\(\) \? result\.items : \[\.\.\.\(result\.recent \|\| \[\]\), \.\.\.\(result\.items \|\| \[\]\)\]/);
+});

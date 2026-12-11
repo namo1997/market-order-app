@@ -300,3 +300,21 @@ test('payables iMac reader routes: runner token only (none set = 503); the runne
   assert.match(runner, /STRIPPED_ENV = \/\^\(ANTHROPIC_\|/, 'never falls back to a paid API key');
   assert.match(runner, /'--allowedTools', 'Read\(\.\/\*\*\)'/, 'the agent reads only the bill folder');
 });
+
+// เจ้าของ 11 ธ.ค. 69 "ค้นหาร้านไม่เจอ": เปิดหน้าต่างมาต้องเห็นร้านให้เลือกเลย ไม่ต้องรู้ชื่อก่อน
+test('payables suppliers: no text = recent shops then the whole list (no duplicates); text = search', async () => {
+  const calls = [];
+  const db = { async query(sql, params) {
+    calls.push([sql.replace(/\s+/g, ' ').trim(), params]);
+    if (sql.includes('FROM receiving_payable_bills')) return [[{ supplier_key: 'sm:22', name: 'แม็คโคร' }]];
+    return [[{ supplier_key: 'sm:22', name: 'แม็คโคร', code: 'SUP022' }, { supplier_key: 'sm:3', name: 'Asiamart', code: 'SUP003' }]];
+  } };
+  const open = await model.searchSuppliers(db, { query: {} });
+  assert.deepEqual(open.recent.map(row => row.name), ['แม็คโคร']);
+  assert.deepEqual(open.items.map(row => row.supplier_key), ['sm:3'], 'the recent shop is not listed twice');
+  assert.match(calls[1][0], /LIMIT 200$/); assert.deepEqual(calls[1][1], ['%%', '%%', '%%', '%%']);
+  calls.length = 0;
+  const found = await model.searchSuppliers(db, { query: { q: '50%' } });
+  assert.equal(found.recent.length, 0); assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][1][0], '%50!%%', 'a typed % is literal'); assert.match(calls[0][0], /LIMIT 30$/);
+});

@@ -344,15 +344,9 @@ export async function listBills(db, { query = {} }) {
   return { items: rows.map(row => view(row)) };
 }
 
-// ร้านสำหรับเลือก: ไม่พิมพ์ = ร้านที่วางบิลล่าสุด; พิมพ์ = ค้นทะเบียนซัพ + กลุ่มสินค้าเดิม (ไม่รวมกลุ่มภายใน สโตร์/ครัว)
-export async function searchSuppliers(db, { query = {} }) {
-  const q = typeof query.q === 'string' ? query.q.trim() : '';
-  if (q.length > 100) fail('คำค้นร้านยาวเกินกำหนด');
-  if (!q) {
-    const [recent] = await db.query(`SELECT supplier_key, supplier_name AS name, MAX(id) AS last_id FROM receiving_payable_bills
-      WHERE status <> 'void' GROUP BY supplier_key, supplier_name ORDER BY last_id DESC LIMIT 8`);
-    return { recent: recent.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: null })), items: [] };
-  }
+// ร้านสำหรับเลือก: ไม่พิมพ์ = ร้านที่วางบิลล่าสุด + รายชื่อร้านทั้งหมด (เปิดมาก็เลือกได้เลย); พิมพ์ = ค้นทะเบียนซัพ + กลุ่มสินค้าเดิม
+// (ไม่รวมกลุ่มภายใน สโตร์/ครัว)
+async function catalog(db, q, limit) {
   const like = `%${q.replace(/[!%_]/g, c => `!${c}`)}%`;
   // COLLATION: supplier_masters เป็น utf8mb4_0900_ai_ci ใน Production ส่วน product_groups เป็น utf8mb4_unicode_ci
   const [rows] = await db.query(`SELECT supplier_key, name, code FROM (
@@ -362,8 +356,18 @@ export async function searchSuppliers(db, { query = {} }) {
     SELECT CONCAT('pg:', pg.id), pg.name, pg.code, 1 FROM product_groups pg
     WHERE pg.is_active = true AND COALESCE(pg.is_internal, 0) = 0 AND (pg.name LIKE ? ESCAPE '!' OR pg.code LIKE ? ESCAPE '!')
       AND NOT EXISTS (SELECT 1 FROM supplier_masters sm WHERE sm.is_active = true AND TRIM(sm.name) COLLATE utf8mb4_unicode_ci = TRIM(pg.name))
-  ) suppliers ORDER BY legacy, name, supplier_key LIMIT 30`, [like, like, like, like]);
-  return { recent: [], items: rows.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: row.code || null })) };
+  ) suppliers ORDER BY legacy, name, supplier_key LIMIT ${limit}`, [like, like, like, like]);
+  return rows.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: row.code || null }));
+}
+export async function searchSuppliers(db, { query = {} }) {
+  const q = typeof query.q === 'string' ? query.q.trim() : '';
+  if (q.length > 100) fail('คำค้นร้านยาวเกินกำหนด');
+  if (q) return { recent: [], items: await catalog(db, q, 30) };
+  const [recent] = await db.query(`SELECT supplier_key, supplier_name AS name, MAX(id) AS last_id FROM receiving_payable_bills
+    WHERE status <> 'void' GROUP BY supplier_key, supplier_name ORDER BY last_id DESC LIMIT 8`);
+  const recentKeys = new Set(recent.map(row => row.supplier_key));
+  return { recent: recent.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: null })),
+    items: (await catalog(db, '', 200)).filter(row => !recentKeys.has(row.supplier_key)) };
 }
 
 export async function pageImage(db, { id, page }) {

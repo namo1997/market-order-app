@@ -55,7 +55,8 @@ function ShopSheet({ date, many, onPick, onClose }) {
     }, q ? 250 : 0);
     return () => { alive = false; clearTimeout(timer); };
   }, [q]);
-  const rows = q.trim() ? result?.items : result?.recent;
+  // ไม่พิมพ์: ร้านที่วางล่าสุดก่อน แล้วตามด้วยร้านทั้งหมด
+  const rows = result && (q.trim() ? result.items : [...(result.recent || []), ...(result.items || [])]);
   return <ReceivingDialog title={many ? 'เลือกร้าน · หลายบิล' : 'เลือกร้าน'} onClose={onClose}>
     <div className="rc-stack">
       <label>ร้าน<input type="search" maxLength={100} value={q} autoFocus placeholder="ค้นหาชื่อร้านหรือรหัสซัพ" onChange={event => setQ(event.target.value)} /></label>
@@ -65,7 +66,7 @@ function ShopSheet({ date, many, onPick, onClose }) {
         {rows.map(row => <button key={row.supplier_key} type="button" className="rc-option-card" onClick={() => onPick(row)}>
           <span>{row.name}</span>{row.code && <small>{row.code}</small>}
         </button>)}
-        {!rows.length && q.trim() && <p className="rc-muted">ไม่พบร้าน</p>}
+        {!rows.length && <p className="rc-muted">{q.trim() ? 'ไม่พบร้าน' : 'ยังไม่มีร้านในทะเบียน'}</p>}
       </div>}
     </div>
   </ReceivingDialog>;
