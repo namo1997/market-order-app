@@ -1,0 +1,54 @@
+/* วางบิลเจ้าหนี้: ใช้โครงหน้ารับสินค้า (receiving.css) + ส่วนเฉพาะ เช่น แถบเลือกวันย้อนหลัง */
+.solao.pb-app .rc-morning p { color: var(--sg-muted); }
+
+/* แถบวัน: เลื่อนแนวนอน ปุ่มสูงพอแตะ (≥48px) */
+.solao .pb-days { display: flex; gap: var(--sg-space-2); overflow-x: auto; padding-bottom: var(--sg-space-1); scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.solao .pb-days::-webkit-scrollbar { display: none; }
+.solao .pb-day, .solao .pb-chip { position: relative; flex: 0 0 auto; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  min-height: var(--sg-touch); min-width: 64px; padding: var(--sg-space-2) var(--sg-space-3); scroll-snap-align: start;
+  font: inherit; font-size: var(--sg-type-label); color: var(--sg-text); background: var(--sg-surface); border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-pill); cursor: pointer; }
+.solao .pb-day small { font-size: 11px; }
+.solao .pb-day[aria-pressed='true'], .solao .pb-chip[aria-pressed='true'] { background: var(--sg-action); color: var(--sg-on-action); border-color: var(--sg-action); font-weight: 700; }
+.solao .pb-day[aria-pressed='true'] small { color: inherit; }
+.solao .pb-day:focus-visible, .solao .pb-chip:focus-visible, .solao .pb-chip-calendar:focus-within { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
+/* ปุ่ม "เลือกวัน": ปฏิทินของเครื่องอยู่ใต้ปุ่มทั้งปุ่ม */
+.solao .pb-chip-calendar { flex-direction: row; gap: var(--sg-space-1); }
+.solao .pb-chip-calendar input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.solao .pb-chip-calendar input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+
+/* ยอดเดือน */
+.solao .pb-month { border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); }
+.solao .pb-month summary { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px var(--sg-space-3); padding: var(--sg-space-4); cursor: pointer; list-style: none; }
+.solao .pb-month summary::-webkit-details-marker { display: none; }
+.solao .pb-month summary strong { font-size: var(--sg-type-title); font-variant-numeric: tabular-nums; }
+.solao .pb-month summary small { grid-column: 1 / -1; }
+.solao .pb-month ul { margin: 0; padding: 0 var(--sg-space-4) var(--sg-space-3); list-style: none; }
+.solao .pb-month li { display: flex; justify-content: space-between; gap: var(--sg-space-3); padding-block: var(--sg-space-2); border-top: 1px solid var(--sg-line); }
+.solao .pb-month li span { display: flex; flex-direction: column; min-width: 0; }
+.solao .pb-month li strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.solao .pb-month > .rc-muted { padding: 0 var(--sg-space-4) var(--sg-space-3); }
+
+/* ชีตเลือกร้าน */
+.solao .pb-sheet-date { display: flex; align-items: center; gap: var(--sg-space-2); color: var(--sg-muted); }
+
+/* หน้าตรวจบิล */
+.solao .pb-bill-head { display: flex; align-items: center; gap: var(--sg-space-2); }
+.solao .pb-bill-head h1 { font-size: var(--sg-type-heading); font-weight: 700; line-height: 1.25; min-width: 0; }
+.solao .pb-reading { display: flex; align-items: center; gap: var(--sg-space-3); min-height: 30vh; justify-content: center; font-size: var(--sg-type-title); }
+.solao .pb-pages { display: flex; gap: var(--sg-space-2); overflow-x: auto; }
+.solao .pb-page { flex: 0 0 auto; display: grid; place-items: center; width: 104px; height: 136px; border: 1px solid var(--sg-line); border-radius: var(--sg-radius-sm); overflow: hidden; background: var(--sg-surface-secondary); color: var(--sg-muted); }
+.solao .pb-page img { width: 100%; height: 100%; object-fit: cover; }
+.solao .pb-warnings { margin: 0; padding: var(--sg-space-3); list-style: none; border-radius: var(--sg-radius-md); background: var(--sg-review-bg); display: grid; gap: var(--sg-space-2); }
+.solao .pb-warnings li { display: flex; align-items: flex-start; gap: var(--sg-space-2); }
+.solao .pb-warnings svg { flex: 0 0 20px; }
+.solao .pb-field { display: grid; gap: var(--sg-space-2); }
+.solao .pb-label { font-size: var(--sg-type-label); }
+.solao .pb-date { font-size: var(--sg-type-title); }
+.solao .pb-chips { display: flex; flex-wrap: wrap; gap: var(--sg-space-2); }
+.solao .pb-amount { font-size: var(--sg-type-number, 28px); font-weight: 700; font-variant-numeric: tabular-nums; }
+.solao .pb-lines summary { cursor: pointer; min-height: var(--sg-touch); display: flex; align-items: center; }
+.solao .pb-lines ul { margin: 0; padding: 0; list-style: none; }
+.solao .pb-lines li { display: flex; justify-content: space-between; gap: var(--sg-space-3); padding-block: var(--sg-space-2); border-top: 1px solid var(--sg-line); }
+.solao .pb-lines strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.solao .pb-more { display: flex; flex-wrap: wrap; gap: var(--sg-space-2); }
+.solao .pb-delete { color: var(--sg-error); }

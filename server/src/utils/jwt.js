@@ -23,6 +23,12 @@ export const generateToken = (payload) => {
   });
 };
 
+// token เฉพาะงาน (เช่น PIN บัญชีวางบิลเจ้าหนี้): มี scope จึงใช้แทน session ผู้ใช้ระบบสั่งของไม่ได้ (authenticate ปฏิเสธ token ที่มี scope)
+export const signScopedToken = (payload, expiresIn) => {
+  if (!payload?.scope) throw new Error('Scoped token requires a scope');
+  return jwt.sign(payload, JWT_SECRET, { expiresIn });
+};
+
 // ตรวจสอบ JWT token
 export const verifyToken = (token) => {
   try {

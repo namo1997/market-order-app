@@ -14,6 +14,7 @@ const AppLauncher = lazyNamed(() => import('./pages/apps/AppLauncher'), 'AppLaun
 const FunctionSelect = lazyNamed(() => import('./pages/user/FunctionSelect'), 'FunctionSelect');
 const ProductList = lazyNamed(() => import('./pages/user/ProductList'), 'ProductList');
 const ReceivingWeb = lazyNamed(() => import('./pages/receiving/ReceivingWeb'), 'ReceivingWeb');
+const Payables = lazyNamed(() => import('./pages/payables/Payables'), 'Payables');
 const ReceiveOrders = lazyNamed(() => import('./pages/user/ReceiveOrders'), 'ReceiveOrders');
 const LegacyReceivingGate = lazyNamed(() => import('./pages/user/LegacyReceivingGate'), 'LegacyReceivingGate');
 const Cart = lazyNamed(() => import('./pages/user/Cart'), 'Cart');
@@ -241,6 +242,8 @@ const App = () => {
 
         <Route path="/admin/receiving/issues" element={<ProtectedRoute><AdminReceivingIssues /></ProtectedRoute>} />
         <Route path="/receiving" element={<ProtectedRoute><ReceivingWeb /></ProtectedRoute>} />
+        {/* วางบิลเจ้าหนี้: เข้าด้วย PIN บัญชีในหน้าเอง ไม่ใช้ login ระบบสั่งของ */}
+        <Route path="/payables" element={<Payables />} />
 
         <Route path="/admin/receiving/suppliers" element={<ProtectedRoute requireReceivingLedger><AdminReceivingSuppliers /></ProtectedRoute>} />
         <Route path="/admin/receiving/suppliers/:key" element={<ProtectedRoute requireReceivingLedger><AdminReceivingSuppliers /></ProtectedRoute>} />

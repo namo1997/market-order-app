@@ -715,6 +715,22 @@ export const Login = () => {
                 <path fillRule="evenodd" d="M5.22 14.78a.75.75 0 001.06 0l7.22-7.22v5.69a.75.75 0 001.5 0v-7.5a.75.75 0 00-.75-.75h-7.5a.75.75 0 000 1.5h5.69l-7.22 7.22a.75.75 0 000 1.06z" clipRule="evenodd" />
               </svg>
             </a>
+          ) : system.to ? (
+            <button
+              key={system.key}
+              type="button"
+              onClick={() => { setAccountingModalOpen(false); navigate(system.to); }}
+              className="group flex items-center gap-3 p-3 w-full rounded-xl border-2 border-slate-200 bg-white text-left hover:border-teal-500 hover:bg-teal-50/40 transition-colors duration-200"
+            >
+              <span className="text-2xl shrink-0">{system.icon}</span>
+              <span className="min-w-0 flex-1 leading-tight">
+                <span className="block text-base font-bold text-slate-700 group-hover:text-teal-700">{system.title}</span>
+                <span className="block text-xs text-slate-400 truncate">{system.description}</span>
+              </span>
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 shrink-0 text-slate-300 group-hover:text-teal-600" aria-hidden="true">
+                <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+              </svg>
+            </button>
           ) : (
             <button
               key={system.key}

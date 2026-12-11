@@ -53,6 +53,7 @@ import { initReceivingAutoJob } from './cron/receiving-auto-job.js';
 import { initReceivingPushJob } from './cron/receiving-push-job.js';
 import { startBackgroundJob } from './cron/background-jobs.js';
 import receivingPushRoutes from './routes/receiving-push.routes.js';
+import payablesRoutes from './routes/payables.routes.js';
 import { APP_LAUNCHER_PATHS, toAppLauncherShell } from './utils/app-launcher-shell.js';
 
 // สร้าง Express app
@@ -114,6 +115,8 @@ app.use('/api/receiving-documents', receivingDocumentsRoutes);
 app.use('/api/receiving-issues', receivingIssuesRoutes);
 app.use('/api/receiving-followups', receivingFollowupsRoutes);
 app.use('/api/receiving-push', receivingPushRoutes);
+// วางบิลเจ้าหนี้ (11 ธ.ค. 69): อ่าน body เอง (รูปบิล ≤ 6 MB) จึงต้องอยู่ก่อน express.json ตัวกลาง
+app.use('/api/payables', payablesRoutes);
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));

@@ -1,0 +1,267 @@
+import { fetchSupplierConfirmedAliases } from './receiving-documents-alias.js';
+import { checkOcrRateLimit, createReceivingError, extractBillWithVision, parseImageDataUrl } from '../services/receiving-ocr.service.js';
+import { MAX_PAYABLE_PAGES, bangkokDate, billDateAfterRead, billDateInRange, billFromRead, editsFromBody, payableWarnings,
+  periodOfDate, sameRef, summarize, validDate, validPeriod, MAX_BACK_DAYS } from './payables-logic.js';
+
+// วางบิลเจ้าหนี้ (เจ้าของสั่ง 11 ธ.ค. 2569): ร้าน → ถ่ายบิลทีละใบ → AI อ่านยอด/เลขที่/วันที่ → ตรวจ → บันทึก
+// ยอดนับเข้าเดือนของวันที่บนบิล (period = เดือนของ doc_date เสมอ). ไม่แตะใบรับของ สต็อก หรือใบสั่ง.
+// ตารางเดียวกับ "รวบรวมเจ้าหนี้" (2 พ.ย. 69, ขึ้นแค่ staging) เพื่อไม่ให้มีตารางซ้ำ; สิทธิ์ตรวจที่ middleware (PIN บัญชี/แอดมิน)
+
+let ready = null;
+export function ensurePayablesTables(db) {
+  ready ||= createTables(db).catch(error => { ready = null; throw error; });
+  return ready;
+}
+export const resetPayablesTablesForTests = () => { ready = null; };
+async function createTables(db) {
+  await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_bills (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    supplier_key VARCHAR(40) NOT NULL,
+    supplier_name VARCHAR(255) NOT NULL,
+    period CHAR(7) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'draft',
+    doc_ref VARCHAR(100) NULL,
+    doc_date DATE NULL,
+    subtotal DECIMAL(12,2) NULL,
+    discount DECIMAL(12,2) NULL,
+    vat DECIMAL(12,2) NULL,
+    total DECIMAL(12,2) NULL,
+    total_source VARCHAR(10) NULL,
+    shop_name_read VARCHAR(255) NULL,
+    doc_kind VARCHAR(30) NULL,
+    lines_json LONGTEXT NULL,
+    warnings_json LONGTEXT NULL,
+    ocr_status VARCHAR(16) NOT NULL DEFAULT 'none',
+    ocr_model VARCHAR(80) NULL,
+    note VARCHAR(500) NULL,
+    created_by INT NULL,
+    created_by_name VARCHAR(255) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    KEY idx_payable_period (period, status),
+    KEY idx_payable_supplier (supplier_key, period),
+    KEY idx_payable_ref (supplier_key, doc_ref)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_bill_images (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    bill_id BIGINT UNSIGNED NOT NULL,
+    page_no INT NOT NULL,
+    mime_type VARCHAR(50) NOT NULL,
+    size_bytes INT NOT NULL,
+    sha256 CHAR(64) NOT NULL,
+    image_data MEDIUMBLOB NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_payable_page (bill_id, page_no)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+}
+
+const fail = (message, code = 'VALIDATION_FAILED') => { throw createReceivingError(code, message); };
+const validation = fn => { try { return fn(); } catch (error) { if (error.code === 'VALIDATION_FAILED') fail(error.message); throw error; } };
+const positiveId = value => {
+  const textValue = typeof value === 'number' ? String(value) : value;
+  if (typeof textValue !== 'string' || !/^[1-9]\d{0,15}$/.test(textValue)) fail('ไม่พบบิล', 'NOT_FOUND');
+  return Number(textValue);
+};
+const parseKey = value => {
+  const match = typeof value === 'string' ? /^(sm|pg):([1-9]\d{0,9})$/.exec(value) : null;
+  if (!match) fail('รหัสร้านไม่ถูกต้อง');
+  return { key: value, master: match[1] === 'sm', id: Number(match[2]) };
+};
+const json = (value, fallback) => { try { return value ? JSON.parse(value) : fallback; } catch { return fallback; } };
+const num = value => value === null || value === undefined ? null : Number(value);
+// DATE อ่านเป็นข้อความจาก SQL เสมอ ไม่ขึ้นกับ timezone ของเครื่อง
+const SELECT_BILL = `SELECT b.*, DATE_FORMAT(b.doc_date, '%Y-%m-%d') AS doc_date_iso FROM receiving_payable_bills b`;
+
+const view = (row, images = []) => ({
+  id: Number(row.id), supplier_key: row.supplier_key, supplier_name: row.supplier_name, period: row.period, status: row.status,
+  doc_ref: row.doc_ref || null, doc_date: row.doc_date_iso || null, total: num(row.total),
+  total_source: row.total_source || null, shop_name_read: row.shop_name_read || null, doc_kind: row.doc_kind || null,
+  lines: json(row.lines_json, []), warnings: json(row.warnings_json, []), ocr_status: row.ocr_status, note: row.note || null,
+  created_by_name: row.created_by_name || null, created_at: row.created_at, updated_at: row.updated_at,
+  pages: images.map(image => ({ id: Number(image.id), page_no: Number(image.page_no) })),
+});
+
+async function loadRow(db, id, lock = false) {
+  const [rows] = await db.query(`${SELECT_BILL} WHERE b.id = ?${lock ? ' FOR UPDATE' : ''}`, [id]);
+  if (!rows.length) fail('ไม่พบบิล', 'NOT_FOUND');
+  return rows[0];
+}
+async function pagesOf(db, id) {
+  const [rows] = await db.query('SELECT id, page_no FROM receiving_payable_bill_images WHERE bill_id = ? ORDER BY page_no', [id]);
+  return rows;
+}
+export async function getBill(db, { id }) {
+  const billId = positiveId(id);
+  return view(await loadRow(db, billId), await pagesOf(db, billId));
+}
+
+const chosenDate = (value, today) => {
+  if (value === undefined || value === null || value === '') return today;
+  if (!validDate(value)) fail('วันที่บิลไม่ถูกต้อง');
+  if (!billDateInRange(value, today)) fail(`วันที่บิลต้องไม่เกินวันนี้ และย้อนได้ไม่เกิน ${MAX_BACK_DAYS} วัน`);
+  return value;
+};
+
+async function supplierName(db, parsed) {
+  const [rows] = parsed.master
+    ? await db.query('SELECT name FROM supplier_masters WHERE id = ? AND is_active = true', [parsed.id])
+    : await db.query('SELECT name FROM product_groups WHERE id = ? AND is_active = true AND COALESCE(is_internal, 0) = 0', [parsed.id]);
+  if (!rows.length) fail('ไม่พบร้านนี้ในทะเบียน', 'NOT_FOUND');
+  return String(rows[0].name).trim();
+}
+
+// เริ่มบิลใหม่ของร้าน โดยวันที่ = วันที่เลือกบนหน้าแรก (AI อ่านวันที่บนบิลแล้วจะแทนให้)
+export async function createBill(db, { actor, body = {}, now = new Date() }) {
+  const parsed = parseKey(body?.supplier_key);
+  const date = chosenDate(body?.doc_date, bangkokDate(now));
+  const name = await supplierName(db, parsed);
+  const [result] = await db.query(`INSERT INTO receiving_payable_bills (supplier_key, supplier_name, period, status, doc_date, created_by, created_by_name)
+    VALUES (?, ?, ?, 'draft', ?, ?, ?)`, [parsed.key, name, periodOfDate(date), date, actor.userId, actor.name]);
+  return getBill(db, { id: String(result.insertId) });
+}
+
+export async function uploadPage(db, { id, body = {} }) {
+  const billId = positiveId(id);
+  const row = await loadRow(db, billId);
+  if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
+  const pageNo = Number(body?.page_no);
+  if (!Number.isInteger(pageNo) || pageNo < 1 || pageNo > MAX_PAYABLE_PAGES) fail(`หน้าบิลต้องอยู่ระหว่าง 1–${MAX_PAYABLE_PAGES}`);
+  const image = parseImageDataUrl(body?.image_data_url);
+  await db.query('DELETE FROM receiving_payable_bill_images WHERE bill_id = ? AND page_no = ?', [billId, pageNo]);
+  await db.query('INSERT INTO receiving_payable_bill_images (bill_id, page_no, mime_type, size_bytes, sha256, image_data) VALUES (?, ?, ?, ?, ?, ?)',
+    [billId, pageNo, image.mimeType, image.sizeBytes, image.sha256, image.buffer]);
+  return { page_no: pageNo, pages: (await pagesOf(db, billId)).length };
+}
+
+async function findDuplicates(db, row, docRef) {
+  if (!docRef) return [];
+  const [rows] = await db.query(`SELECT id, doc_ref, DATE_FORMAT(doc_date, '%Y-%m-%d') AS doc_date, total FROM receiving_payable_bills
+    WHERE supplier_key = ? AND id <> ? AND status = 'saved' AND doc_ref IS NOT NULL`, [row.supplier_key, Number(row.id)]);
+  return rows.filter(other => sameRef(other.doc_ref, docRef)).map(other => ({ id: Number(other.id), doc_date: other.doc_date || null, total: num(other.total) }));
+}
+async function findReceived(db, row, docRef) {
+  if (!docRef) return [];
+  const parsed = parseKey(row.supplier_key);
+  try {
+    const [rows] = await db.query(`SELECT id, doc_ref FROM receiving_documents
+      WHERE ${parsed.master ? 'supplier_master_id' : 'product_group_id'} = ? AND status = 'confirmed' AND doc_ref IS NOT NULL ORDER BY id DESC LIMIT 200`, [parsed.id]);
+    return rows.filter(doc => sameRef(doc.doc_ref, docRef)).slice(0, 3).map(doc => ({ id: Number(doc.id) }));
+  } catch { return []; }
+}
+const warningsFor = async (db, row, bill, dateSource) =>
+  payableWarnings(bill, { dateSource, duplicates: await findDuplicates(db, row, bill.doc_ref), received: await findReceived(db, row, bill.doc_ref) });
+
+export async function readBill(db, { actor, id, read = extractBillWithVision, now = new Date() }) {
+  const billId = positiveId(id);
+  const row = await loadRow(db, billId);
+  if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
+  const [images] = await db.query('SELECT page_no, mime_type, size_bytes, image_data FROM receiving_payable_bill_images WHERE bill_id = ? ORDER BY page_no', [billId]);
+  if (!images.length) fail('ถ่ายรูปบิลก่อน');
+  const rateKey = `payable:${actor.rateKey}`;
+  checkOcrRateLimit(rateKey, { dryRun: true });
+  checkOcrRateLimit(rateKey);
+  await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'pending' WHERE id = ?`, [billId]);
+  const today = bangkokDate(now);
+  let result;
+  try {
+    let knownAliases = [];
+    try { knownAliases = await fetchSupplierConfirmedAliases(db, row.supplier_key, 50); } catch { /* ใช้เป็นตัวช่วยเท่านั้น */ }
+    // delivery_date = วันนี้ ใช้อ้างอิงปีของวันที่บนบิล (พ.ศ. 2 หลัก) ตามตัวอ่านบิลรับสินค้า
+    result = await read({ images, document: { supplier_name_text: row.supplier_name, delivery_date: today }, knownAliases, marketOrder: false });
+  } catch (error) {
+    await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'failed' WHERE id = ?`, [billId]);
+    throw error;
+  }
+  const bill = billFromRead(result);
+  const picked = billDateAfterRead(bill.doc_date, row.doc_date_iso || today, today);
+  const warnings = await warningsFor(db, row, bill, picked.source);
+  await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, subtotal = ?, discount = ?, vat = ?, total = ?, total_source = ?,
+    shop_name_read = ?, doc_kind = ?, lines_json = ?, warnings_json = ?, ocr_status = 'done', ocr_model = ? WHERE id = ?`,
+  [bill.doc_ref, picked.date, periodOfDate(picked.date), bill.subtotal, bill.discount, bill.vat, bill.total, bill.total_source, bill.shop_name_read, bill.doc_kind,
+    JSON.stringify(bill.lines), JSON.stringify(warnings), String(result?.model || '').slice(0, 80) || null, billId]);
+  return getBill(db, { id: String(billId) });
+}
+
+// แก้/บันทึกจากฟอร์มตรวจ: เปลี่ยนวันที่ = ย้ายเดือนที่นับยอดตามไปด้วย; บันทึกต้องมีวันที่และยอดรวม
+export async function updateBill(db, { id, body, now = new Date() }) {
+  const billId = positiveId(id);
+  const row = await loadRow(db, billId);
+  if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
+  const edits = validation(() => editsFromBody(body, { today: bangkokDate(now) }));
+  const next = { ...view(row), ...edits };
+  if (next.status === 'saved' && (!next.doc_date || next.total === null || next.total === undefined)) fail('ใส่วันที่และยอดรวมก่อนบันทึก');
+  const lines = next.lines || [];
+  const bill = { ...next, total_source: 'total' in edits ? 'bill' : next.total_source, vat: num(row.vat), discount: num(row.discount),
+    line_sum: lines.some(line => line.amount !== null) ? Math.round(lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0) * 100) / 100 : null };
+  const kept = (next.warnings || []).filter(warning => ['NO_DATE', 'DATE_ODD'].includes(warning.code) && !('doc_date' in edits));
+  const warnings = [...kept, ...await warningsFor(db, row, bill, null)];
+  await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?, total_source = ?, note = ?, status = ?, warnings_json = ? WHERE id = ?`,
+    [bill.doc_ref, bill.doc_date, bill.doc_date ? periodOfDate(bill.doc_date) : row.period, bill.total, bill.total_source, bill.note, bill.status, JSON.stringify(warnings), billId]);
+  return getBill(db, { id: String(billId) });
+}
+
+export async function voidBill(db, { id }) {
+  const billId = positiveId(id);
+  await loadRow(db, billId);
+  await db.query(`UPDATE receiving_payable_bills SET status = 'void' WHERE id = ?`, [billId]);
+  return { id: billId, status: 'void' };
+}
+
+const periodOf = (value, now) => {
+  if (value === undefined || value === null || value === '') return bangkokDate(now).slice(0, 7);
+  if (!validPeriod(value)) fail('เดือนไม่ถูกต้อง');
+  return value;
+};
+
+export async function summary(db, { query = {}, now = new Date() }) {
+  const period = periodOf(query.period, now);
+  const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total FROM receiving_payable_bills WHERE period = ? AND status <> 'void'`, [period]);
+  return { period, ...summarize(rows) };
+}
+
+// บิลของวันที่เลือก (ตามวันที่บนบิล) หรือของร้านในเดือน
+export async function listBills(db, { query = {} }) {
+  const params = [];
+  let where = `b.status <> 'void'`;
+  if (query.date !== undefined) {
+    if (!validDate(query.date)) fail('วันที่ไม่ถูกต้อง');
+    where += ' AND b.doc_date = ?'; params.push(query.date);
+  } else {
+    if (!validPeriod(query.period)) fail('เดือนไม่ถูกต้อง');
+    where += ' AND b.period = ?'; params.push(query.period);
+  }
+  if (query.supplier_key) { where += ' AND b.supplier_key = ?'; params.push(parseKey(query.supplier_key).key); }
+  const [rows] = await db.query(`${SELECT_BILL} WHERE ${where} ORDER BY b.doc_date DESC, b.id DESC LIMIT 500`, params);
+  return { items: rows.map(row => view(row)) };
+}
+
+// ร้านสำหรับเลือก: ไม่พิมพ์ = ร้านที่วางบิลล่าสุด; พิมพ์ = ค้นทะเบียนซัพ + กลุ่มสินค้าเดิม (ไม่รวมกลุ่มภายใน สโตร์/ครัว)
+export async function searchSuppliers(db, { query = {} }) {
+  const q = typeof query.q === 'string' ? query.q.trim() : '';
+  if (q.length > 100) fail('คำค้นร้านยาวเกินกำหนด');
+  if (!q) {
+    const [recent] = await db.query(`SELECT supplier_key, supplier_name AS name, MAX(id) AS last_id FROM receiving_payable_bills
+      WHERE status <> 'void' GROUP BY supplier_key, supplier_name ORDER BY last_id DESC LIMIT 8`);
+    return { recent: recent.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: null })), items: [] };
+  }
+  const like = `%${q.replace(/[!%_]/g, c => `!${c}`)}%`;
+  // COLLATION: supplier_masters เป็น utf8mb4_0900_ai_ci ใน Production ส่วน product_groups เป็น utf8mb4_unicode_ci
+  const [rows] = await db.query(`SELECT supplier_key, name, code FROM (
+    SELECT CONCAT('sm:', sm.id) AS supplier_key, sm.name COLLATE utf8mb4_unicode_ci AS name, sm.code COLLATE utf8mb4_unicode_ci AS code, 0 AS legacy
+    FROM supplier_masters sm WHERE sm.is_active = true AND (sm.name LIKE ? ESCAPE '!' OR sm.code LIKE ? ESCAPE '!')
+    UNION ALL
+    SELECT CONCAT('pg:', pg.id), pg.name, pg.code, 1 FROM product_groups pg
+    WHERE pg.is_active = true AND COALESCE(pg.is_internal, 0) = 0 AND (pg.name LIKE ? ESCAPE '!' OR pg.code LIKE ? ESCAPE '!')
+      AND NOT EXISTS (SELECT 1 FROM supplier_masters sm WHERE sm.is_active = true AND TRIM(sm.name) COLLATE utf8mb4_unicode_ci = TRIM(pg.name))
+  ) suppliers ORDER BY legacy, name, supplier_key LIMIT 30`, [like, like, like, like]);
+  return { recent: [], items: rows.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: row.code || null })) };
+}
+
+export async function pageImage(db, { id, page }) {
+  const billId = positiveId(id);
+  const pageNo = Number(page);
+  if (!Number.isInteger(pageNo) || pageNo < 1 || pageNo > MAX_PAYABLE_PAGES) fail('ไม่พบหน้าบิล', 'NOT_FOUND');
+  const [rows] = await db.query('SELECT mime_type, image_data FROM receiving_payable_bill_images WHERE bill_id = ? AND page_no = ?', [billId, pageNo]);
+  if (!rows.length) fail('ไม่พบหน้าบิล', 'NOT_FOUND');
+  return { mime: rows[0].mime_type, data: rows[0].image_data };
+}

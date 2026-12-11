@@ -1,0 +1,35 @@
+import apiClient from './client';
+
+// วางบิลเจ้าหนี้ (11 ธ.ค. 69): ใช้ token จาก PIN บัญชี (เก็บแค่ในแท็บ) แยกจาก session ระบบสั่งของ
+// skipAuthRedirect: 401 ของหน้านี้ = ใส่ PIN ใหม่ ไม่ใช่เด้งไปหน้า login ระบบสั่งของ
+const TOKEN_KEY = 'payables_token';
+export const payablesSession = {
+  get: () => sessionStorage.getItem(TOKEN_KEY) || '',
+  set: token => sessionStorage.setItem(TOKEN_KEY, token),
+  clear: () => sessionStorage.removeItem(TOKEN_KEY),
+};
+const config = (extra = {}) => {
+  const token = payablesSession.get();
+  return { ...extra, skipAuthRedirect: true, headers: { ...(extra.headers || {}), ...(token ? { 'X-Payables-Token': token } : {}) } };
+};
+const data = async request => (await request).data.data;
+const base = '/payables';
+const bill = id => `${base}/bills/${encodeURIComponent(id)}`;
+
+export const payablesAPI = {
+  pin: async pin => {
+    const result = await data(apiClient.post(`${base}/pin`, { pin }, { skipAuthRedirect: true }));
+    payablesSession.set(result.token);
+    return result;
+  },
+  suppliers: q => data(apiClient.get(`${base}/suppliers`, config({ params: { q } }))),
+  summary: period => data(apiClient.get(`${base}/summary`, config({ params: { period } }))),
+  bills: params => data(apiClient.get(`${base}/bills`, config({ params }))),
+  create: (supplierKey, docDate) => data(apiClient.post(`${base}/bills`, { supplier_key: supplierKey, doc_date: docDate }, config())),
+  get: id => data(apiClient.get(bill(id), config())),
+  uploadPage: (id, pageNo, imageDataUrl) => data(apiClient.post(`${bill(id)}/pages`, { page_no: pageNo, image_data_url: imageDataUrl }, config())),
+  read: id => data(apiClient.post(`${bill(id)}/read`, {}, config({ timeout: 150000 }))),
+  update: (id, body) => data(apiClient.put(bill(id), body, config())),
+  remove: id => data(apiClient.delete(bill(id), config())),
+  page: async (id, pageNo) => (await apiClient.get(`${bill(id)}/pages/${encodeURIComponent(pageNo)}`, config({ responseType: 'blob' }))).data,
+};

@@ -1,5 +1,5 @@
 // การ์ด "ระบบบัญชี" หน้า login (เจ้าของสั่ง 11 ธ.ค. 2569): แตะแล้วเลือกระบบ
-// ระบบที่มี href เปิดแท็บใหม่ (login แยกของแต่ละระบบ) ส่วนที่ไม่มี href ยังไม่เปิดใช้ แสดง "เร็วๆ นี้"
+// href = ระบบอื่น เปิดแท็บใหม่ (login แยกของแต่ละระบบ); to = หน้าในแอปนี้ เปิดในแท็บเดิม; ไม่มีทั้งคู่ = "เร็วๆ นี้"
 export const ACCOUNTING_SYSTEMS = [
   {
     key: 'cashflow',
@@ -18,7 +18,9 @@ export const ACCOUNTING_SYSTEMS = [
   {
     key: 'supplier-billing',
     title: 'วางบิลเจ้าหนี้',
+    description: 'ถ่ายบิล เลือกวันย้อนหลังได้',
     icon: '📑',
-    href: null
+    href: null,
+    to: '/payables'
   }
 ];
