@@ -97,3 +97,14 @@ ssd-workspace.mjs run --project market-order-system --source <worktree> -- bash 
 - กติกา: รับจองผ่านลิงก์, ประกาศบนหน้าจอง (≤200 ตัวอักษร), จองล่วงหน้า, ต้องจองก่อนถึงเวลา, สูงสุดต่อครั้ง, POS มาแล้ว, ไม่มา, พนักงานรับจองเกินที่นั่งได้ (`staffOverbook`, ค่าเริ่ม ปิด).
 - โต๊ะ: แก้ผังโต๊ะเอง เพิ่มแบบช่วง `10-19` / `V1-V5`, แตะ 2 ครั้งเพื่อลบ. เลขโต๊ะต้องตรง POS เพราะใช้จับคู่ POS.
 - ตอนสร้างตาราง ตัดคอมเมนต์ท้ายบรรทัดของ schema ก่อนแยกคำสั่งด้วย `;` แล้ว (เคยพังเพราะมี `;` ในคอมเมนต์); `scripts/test-mysql.sh` มี time limit ต่อเทสต์ (`BOOKING_TEST_TIMEOUT`).
+
+## เวอร์ชันทดสอบบน Railway (ขึ้น 11 ธ.ค. 69, ยังไม่ใช้งานจริง)
+
+เจ้าของสั่ง "ขอลิงก์จริงบนเว็บ แต่ช่วงนี้ทดสอบ ยังไม่ใช้งานจริง" และเลือก: POS จริง ข้อมูลไม่ถาวร, ตั้ง PIN ทีหลัง
+
+- service `table-booking` (id `766c87e8-34b8-456f-8b04-d591e1a97c9b`) ใน project market-order-system / production, ไม่ผูก GitHub, ปล่อยด้วย `railway up` จาก commit `2f879b33`
+- ลิงก์: https://table-booking-production-75d0217a.up.railway.app (ลูกค้า `/`, ร้าน `/staff`, ตั้งค่า `/staff/settings`)
+- `BOOKING_STORE=memory` → การจองหายทุกครั้งที่รีสตาร์ท/ปล่อยใหม่ (ตั้งใจสำหรับช่วงทดสอบ); `CLICKHOUSE_*` อ้างอิงตัวแปรของ `market-order-app` (`${{market-order-app.CLICKHOUSE_*}}`) ไม่ได้คัดลอกค่า; `BOOKING_TOKEN_SECRET` สุ่มแล้ว
+- ยังไม่ได้ตั้ง PIN → หน้าร้าน/ตั้งค่าเข้าไม่ได้จนเจ้าของเพิ่ม `BOOKING_ADMIN_PIN`, `BOOKING_STAFF_PIN_KK`, `BOOKING_STAFF_PIN_SK` ในหน้า Variables ของ service (ใน memory store PIN ที่เปลี่ยนในหน้าตั้งค่าจะหายเมื่อรีสตาร์ท ให้ตั้งที่ตัวแปร)
+- ยังไม่ได้ตรวจการอ่าน POS จริงจาก Railway (ต้องเข้าหน้าร้านด้วย PIN ก่อน)
+- ก่อนเปิดใช้จริง: เปลี่ยนเป็น MySQL ตามขั้นตอนด้านบน (`table_booking_db`) แล้วปล่อยใหม่
