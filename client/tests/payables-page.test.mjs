@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { addDays, bangkokToday, batchBusy, batchDayChips, batchState, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
+import { addDays, bangkokToday, batchBusy, billState, inQueue, batchDayChips, batchState, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
 
 // เจ้าของ 11 ธ.ค. 2569: "วางบิลอยากให้ทำคล้ายๆ /receiving แต่สามารถเลือกวันที่ย้อนหลังง่ายๆ"
 // เลือก: บิลทีละใบ · วันที่บนบิล (AI เติม แก้ด้วยปุ่มลัด) · PIN บัญชี · หน้าแรก = บิลตามวัน + ยอดเดือน
@@ -81,4 +81,16 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.match(page, /payablesAPI\.create\(shop\.supplier_key, docDate\)/, 'each bill is created with its own day');
   assert.match(page, /if \(rateLimited\(failure\) && attempt < 3\)/, 'reads wait for the AI quota instead of failing');
   assert.match(page, /const readOptions = batch \? \{ keep_date: true \} : \{\}/, 'rereading a batch bill keeps the given day');
+});
+
+// เจ้าของ 11 ธ.ค. 69 "ให้ใช้ของเครื่อง imac แบบรายเดือน": อ่านจากคิว หน้าเว็บรอผลแล้วเติมให้ ไม่ต้องรอหน้าจอ
+test('payables iMac queue: queued bills say so, the page polls until read, and never overwrites what the person typed', async () => {
+  assert.equal(inQueue({ ocr_status: 'queued' }), true); assert.equal(inQueue({ ocr_status: 'reading' }), true); assert.equal(inQueue({ ocr_status: 'done' }), false);
+  assert.equal(billState({ status: 'draft', ocr_status: 'queued' }), 'รอ iMac อ่าน');
+  assert.equal(billState({ status: 'draft', ocr_status: 'reading' }), 'กำลังอ่าน');
+  assert.equal(batchState({ state: 'queued' }), 'รอ iMac อ่าน');
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /while \(alive\.current && inQueue\(latest\) && Date\.now\(\) < until\)/, 'polls every 5 s for at most 30 minutes');
+  assert.match(page, /JSON\.stringify\(current\) === JSON\.stringify\(formOf\(bill\)\) \? formOf\(latest\) : current/, 'typed values stay');
+  assert.match(page, /กลับไปถ่ายใบอื่นได้/);
 });
