@@ -102,7 +102,6 @@
 /* พิมพ์หน้ารวม (A4): บนจอซ่อน ตอนพิมพ์ซ่อนทุกอย่างอื่น */
 .solao .pb-print { display: none; }
 @media print {
-  @page { size: A4; margin: 14mm; }
   .solao.pb-app { padding: 0 !important; background: #fff; min-height: 0; }
   .solao .pb-noprint, .solao .rc-topbar, .solao .sg-bar, .solao .sg-toast { display: none !important; }
   .solao .pb-print { display: block; color: #000; font-size: 11pt; }

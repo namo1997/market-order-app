@@ -160,7 +160,8 @@ function RoundSummary({ round, onRound, onBack, onOpen, onFail }) {
         <PrimaryAction icon="receipt" disabled={!state} onClick={() => window.print()}>พิมพ์</PrimaryAction>
       </GlassBar>
     </div>
-    {state && <div className="pb-print" aria-hidden="true">
+    {/* print-document = กติกาพิมพ์กลางของแอป (index.css): ตอนพิมพ์เห็นเฉพาะส่วนนี้ */}
+    {state && <div className="pb-print print-document" aria-hidden="true">
       <h2>สรุปวางบิลเจ้าหนี้ · {round.label}</h2>
       <p>กำหนดจ่าย {thaiDay(round.pay)} · ยอดรวม {baht(state.totals.total)} บาท · {savedCount} บิล{draftCount ? ` · ร่างยังไม่บันทึก ${draftCount} ใบ (ไม่รวมในยอด)` : ''}</p>
       <table><thead><tr><th>ร้าน</th><th>บิล</th><th>ยอด (บาท)</th></tr></thead>

@@ -139,5 +139,6 @@ test('payables round summary: shops by amount, saved bills counted, drafts apart
   assert.match(page, /<IconButton icon="back" label="ย้อนกลับ" onClick=\{onBack\} \/>\s*<h1 id="pb-summary-title">หน้ารวม<\/h1>/, 'back on the summary too');
   assert.match(page, /round \? \(\) => setRound\(null\)/, 'phone Back closes it');
   const css = await read('../src/pages/payables/payables.css');
-  assert.match(css, /@media print \{[\s\S]*size: A4[\s\S]*\.pb-print \{ display: block;/);
+  assert.match(css, /@media print \{[\s\S]*\.pb-print \{ display: block;/);
+  assert.match(page, /className="pb-print print-document"/, 'the app-wide print rule shows only .print-document');
 });
