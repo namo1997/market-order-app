@@ -257,13 +257,21 @@ export default function Book() {
               {avail && open.length === 0 ? (
                 <p className="note" style={{ margin: 0 }}>ขออภัย วันนี้โต๊ะเต็มแล้ว กรุณาเลือกวันอื่น หรือ <a href={tel(current?.phone)}>โทรสอบถามร้าน</a></p>
               ) : (
-                <div className="choice3">
-                  {open.map((s) => (
-                    <button key={s.time} type="button" className="choice time" aria-pressed={s.time === time} onClick={() => { setTime(s.time); setMessage(''); }}>
-                      <b>{s.time}</b><small>น.</small>
-                    </button>
-                  ))}
-                </div>
+                // Split long lists into lunch / evening so older eyes can find a time fast.
+                [{ label: 'กลางวัน', list: open.filter((s) => s.time < '16:00') }, { label: 'เย็น', list: open.filter((s) => s.time >= '16:00') }]
+                  .filter((g) => g.list.length)
+                  .map((g, i, all) => (
+                    <div key={g.label} className="time-group">
+                      {all.length > 1 && <h3 className="time-label">{g.label}</h3>}
+                      <div className="choice3">
+                        {g.list.map((s) => (
+                          <button key={s.time} type="button" className="choice time" aria-pressed={s.time === time} onClick={() => { setTime(s.time); setMessage(''); }}>
+                            <b>{s.time}</b><small>น.</small>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))
               )}
             </div>
 

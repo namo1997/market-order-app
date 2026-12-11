@@ -104,8 +104,10 @@ export const createMysqlStore = (dbConfig) => {
             'INSERT INTO tb_branches (code, name, full_name, phone, image, pos_zones, table_groups, settings, info) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [b.code, b.name, b.fullName, b.phone, b.image, JSON.stringify(b.posZones), JSON.stringify(b.tableGroups), JSON.stringify(settings), JSON.stringify(b.info || {})]
           );
-          for (const s of slots) {
-            await c.query('INSERT INTO tb_slots (branch_code, time, capacity, active) VALUES (?, ?, ?, 1)', [b.code, s.time, s.capacity]);
+          const own = Array.isArray(slots) ? slots : slots[b.code] || [];
+          for (const s of own) {
+            await c.query('INSERT INTO tb_slots (branch_code, time, capacity, active, days) VALUES (?, ?, ?, 1, ?)',
+              [b.code, s.time, s.capacity, Array.isArray(s.days) && s.days.length ? s.days.join(',') : null]);
           }
         });
       }

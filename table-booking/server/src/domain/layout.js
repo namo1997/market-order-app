@@ -16,6 +16,23 @@ export const DEFAULT_SLOTS = [
   { time: '19:00', capacity: 30 }
 ];
 
+// Rounds every 30 minutes from 11:00 to one hour before closing (owner, 11 Dec 2026).
+// Seats are counted per round (owner chose this over counting people still seated).
+const halfHourly = (from, to, capacity, days = null) => {
+  const out = [];
+  const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  for (let m = toMin(from); m <= toMin(to); m += 30) {
+    out.push({ time: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, capacity, days });
+  }
+  return out;
+};
+export const DEFAULT_BRANCH_SLOTS = {
+  // KK closes 21:00 Mon–Thu, 22:00 Fri–Sun
+  KK: [...halfHourly('11:00', '20:00', 20), ...halfHourly('20:30', '21:00', 20, [5, 6, 0])],
+  // SK kitchen closes 20:00
+  SK: halfHourly('11:00', '19:30', 20)
+};
+
 export const DEFAULT_BRANCHES = [
   {
     code: 'KK',

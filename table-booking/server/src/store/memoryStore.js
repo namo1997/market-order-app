@@ -27,7 +27,8 @@ export const createMemoryStore = () => {
       for (const b of branches) {
         if (state.branches.has(b.code)) continue;
         state.branches.set(b.code, { ...clone(b), settings: { ...settings }, staffPinHash: '' });
-        state.slots.set(b.code, slots.map((s) => ({ ...s, active: true })));
+        const own = Array.isArray(slots) ? slots : slots[b.code] || [];
+        state.slots.set(b.code, own.map((s) => ({ ...s, active: true })));
         state.closures.set(b.code, []);
       }
     },

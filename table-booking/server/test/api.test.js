@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { createTokens, hashPin } from '../src/auth.js';
-import { DEFAULT_BRANCHES, DEFAULT_BRANCH_SETTINGS, DEFAULT_SLOTS } from '../src/domain/layout.js';
+import { DEFAULT_BRANCHES, DEFAULT_BRANCH_SETTINGS, DEFAULT_BRANCH_SLOTS, DEFAULT_SLOTS } from '../src/domain/layout.js';
 import { createMemoryStore } from '../src/store/memoryStore.js';
 import { openTestStore } from './testStore.js';
 import { createStaticPos } from '../src/pos/clickhousePos.js';
@@ -362,4 +362,21 @@ test('no-PIN mode opens staff and settings pages; PIN mode stays locked', async 
   assert.equal((await open.call('POST', '/api/staff/bookings', { branch: 'KK', date: '2026-12-11', time: '18:00', party: 2, name: 'โทรมา', phone: '0899999999' })).status, 201);
   // a stale token from PIN days still works as the owner
   assert.equal((await open.call('GET', '/api/staff/day?branch=KK', undefined, 'not-a-token')).status, 200);
+});
+
+test('branch default rounds: every 30 minutes, KK later on Fri–Sun', async (t) => {
+  const { store, dispose } = await openTestStore(createMemoryStore);
+  t.after(dispose);
+  await store.seed({ branches: DEFAULT_BRANCHES, slots: DEFAULT_BRANCH_SLOTS, settings: DEFAULT_BRANCH_SETTINGS });
+  const app = createApp({ store, pos: createStaticPos([]), tokens: createTokens('test-secret-0123456789', 12), clock: () => new Date('2026-12-10T02:00:00Z'), log: silent });
+  const server = await new Promise((resolve) => { const sv = app.listen(0, '127.0.0.1', () => resolve(sv)); });
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const times = async (b, date) => (await (await fetch(`${base}/api/public/availability?branch=${b}&date=${date}&party=2`)).json()).slots.map((x) => x.time);
+  const thu = await times('KK', '2026-12-10');
+  const fri = await times('KK', '2026-12-11');
+  const sk = await times('SK', '2026-12-11');
+  assert.equal(thu[0], '11:00'); assert.equal(thu[1], '11:30'); assert.equal(thu.at(-1), '20:00'); assert.equal(thu.length, 19);
+  assert.equal(fri.at(-1), '21:00'); assert.equal(fri.length, 21);
+  assert.equal(sk.at(-1), '19:30'); assert.equal(sk.length, 18);
 });

@@ -404,3 +404,5 @@ h1 { font-size: clamp(1.9rem, 8vw, 2.25rem); }
 .notice-box { margin: 14px 0 0; padding: 12px 14px; border-radius: var(--r-sm); background: #FFF1C9; color: #5A3E00; font-size: 1.0625rem; line-height: 1.5; border-left: 4px solid var(--sun); }
 .weekly-row .day-chip[aria-pressed="true"] { background: var(--brand-tint); border-color: var(--brand-tint); color: var(--brand); }
 .weekly-row .day-chip[aria-pressed="false"] { background: var(--surface); border: 2px dashed #D3C4AC; color: #A39189; text-decoration: line-through; }
+.time-group + .time-group { margin-top: 14px; }
+.time-label { margin: 0 0 8px; font-family: var(--display); font-size: 1rem; font-weight: 500; color: var(--muted); }

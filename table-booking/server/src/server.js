@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { config, posConfigured } from './config.js';
 import { createApp, defaultClientDist } from './app.js';
 import { createTokens, hashPin, isValidPinFormat } from './auth.js';
-import { DEFAULT_BRANCHES, DEFAULT_BRANCH_SETTINGS, DEFAULT_SLOTS } from './domain/layout.js';
+import { DEFAULT_BRANCHES, DEFAULT_BRANCH_SETTINGS, DEFAULT_BRANCH_SLOTS } from './domain/layout.js';
 import { createMemoryStore } from './store/memoryStore.js';
 import { createMysqlStore } from './store/mysqlStore.js';
 import { createClickhousePos, createDemoPos, createDisabledPos } from './pos/clickhousePos.js';
@@ -15,7 +15,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const main = async () => {
   const store = config.store === 'mysql' ? createMysqlStore(config.db) : createMemoryStore();
   if (store.kind === 'mysql') await store.migrate(path.join(here, 'schema.sql'));
-  await store.seed({ branches: DEFAULT_BRANCHES, slots: DEFAULT_SLOTS, settings: DEFAULT_BRANCH_SETTINGS });
+  await store.seed({ branches: DEFAULT_BRANCHES, slots: DEFAULT_BRANCH_SLOTS, settings: DEFAULT_BRANCH_SETTINGS });
 
   // First-run PINs from env; later changes are made in the settings page and stored hashed.
   if (!(await store.getAppSetting('admin_pin_hash')) && isValidPinFormat(config.adminPin)) {
