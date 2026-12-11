@@ -318,3 +318,15 @@ test('payables suppliers: no text = recent shops then the whole list (no duplica
   assert.equal(found.recent.length, 0); assert.equal(calls.length, 1);
   assert.deepEqual(calls[0][1][0], '%50!%%', 'a typed % is literal'); assert.match(calls[0][0], /LIMIT 30$/);
 });
+
+// เจ้าของ 11 ธ.ค. 69 "ให้ค้นเจอด้วย": ร้านที่ปิดใช้ในระบบสั่งของ (เช่น แม็คโคร) ค้นเจอและวางบิลได้ เรียงไว้ท้าย
+test('payables suppliers: shops switched off for ordering are still found, last, and can take a bill', async () => {
+  const calls = [];
+  const db = { async query(sql, params) { calls.push(sql.replace(/\s+/g, ' ')); return [[{ supplier_key: 'sm:22', name: 'แม็คโคร', code: 'SUP022', inactive: 1 }]]; } };
+  const found = await model.searchSuppliers(db, { query: { q: 'แม็ค' } });
+  assert.deepEqual(found.items, [{ supplier_key: 'sm:22', name: 'แม็คโคร', code: 'SUP022', inactive: true }]);
+  assert.doesNotMatch(calls[0], /is_active = true/); assert.match(calls[0], /ORDER BY inactive, legacy, name/);
+  const text = await source('../src/models/payables.model.js');
+  assert.match(text, /SELECT name FROM supplier_masters WHERE id = \?', \[parsed\.id\]/, 'a bill can start on a switched-off shop');
+  assert.match(text, /SELECT name FROM product_groups WHERE id = \? AND COALESCE\(is_internal, 0\) = 0'/, 'internal groups stay out');
+});

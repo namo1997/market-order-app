@@ -124,8 +124,9 @@ const chosenDate = (value, today) => {
 
 async function supplierName(db, parsed) {
   const [rows] = parsed.master
-    ? await db.query('SELECT name FROM supplier_masters WHERE id = ? AND is_active = true', [parsed.id])
-    : await db.query('SELECT name FROM product_groups WHERE id = ? AND is_active = true AND COALESCE(is_internal, 0) = 0', [parsed.id]);
+    // ร้านที่ปิดใช้ในระบบสั่งของยังวางบิลได้ (เจ้าของ 11 ธ.ค. 69 "ให้ค้นเจอด้วย" เช่น แม็คโคร)
+    ? await db.query('SELECT name FROM supplier_masters WHERE id = ?', [parsed.id])
+    : await db.query('SELECT name FROM product_groups WHERE id = ? AND COALESCE(is_internal, 0) = 0', [parsed.id]);
   if (!rows.length) fail('ไม่พบร้านนี้ในทะเบียน', 'NOT_FOUND');
   return String(rows[0].name).trim();
 }
@@ -345,19 +346,20 @@ export async function listBills(db, { query = {} }) {
 }
 
 // ร้านสำหรับเลือก: ไม่พิมพ์ = ร้านที่วางบิลล่าสุด + รายชื่อร้านทั้งหมด (เปิดมาก็เลือกได้เลย); พิมพ์ = ค้นทะเบียนซัพ + กลุ่มสินค้าเดิม
-// (ไม่รวมกลุ่มภายใน สโตร์/ครัว)
+// (ไม่รวมกลุ่มภายใน สโตร์/ครัว). ร้านที่ปิดใช้ในระบบสั่งของก็เลือกได้ (inactive) เรียงไว้ท้าย — เจ้าของ 11 ธ.ค. 69
 async function catalog(db, q, limit) {
   const like = `%${q.replace(/[!%_]/g, c => `!${c}`)}%`;
   // COLLATION: supplier_masters เป็น utf8mb4_0900_ai_ci ใน Production ส่วน product_groups เป็น utf8mb4_unicode_ci
-  const [rows] = await db.query(`SELECT supplier_key, name, code FROM (
-    SELECT CONCAT('sm:', sm.id) AS supplier_key, sm.name COLLATE utf8mb4_unicode_ci AS name, sm.code COLLATE utf8mb4_unicode_ci AS code, 0 AS legacy
-    FROM supplier_masters sm WHERE sm.is_active = true AND (sm.name LIKE ? ESCAPE '!' OR sm.code LIKE ? ESCAPE '!')
+  const [rows] = await db.query(`SELECT supplier_key, name, code, inactive FROM (
+    SELECT CONCAT('sm:', sm.id) AS supplier_key, TRIM(sm.name) COLLATE utf8mb4_unicode_ci AS name, sm.code COLLATE utf8mb4_unicode_ci AS code, 0 AS legacy,
+      IF(sm.is_active, 0, 1) AS inactive
+    FROM supplier_masters sm WHERE (sm.name LIKE ? ESCAPE '!' OR sm.code LIKE ? ESCAPE '!')
     UNION ALL
-    SELECT CONCAT('pg:', pg.id), pg.name, pg.code, 1 FROM product_groups pg
-    WHERE pg.is_active = true AND COALESCE(pg.is_internal, 0) = 0 AND (pg.name LIKE ? ESCAPE '!' OR pg.code LIKE ? ESCAPE '!')
-      AND NOT EXISTS (SELECT 1 FROM supplier_masters sm WHERE sm.is_active = true AND TRIM(sm.name) COLLATE utf8mb4_unicode_ci = TRIM(pg.name))
-  ) suppliers ORDER BY legacy, name, supplier_key LIMIT ${limit}`, [like, like, like, like]);
-  return rows.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: row.code || null }));
+    SELECT CONCAT('pg:', pg.id), TRIM(pg.name), pg.code, 1, IF(pg.is_active, 0, 1) FROM product_groups pg
+    WHERE COALESCE(pg.is_internal, 0) = 0 AND (pg.name LIKE ? ESCAPE '!' OR pg.code LIKE ? ESCAPE '!')
+      AND NOT EXISTS (SELECT 1 FROM supplier_masters sm WHERE TRIM(sm.name) COLLATE utf8mb4_unicode_ci = TRIM(pg.name))
+  ) suppliers ORDER BY inactive, legacy, name, supplier_key LIMIT ${limit}`, [like, like, like, like]);
+  return rows.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: row.code || null, inactive: Number(row.inactive) === 1 }));
 }
 export async function searchSuppliers(db, { query = {} }) {
   const q = typeof query.q === 'string' ? query.q.trim() : '';

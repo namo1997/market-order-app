@@ -64,7 +64,7 @@ function ShopSheet({ date, many, onPick, onClose }) {
       {error && <Toast status="error">{error}</Toast>}
       {rows && <div className="rc-search-results" aria-label="ร้าน">
         {rows.map(row => <button key={row.supplier_key} type="button" className="rc-option-card" onClick={() => onPick(row)}>
-          <span>{row.name}</span>{row.code && <small>{row.code}</small>}
+          <span>{row.name}</span>{(row.code || row.inactive) && <small>{[row.code, row.inactive && 'ปิดใช้ในระบบสั่งของ'].filter(Boolean).join(' · ')}</small>}
         </button>)}
         {!rows.length && <p className="rc-muted">{q.trim() ? 'ไม่พบร้าน' : 'ยังไม่มีร้านในทะเบียน'}</p>}
       </div>}
