@@ -58,3 +58,17 @@
 .solao .pb-more { display: flex; flex-wrap: wrap; gap: var(--sg-space-2); }
 .solao .pb-delete { color: var(--sg-error); }
 .pb-file { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+/* ถ่ายหลายบิล */
+.solao .pb-batch-photo { display: grid; gap: var(--sg-space-3); }
+.solao .pb-batch-photo img { width: 100%; max-height: 38vh; object-fit: contain; border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface-secondary); }
+.solao .pb-chip small { font-size: 11px; }
+.solao .pb-chip[aria-pressed='true'] small { color: inherit; }
+.solao .pb-batch-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sg-space-2); }
+.solao .pb-batch-list button { display: flex; justify-content: space-between; align-items: center; gap: var(--sg-space-3); width: 100%; min-height: var(--sg-touch);
+  padding: var(--sg-space-3); text-align: left; color: var(--sg-text); background: var(--sg-surface); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); }
+.solao .pb-batch-list button > span:first-child { display: flex; flex-direction: column; min-width: 0; }
+.solao .pb-batch-state { display: flex; flex-direction: column; align-items: flex-end; text-align: right; font-size: var(--sg-type-caption); white-space: nowrap; }
+.solao .pb-batch-state strong { font-size: var(--sg-type-body); font-variant-numeric: tabular-nums; }
+.solao .pb-batch-list button[data-state='check'], .solao .pb-batch-list button[data-state='failed'] { background: var(--sg-review-bg); }
+.solao .pb-batch-list button:disabled { cursor: default; opacity: .75; }

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { payablesAPI, payablesSession } from '../../api/payables';
 import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast } from '../../design';
-import { MAX_BACK_DAYS, addDays, baht, bangkokToday, billDateChoices, billState, canSave, dayStrip, formBody, formOf, message, needsPin,
-  periodOf, pickable, thaiDay, thaiMonth } from './payables-logic';
+import { MAX_BACK_DAYS, addDays, baht, bangkokToday, batchBusy, batchDayChips, batchState, billDateChoices, billState, canSave, dayStrip, formBody, formOf,
+  message, needsPin, periodOf, pickable, rateLimited, thaiDay, thaiMonth } from './payables-logic';
 import '../receiving/receiving.css';
 import './payables.css';
 
@@ -12,7 +12,8 @@ import './payables.css';
 // บิลทีละใบ: เลือกร้าน → ถ่ายบิล → AI อ่านยอด/เลขที่/วันที่ → ตรวจ → บันทึก (ยอดนับเข้าเดือนของวันที่บนบิล)
 // เข้าด้วย PIN บัญชี ไม่แตะใบรับของ สต็อก หรือใบสั่ง
 const MAX_PAGES = 5;
-const DATE_WARNINGS = ['NO_DATE', 'DATE_ODD'];
+const DATE_WARNINGS = ['NO_DATE', 'DATE_ODD', 'DATE_DIFFERS'];
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function BillPage({ id, page }) {
   const [url, setUrl] = useState('');
@@ -42,7 +43,7 @@ function PinGate({ onDone }) {
   </form>;
 }
 
-function ShopSheet({ date, onPick, onClose }) {
+function ShopSheet({ date, many, onPick, onClose }) {
   const [q, setQ] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -55,10 +56,10 @@ function ShopSheet({ date, onPick, onClose }) {
     return () => { alive = false; clearTimeout(timer); };
   }, [q]);
   const rows = q.trim() ? result?.items : result?.recent;
-  return <ReceivingDialog title="เลือกร้าน" onClose={onClose}>
+  return <ReceivingDialog title={many ? 'เลือกร้าน · หลายบิล' : 'เลือกร้าน'} onClose={onClose}>
     <div className="rc-stack">
       <label>ร้าน<input type="search" maxLength={100} value={q} autoFocus placeholder="ค้นหาชื่อร้านหรือรหัสซัพ" onChange={event => setQ(event.target.value)} /></label>
-      <p className="pb-sheet-date"><Icon name="calendar" />{thaiDay(date)}</p>
+      {!many && <p className="pb-sheet-date"><Icon name="calendar" />{thaiDay(date)}</p>}
       {error && <Toast status="error">{error}</Toast>}
       {rows && <div className="rc-search-results" aria-label="ร้าน">
         {rows.map(row => <button key={row.supplier_key} type="button" className="rc-option-card" onClick={() => onPick(row)}>
@@ -68,6 +69,50 @@ function ShopSheet({ date, onPick, onClose }) {
       </div>}
     </div>
   </ReceivingDialog>;
+}
+
+// ถ่ายหลายบิลของร้านเดียว: รูปที่เพิ่งถ่าย + ปุ่มวันของใบนั้น (แตะ = ใช้วันนี้กับใบนี้แล้วถ่ายใบต่อไป) + รายการที่ส่งแล้ว
+function BatchView({ batch, today, minDate, onDate, onNext, onFinish, onClose, onOpen, busy, error }) {
+  const saved = batch.items.filter(item => item.state === 'saved').length;
+  const sent = batch.items.filter(item => item.state !== 'deleted').length;
+  const working = batchBusy(batch.items);
+  return <section className="rc-stack" aria-labelledby="pb-batch-title">
+    <div className="pb-bill-head">
+      <IconButton icon="back" label="กลับหน้าแรก" disabled={!!batch.pending} onClick={onClose} />
+      <h1 id="pb-batch-title">{batch.shop.name}</h1>
+    </div>
+    <p className="rc-muted">ถ่ายแล้ว {sent} บิล · บันทึกแล้ว {saved}{working ? ' · AI กำลังอ่าน' : ''}</p>
+    {error && <Toast status="error">{error}</Toast>}
+    {batch.pending && <div className="pb-batch-photo">
+      <img src={batch.pending.url} alt={`บิลที่ ${sent + 1}`} />
+      <div className="pb-field">
+        <span className="pb-label">วันที่บิลที่ {sent + 1}</span>
+        <strong className="pb-date">{thaiDay(batch.date)}</strong>
+        <div className="pb-chips" role="group" aria-label="วันที่บิลนี้ แตะแล้วถ่ายใบต่อไป">
+          {batchDayChips(today, batch.date).map(day => <button key={day.date} type="button" className="pb-chip" aria-pressed={day.date === batch.date} onClick={() => onNext(day.date)}>
+            {day.label}{day.month && <small>{day.month}</small>}
+          </button>)}
+          <span className="pb-chip pb-chip-calendar"><Icon name="calendar" />เลือกวัน
+            <input type="date" aria-label="เลือกวันที่บิลนี้" min={minDate} max={today} value={batch.date} onChange={event => { if (pickable(event.target.value, today)) onDate(event.target.value); }} />
+          </span>
+        </div>
+      </div>
+    </div>}
+    {batch.items.length > 0 && <ul className="pb-batch-list" aria-label="บิลที่ถ่ายแล้ว">
+      {[...batch.items].reverse().map((item, index) => <li key={item.key}>
+        <button type="button" disabled={!item.id || ['sending', 'deleted'].includes(item.state)} onClick={() => onOpen(item.id)} data-state={item.state}>
+          <span><strong>บิลที่ {batch.items.length - index}</strong><small>{thaiDay(item.date)}{item.bill?.doc_ref ? ` · ${item.bill.doc_ref}` : ''}</small></span>
+          <span className="pb-batch-state">{batchState(item)}{item.bill?.total != null && item.state !== 'deleted' ? <strong>{baht(item.bill.total)}</strong> : null}</span>
+        </button>
+      </li>)}
+    </ul>}
+    <GlassBar label="ถ่ายหลายบิล" className="pb-actions">
+      {batch.finished ? <PrimaryAction icon="back" onClick={onClose}>กลับหน้าแรก</PrimaryAction> : <>
+        <IconButton icon="check" showLabel label="เสร็จ" disabled={busy} onClick={onFinish} />
+        <PrimaryAction icon="camera" disabled={busy} onClick={() => onNext(batch.date)}>{batch.pending ? 'ถ่ายใบต่อไป' : 'ถ่ายบิล'}</PrimaryAction>
+      </>}
+    </GlassBar>
+  </section>;
 }
 
 export function Payables() {
@@ -85,6 +130,11 @@ export function Payables() {
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // ถ่ายหลายบิลของร้านเดียว (เจ้าของ 11 ธ.ค. 69): { shop, date, pending: {file,url}|null, items: [], finished }
+  const [batch, setBatch] = useState(null);
+  const [tick, setTick] = useState(0);
+  const commits = useRef(Promise.resolve());
+  const reads = useRef(Promise.resolve());
 
   const fail = useCallback(failure => {
     if (needsPin(failure)) { payablesSession.clear(); setAuthed(false); return; }
@@ -96,7 +146,7 @@ export function Payables() {
       setSummary(month); setBills(day.items);
     } catch (failure) { fail(failure); }
   }, [date, fail]);
-  useEffect(() => { if (authed && !bill) load(); }, [authed, bill, load]);
+  useEffect(() => { if (authed && !bill && !batch) load(); }, [authed, bill, batch, load, tick]);
 
   // เปิดกล้องต้องเรียกในจังหวะที่แตะ (เบราว์เซอร์มือถือบล็อกถ้าเรียกทีหลัง). input ต้องอยู่ในหน้า และอยู่ในชีตที่เปิดอยู่
   // (นอกชีต modal = inert) แบบเดียวกับหน้ารับสินค้า; ปิดกล้องโดยไม่ถ่าย = ไม่มีรูป; ระหว่างรอรูปไม่ล็อกหน้าจอ
@@ -115,13 +165,15 @@ export function Payables() {
     setBusy(true); setError('');
     try { await fn(); } catch (failure) { fail(failure); } finally { setBusy(false); }
   };
+  // บิลจากชุดถ่ายหลายบิล: อ่านใหม่/เพิ่มหน้า ยังใช้วันที่ที่คนระบุ
+  const readOptions = batch ? { keep_date: true } : {};
   const showBill = next => { setBill(next); setForm(formOf(next)); setConfirmDelete(false); };
   const sendAndRead = async (target, pageNo, file) => {
     setReading(true);
     try {
       const image = await compressImage(file);
       await payablesAPI.uploadPage(target.id, pageNo, image.dataUrl);
-      try { showBill(await payablesAPI.read(target.id)); }
+      try { showBill(await payablesAPI.read(target.id, readOptions)); }
       catch (failure) { showBill(await payablesAPI.get(target.id)); throw failure; }
     } finally { setReading(false); }
   };
@@ -147,6 +199,7 @@ export function Payables() {
       try {
         const saved = await payablesAPI.update(bill.id, formBody(form, 'saved'));
         setDone(`บันทึกแล้ว · ${saved.supplier_name} ${baht(saved.total)} · ${thaiDay(saved.doc_date)}`);
+        patchById(saved.id, { state: 'saved', bill: saved });
         setBill(null);
         return saved;
       } catch (failure) { fail(failure); return null; } finally { setBusy(false); }
@@ -156,10 +209,10 @@ export function Payables() {
   const withPhoto = fn => { const target = bill; capture().then(file => { if (file) run(() => fn(target, file)); }); };
   const addPage = () => withPhoto((target, file) => sendAndRead(target, (target.pages?.length || 0) + 1, file));
   const retake = () => withPhoto((target, file) => sendAndRead(target, 1, file));
-  const readAgain = () => run(async () => { setReading(true); try { showBill(await payablesAPI.read(bill.id)); } finally { setReading(false); } });
+  const readAgain = () => run(async () => { setReading(true); try { showBill(await payablesAPI.read(bill.id, readOptions)); } finally { setReading(false); } });
   const remove = () => {
     if (!confirmDelete) { setConfirmDelete(true); return; }
-    run(async () => { await payablesAPI.remove(bill.id); setDone('ลบบิลแล้ว'); setBill(null); });
+    run(async () => { await payablesAPI.remove(bill.id); patchById(bill.id, { state: 'deleted' }); setDone('ลบบิลแล้ว'); setBill(null); });
   };
   const leaveBill = () => run(async () => {
     // กลับโดยไม่กดบันทึก: เก็บที่แก้ไว้เป็นร่าง
@@ -167,6 +220,64 @@ export function Payables() {
     setBill(null);
   });
   const openBill = id => run(async () => { setDone(''); showBill(await payablesAPI.get(id)); });
+
+  // ---- ถ่ายหลายบิล: เลือกร้าน → ถ่าย → แตะวันที่ของใบนั้น (แตะแล้วกล้องเปิดใบต่อไป) → ส่ง+AI อ่านเบื้องหลังทีละใบ
+  // วันที่ = ที่คนระบุ (บิลเขียนวันอื่น = เตือน); อ่านยอดได้และไม่มีเตือน = บันทึกเอง; ใบอื่นค้าง "ต้องตรวจ"
+  const patchItem = (key, patch) => setBatch(current => current && { ...current, items: current.items.map(item => item.key === key ? { ...item, ...patch } : item) });
+  const patchById = (id, patch) => setBatch(current => current && { ...current, items: current.items.map(item => item.id === id ? { ...item, ...patch } : item) });
+  const holdPhoto = file => setBatch(current => current && { ...current, pending: { file, url: URL.createObjectURL(file) } });
+  const readLater = (key, id) => {
+    reads.current = reads.current.then(async () => {
+      for (let attempt = 0; ; attempt += 1) {
+        patchItem(key, { state: 'reading' });
+        try {
+          const read = await payablesAPI.read(id, { keep_date: true, auto_save: true });
+          patchItem(key, { state: read.status === 'saved' ? 'saved' : 'check', bill: read });
+          return;
+        } catch (failure) {
+          if (rateLimited(failure) && attempt < 3) { patchItem(key, { state: 'waiting' }); await sleep(20000); continue; }
+          patchItem(key, { state: 'check', error: message(failure) });
+          return;
+        }
+      }
+    }).finally(() => setTick(value => value + 1));
+  };
+  const send = (shop, file, docDate) => {
+    const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setBatch(current => current && { ...current, items: [...current.items, { key, date: docDate, state: 'sending' }] });
+    commits.current = commits.current.then(async () => {
+      let created = null;
+      try {
+        const image = await compressImage(file);
+        created = await payablesAPI.create(shop.supplier_key, docDate);
+        await payablesAPI.uploadPage(created.id, 1, image.dataUrl);
+        patchItem(key, { id: created.id, state: 'queued' });
+        readLater(key, created.id);
+      } catch (failure) {
+        if (created) await payablesAPI.remove(created.id).catch(() => {});
+        patchItem(key, { state: 'failed', error: message(failure) });
+        if (needsPin(failure)) fail(failure);
+      }
+    });
+  };
+  const startBatch = shop => {
+    const filePromise = capture();
+    setShowShops(false); setDone(''); setError('');
+    setBatch({ shop: { supplier_key: shop.supplier_key, name: shop.name }, date, pending: null, items: [], finished: false });
+    filePromise.then(file => { if (file) holdPhoto(file); });
+  };
+  // แตะวันที่ (หรือ "ถ่ายใบต่อไป"): ใบที่ถือไว้ได้วันนี้ แล้วกล้องเปิดใบต่อไปทันที
+  const nextPhoto = docDate => {
+    const filePromise = capture();
+    if (batch.pending) { send(batch.shop, batch.pending.file, docDate); URL.revokeObjectURL(batch.pending.url); }
+    setBatch(current => current && { ...current, date: docDate, pending: null });
+    filePromise.then(file => { if (file) holdPhoto(file); });
+  };
+  const finishBatch = () => {
+    if (batch.pending) { send(batch.shop, batch.pending.file, batch.date); URL.revokeObjectURL(batch.pending.url); }
+    setBatch(current => current && { ...current, pending: null, finished: true });
+  };
+  const closeBatch = () => { setBatch(null); setDone(''); };
 
   if (!authed) return <div className="solao rc-app pb-app" data-chrome="standalone" lang="th">
     <header className="rc-topbar"><div className="rc-identity"><span className="rc-brand">SOLAO</span></div></header>
@@ -210,11 +321,14 @@ export function Payables() {
             <button type="button" className="rc-text-action pb-delete" disabled={busy} onClick={remove}>{confirmDelete ? 'แตะอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
           </div>
           <GlassBar label="บันทึกบิล" className="pb-actions">
-            <IconButton icon="check" showLabel label="บันทึก" disabled={busy || !canSave(form)} onClick={() => save(false)} />
-            <PrimaryAction icon="camera" busy={busy} busyLabel="กำลังบันทึก" disabled={!canSave(form)} onClick={() => save(true)}>บันทึก · ใบถัดไป</PrimaryAction>
+            {batch ? <PrimaryAction icon="check" busy={busy} busyLabel="กำลังบันทึก" disabled={!canSave(form)} onClick={() => save(false)}>บันทึก</PrimaryAction> : <>
+              <IconButton icon="check" showLabel label="บันทึก" disabled={busy || !canSave(form)} onClick={() => save(false)} />
+              <PrimaryAction icon="camera" busy={busy} busyLabel="กำลังบันทึก" disabled={!canSave(form)} onClick={() => save(true)}>บันทึก · ใบถัดไป</PrimaryAction>
+            </>}
           </GlassBar>
         </>}
-      </section> : <>
+      </section> : batch ? <BatchView batch={batch} today={today} minDate={minDate} onDate={value => setBatch(current => current && { ...current, date: value })}
+        onNext={nextPhoto} onFinish={finishBatch} onClose={closeBatch} onOpen={openBill} busy={busy} error={error} /> : <>
         <div className="rc-morning"><h1>วางบิลเจ้าหนี้</h1>
           {/* แตะวันที่ = ปฏิทินของเครื่อง (ย้อนได้ 400 วัน); แถบด้านล่าง = ย้อน 14 วันแตะเดียว */}
           <span className="pb-date-pick"><Icon name="calendar" /><strong>{thaiDay(date)}</strong>
@@ -243,10 +357,11 @@ export function Payables() {
         </button>)}
         <GlassBar label="วางบิล" className="rc-receiving-actions">
           <IconButton icon="retry" label="โหลดใหม่" disabled={busy} onClick={() => { setError(''); load(); }} />
-          <PrimaryAction icon="scan" disabled={busy} onClick={() => { setDone(''); setShowShops(true); }}>สแกนบิล</PrimaryAction>
+          <IconButton icon="list" showLabel label="หลายบิล" disabled={busy} onClick={() => { setDone(''); setShowShops('many'); }} />
+          <PrimaryAction icon="scan" disabled={busy} onClick={() => { setDone(''); setShowShops('one'); }}>สแกนบิล</PrimaryAction>
         </GlassBar>
       </>}
     </main>
-    {showShops && <ShopSheet date={date} onPick={pickShop} onClose={() => setShowShops(false)} />}
+    {showShops && <ShopSheet date={date} many={showShops === 'many'} onPick={showShops === 'many' ? startBatch : pickShop} onClose={() => setShowShops(false)} />}
   </div>;
 }

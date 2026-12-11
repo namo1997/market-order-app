@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { addDays, bangkokToday, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
+import { addDays, bangkokToday, batchBusy, batchDayChips, batchState, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
 
 // เจ้าของ 11 ธ.ค. 2569: "วางบิลอยากให้ทำคล้ายๆ /receiving แต่สามารถเลือกวันที่ย้อนหลังง่ายๆ"
 // เลือก: บิลทีละใบ · วันที่บนบิล (AI เติม แก้ด้วยปุ่มลัด) · PIN บัญชี · หน้าแรก = บิลตามวัน + ยอดเดือน
@@ -65,4 +65,20 @@ test('payables page: looks like receiving, opens the camera on the tap, saves th
   assert.match(api, /'X-Payables-Token'/);
   const app = await read('../src/App.jsx');
   assert.match(app, /<Route path="\/payables" element=\{<Payables \/>\} \/>/);
+});
+
+// เจ้าของ 11 ธ.ค. 69 "เพิ่มคำสั่งใหม่เลือก 1 ซัพถ่ายรูปได้หลายใบ แต่ต้องระบุวันที่"
+test('payables many bills: each photo gets a day chip (tap = that day + next photo); reads keep the day and save themselves', async () => {
+  assert.deepEqual(batchDayChips(TODAY, TODAY).map(day => day.label), ['วันนี้', 'เมื่อวาน', 'พ. 9', 'อ. 8', 'จ. 7', 'อา. 6', 'ส. 5']);
+  assert.deepEqual(batchDayChips(TODAY, '2026-11-20')[0], { date: '2026-11-20', label: 'ศ. 20', month: 'พ.ย.' }, 'a calendar pick leads the chips');
+  assert.equal(batchState({ state: 'check' }), 'ต้องตรวจ'); assert.equal(batchState({ state: 'saved' }), 'บันทึกแล้ว');
+  assert.equal(batchBusy([{ state: 'saved' }, { state: 'reading' }]), true); assert.equal(batchBusy([{ state: 'saved' }, { state: 'check' }]), false);
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /label="หลายบิล"[^\n]*setShowShops\('many'\)/, 'its own button on the home bar');
+  assert.match(page, /onClick=\{\(\) => onNext\(day\.date\)\}/, 'a day chip sends the photo with that day');
+  assert.match(page, /const nextPhoto = docDate => \{\s*const filePromise = capture\(\);/, 'and opens the camera within the tap');
+  assert.match(page, /payablesAPI\.read\(id, \{ keep_date: true, auto_save: true \}\)/);
+  assert.match(page, /payablesAPI\.create\(shop\.supplier_key, docDate\)/, 'each bill is created with its own day');
+  assert.match(page, /if \(rateLimited\(failure\) && attempt < 3\)/, 'reads wait for the AI quota instead of failing');
+  assert.match(page, /const readOptions = batch \? \{ keep_date: true \} : \{\}/, 'rereading a batch bill keeps the given day');
 });

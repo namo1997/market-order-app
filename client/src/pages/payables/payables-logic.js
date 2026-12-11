@@ -35,12 +35,24 @@ const otherMonth = (date, today) => {
   const { y, m } = parts(date);
   return date.slice(0, 4) === today.slice(0, 4) ? MONTH[m - 1] : `${MONTH[m - 1]} ${y + 543}`;
 };
+const dayChip = (date, today) => ({ date, label: dayLabel(date, today), month: otherMonth(date, today) });
 // ปุ่มลัดวันบนหน้าแรก: วันนี้ → ย้อน 14 วัน; วันที่เลือกจากปฏิทินที่เก่ากว่านั้นต่อท้ายให้เห็นว่ากำลังดูวันไหน
 export function dayStrip(today, selected) {
   const days = Array.from({ length: BACK_DAYS }, (_, index) => addDays(today, -index));
   if (selected && !days.includes(selected)) days.push(selected);
-  return days.map(date => ({ date, label: dayLabel(date, today), month: otherMonth(date, today) }));
+  return days.map(date => dayChip(date, today));
 }
+// ถ่ายหลายบิล: ปุ่มวันของแต่ละใบ = วันนี้ → ย้อน 6 วัน; วันที่ใช้อยู่ (เช่นเลือกจากปฏิทิน) อยู่หน้าสุดถ้าไม่อยู่ในชุด
+export function batchDayChips(today, current) {
+  const days = Array.from({ length: 7 }, (_, index) => addDays(today, -index));
+  if (current && !days.includes(current)) days.unshift(current);
+  return days.map(date => dayChip(date, today));
+}
+// สถานะบิลแต่ละใบในชุดถ่ายหลายบิล
+export const batchState = item => ({ sending: 'กำลังส่ง', queued: 'รออ่าน', reading: 'กำลังอ่าน', waiting: 'รอคิวอ่าน', saved: 'บันทึกแล้ว',
+  check: 'ต้องตรวจ', failed: 'ส่งไม่สำเร็จ', deleted: 'ลบแล้ว' })[item.state] || '';
+export const batchBusy = items => items.some(item => ['sending', 'queued', 'reading', 'waiting'].includes(item.state));
+export const rateLimited = error => error?.response?.status === 429;
 // ปุ่มวันที่ในหน้าตรวจบิล: วันที่ AI อ่านจากบิล + วันนี้ + เมื่อวาน + 2 วันก่อน (ไม่ซ้ำ)
 export function billDateChoices(readDate, today) {
   const choices = [];

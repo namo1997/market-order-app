@@ -87,7 +87,7 @@ function fakeDb() {
     if (s.startsWith('SELECT page_no, mime_type')) return [images.filter(i => i.bill_id === params[0])];
     if (s.startsWith("UPDATE receiving_payable_bills SET ocr_status = 'pending'")) { bills.get(params[0]).ocr_status = 'pending'; return [{}]; }
     if (s.startsWith('UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, subtotal')) {
-      const b = bills.get(params.at(-1)); Object.assign(b, { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[6], total_source: params[7], warnings_json: params[11], ocr_status: 'done' }); return [{}];
+      const b = bills.get(params.at(-1)); Object.assign(b, { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[6], total_source: params[7], warnings_json: params[11], ocr_status: 'done', status: params[13] }); return [{}];
     }
     if (s.startsWith('UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?')) {
       const b = bills.get(params.at(-1)); Object.assign(b, { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[3], status: params[6], warnings_json: params[7] }); return [{}];
@@ -185,4 +185,36 @@ test('payables routes: PIN gives a scoped token; no token = 401; a normal staff 
   const server = await source('../src/server.js');
   assert.ok(server.indexOf("app.use('/api/payables', payablesRoutes)") < server.indexOf("app.use(express.json({ limit: '2mb' }))"), 'reads its own 6 MB bill photos');
   resetPinAttemptsForTests();
+});
+
+// เจ้าของ 11 ธ.ค. 69 "เลือก 1 ซัพถ่ายรูปได้หลายใบ แต่ต้องระบุวันที่": ระบุวันทีละบิล · ใช้วันที่คนระบุ + เตือนเมื่อบิลเขียนวันอื่น
+// · บันทึกเองเมื่ออ่านยอดได้และไม่มีเตือน (ไม่พบเลขที่/รับของแล้ว เป็นแค่ข้อมูล)
+test('payables batch read: keeps the date the person gave, warns when the bill says another day, saves itself when clean', async () => {
+  const db = fakeDb();
+  const opts = { keep_date: true, auto_save: true };
+  const photo = id => db.images.push({ id, bill_id: id, page_no: 1, mime_type: 'image/jpeg', size_bytes: 10, image_data: Buffer.from('x') });
+  const make = async date => { const b = await model.createBill(db, { actor, body: { supplier_key: 'sm:32', doc_date: date }, now: NOW }); photo(b.id); return b; };
+
+  const clean = await make('2026-12-03');
+  const a = await model.readBill(db, { actor, id: String(clean.id), now: NOW, options: opts, read: async () => ({ doc_ref: null, doc_date: '2026-12-03', total: 410, doc_kind: 'bill', lines: [] }) });
+  assert.equal(a.doc_date, '2026-12-03'); assert.equal(a.status, 'saved', 'total read, only "no number" = saved'); assert.deepEqual(a.warnings.map(w => w.code), ['NO_REF']);
+
+  const other = await make('2026-12-04');
+  const b = await model.readBill(db, { actor, id: String(other.id), now: NOW, options: opts, read: async () => ({ doc_ref: 'K1', doc_date: '2026-11-20', total: 99, doc_kind: 'bill', lines: [] }) });
+  assert.equal(b.doc_date, '2026-12-04', 'the given date stays'); assert.equal(b.period, '2026-12'); assert.equal(b.status, 'draft');
+  assert.equal(b.warnings[0].code, 'DATE_DIFFERS'); assert.equal(b.warnings[0].message, 'บิลเขียนวันที่ 20 พ.ย. 2569 แต่ระบุ 4 ธ.ค. 2569');
+
+  const noTotal = await make('2026-12-05');
+  const c = await model.readBill(db, { actor, id: String(noTotal.id), now: NOW, options: opts, read: async () => ({ doc_ref: 'K2', doc_date: null, total: null, doc_kind: 'bill', lines: [] }) });
+  assert.equal(c.status, 'draft'); assert.equal(c.doc_date, '2026-12-05'); assert.ok(c.warnings.some(w => w.code === 'NO_TOTAL'));
+  assert.ok(!c.warnings.some(w => w.code === 'NO_DATE'), 'a given date is never "missing"');
+
+  const single = await make('2026-12-06');
+  const d = await model.readBill(db, { actor, id: String(single.id), now: NOW, read: async () => ({ doc_ref: 'K3', doc_date: '2026-12-01', total: 50, doc_kind: 'bill', lines: [] }) });
+  assert.equal(d.doc_date, '2026-12-01', 'one bill at a time still follows the bill'); assert.equal(d.status, 'draft', 'and is saved by the person');
+
+  const fixed = await model.updateBill(db, { id: String(other.id), body: { status: 'saved' }, now: NOW });
+  assert.ok(fixed.warnings.some(w => w.code === 'DATE_DIFFERS'), 'the warning stays until the date is changed');
+  const routes = await source('../src/routes/payables.routes.js');
+  assert.match(routes, /options: req\.body \|\| \{\}/);
 });

@@ -28,7 +28,8 @@ export const payablesAPI = {
   create: (supplierKey, docDate) => data(apiClient.post(`${base}/bills`, { supplier_key: supplierKey, doc_date: docDate }, config())),
   get: id => data(apiClient.get(bill(id), config())),
   uploadPage: (id, pageNo, imageDataUrl) => data(apiClient.post(`${bill(id)}/pages`, { page_no: pageNo, image_data_url: imageDataUrl }, config())),
-  read: id => data(apiClient.post(`${bill(id)}/read`, {}, config({ timeout: 150000 }))),
+  // options: { keep_date, auto_save } สำหรับถ่ายหลายบิล (ใช้วันที่ที่คนระบุ, บันทึกเองเมื่ออ่านยอดได้)
+  read: (id, options = {}) => data(apiClient.post(`${bill(id)}/read`, options, config({ timeout: 150000 }))),
   update: (id, body) => data(apiClient.put(bill(id), body, config())),
   remove: id => data(apiClient.delete(bill(id), config())),
   page: async (id, pageNo) => (await apiClient.get(`${bill(id)}/pages/${encodeURIComponent(pageNo)}`, config({ responseType: 'blob' }))).data,

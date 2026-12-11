@@ -1,6 +1,6 @@
 import { fetchSupplierConfirmedAliases } from './receiving-documents-alias.js';
 import { checkOcrRateLimit, createReceivingError, extractBillWithVision, parseImageDataUrl } from '../services/receiving-ocr.service.js';
-import { MAX_PAYABLE_PAGES, bangkokDate, billDateAfterRead, billDateInRange, billFromRead, editsFromBody, payableWarnings,
+import { MAX_PAYABLE_PAGES, autoSaveAllowed, bangkokDate, billDateAfterRead, billDateInRange, billFromRead, editsFromBody, payableWarnings,
   periodOfDate, sameRef, summarize, validDate, validPeriod, MAX_BACK_DAYS } from './payables-logic.js';
 
 // วางบิลเจ้าหนี้ (เจ้าของสั่ง 11 ธ.ค. 2569): ร้าน → ถ่ายบิลทีละใบ → AI อ่านยอด/เลขที่/วันที่ → ตรวจ → บันทึก
@@ -148,10 +148,14 @@ async function findReceived(db, row, docRef) {
     return rows.filter(doc => sameRef(doc.doc_ref, docRef)).slice(0, 3).map(doc => ({ id: Number(doc.id) }));
   } catch { return []; }
 }
-const warningsFor = async (db, row, bill, dateSource) =>
-  payableWarnings(bill, { dateSource, duplicates: await findDuplicates(db, row, bill.doc_ref), received: await findReceived(db, row, bill.doc_ref) });
+const warningsFor = async (db, row, bill, dateSource, keptDate = null) =>
+  payableWarnings(bill, { dateSource, keptDate, duplicates: await findDuplicates(db, row, bill.doc_ref), received: await findReceived(db, row, bill.doc_ref) });
 
-export async function readBill(db, { actor, id, read = extractBillWithVision, now = new Date() }) {
+// options (ถ่ายหลายบิลของร้านเดียว เจ้าของ 11 ธ.ค. 69): keep_date = ใช้วันที่ที่คนระบุ (บิลเขียนวันอื่น = เตือน),
+// auto_save = มียอดและไม่มีเตือนให้บันทึกเลย ใบอื่นค้างเป็นร่างให้ตรวจ
+export async function readBill(db, { actor, id, read = extractBillWithVision, now = new Date(), options = {} }) {
+  const keepDate = options?.keep_date === true;
+  const autoSave = options?.auto_save === true;
   const billId = positiveId(id);
   const row = await loadRow(db, billId);
   if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
@@ -173,12 +177,14 @@ export async function readBill(db, { actor, id, read = extractBillWithVision, no
     throw error;
   }
   const bill = billFromRead(result);
-  const picked = billDateAfterRead(bill.doc_date, row.doc_date_iso || today, today);
-  const warnings = await warningsFor(db, row, bill, picked.source);
+  const kept = row.doc_date_iso || today;
+  const picked = keepDate ? { date: kept, source: 'kept' } : billDateAfterRead(bill.doc_date, kept, today);
+  const warnings = await warningsFor(db, row, bill, picked.source, keepDate ? kept : null);
+  const status = autoSave && row.status === 'draft' && autoSaveAllowed(bill, warnings) ? 'saved' : row.status;
   await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, subtotal = ?, discount = ?, vat = ?, total = ?, total_source = ?,
-    shop_name_read = ?, doc_kind = ?, lines_json = ?, warnings_json = ?, ocr_status = 'done', ocr_model = ? WHERE id = ?`,
+    shop_name_read = ?, doc_kind = ?, lines_json = ?, warnings_json = ?, ocr_status = 'done', ocr_model = ?, status = ? WHERE id = ?`,
   [bill.doc_ref, picked.date, periodOfDate(picked.date), bill.subtotal, bill.discount, bill.vat, bill.total, bill.total_source, bill.shop_name_read, bill.doc_kind,
-    JSON.stringify(bill.lines), JSON.stringify(warnings), String(result?.model || '').slice(0, 80) || null, billId]);
+    JSON.stringify(bill.lines), JSON.stringify(warnings), String(result?.model || '').slice(0, 80) || null, status, billId]);
   return getBill(db, { id: String(billId) });
 }
 
@@ -193,7 +199,8 @@ export async function updateBill(db, { id, body, now = new Date() }) {
   const lines = next.lines || [];
   const bill = { ...next, total_source: 'total' in edits ? 'bill' : next.total_source, vat: num(row.vat), discount: num(row.discount),
     line_sum: lines.some(line => line.amount !== null) ? Math.round(lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0) * 100) / 100 : null };
-  const kept = (next.warnings || []).filter(warning => ['NO_DATE', 'DATE_ODD'].includes(warning.code) && !('doc_date' in edits));
+  // เตือนเรื่องวันที่จากตอนอ่านคงไว้ จนกว่าคนจะแก้วันที่เอง
+  const kept = (next.warnings || []).filter(warning => ['NO_DATE', 'DATE_ODD', 'DATE_DIFFERS'].includes(warning.code) && !('doc_date' in edits));
   const warnings = [...kept, ...await warningsFor(db, row, bill, null)];
   await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?, total_source = ?, note = ?, status = ?, warnings_json = ? WHERE id = ?`,
     [bill.doc_ref, bill.doc_date, bill.doc_date ? periodOfDate(bill.doc_date) : row.period, bill.total, bill.total_source, bill.note, bill.status, JSON.stringify(warnings), billId]);

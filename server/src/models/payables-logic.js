@@ -69,9 +69,13 @@ export function billFromRead(read = {}) {
 const refKey = value => String(value ?? '').normalize('NFC').toUpperCase().replace(/[\s\-_/.#]+/g, '');
 export const sameRef = (a, b) => !!refKey(a) && refKey(a) === refKey(b);
 
-// ข้อความเตือนก่อนบันทึก สั้น บรรทัดเดียว
-export function payableWarnings(bill, { duplicates = [], received = [], dateSource = null } = {}) {
+const MONTH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+export const thaiDay = iso => { const [y, m, d] = iso.split('-').map(Number); return `${d} ${MONTH[m - 1]} ${y + 543}`; };
+
+// ข้อความเตือนก่อนบันทึก สั้น บรรทัดเดียว. keptDate = วันที่คนระบุเอง (ถ่ายหลายบิล): บิลเขียนวันอื่นให้เตือน ไม่เปลี่ยนวัน
+export function payableWarnings(bill, { duplicates = [], received = [], dateSource = null, keptDate = null } = {}) {
   const warnings = [];
+  if (keptDate && bill.doc_date && bill.doc_date !== keptDate) warnings.push({ code: 'DATE_DIFFERS', message: `บิลเขียนวันที่ ${thaiDay(bill.doc_date)} แต่ระบุ ${thaiDay(keptDate)}` });
   if (bill.doc_kind === 'statement') warnings.push({ code: 'NOT_A_BILL', message: 'อาจเป็นใบวางบิล/ใบสรุปยอด ไม่ใช่บิลรายใบ' });
   else if (bill.doc_kind && bill.doc_kind !== 'bill') warnings.push({ code: 'NOT_A_BILL', message: 'อาจไม่ใช่บิล ตรวจรูปอีกครั้ง' });
   if (dateSource === 'missing') warnings.push({ code: 'NO_DATE', message: 'ไม่พบวันที่บนบิล ใช้วันที่ที่เลือก' });
@@ -87,6 +91,11 @@ export function payableWarnings(bill, { duplicates = [], received = [], dateSour
   for (const doc of received) warnings.push({ code: 'RECEIVED', document_id: doc.id, message: `บิลนี้รับของแล้วในใบรับ #${doc.id}` });
   return warnings;
 }
+
+// ถ่ายหลายบิล (เจ้าของเลือก 11 ธ.ค. 69 "บันทึกเองเมื่ออ่านยอดได้"): บันทึกเองเมื่อมียอดและไม่มีเตือน
+// ยกเว้น "ไม่พบเลขที่" กับ "รับของแล้วในใบรับ" ที่เป็นแค่ข้อมูล ไม่ใช่ปัญหายอดเงิน
+const INFO_ONLY = ['NO_REF', 'RECEIVED'];
+export const autoSaveAllowed = (bill, warnings) => bill.total !== null && bill.total !== undefined && warnings.every(warning => INFO_ONLY.includes(warning.code));
 
 const fail = message => { throw Object.assign(new Error(message), { code: 'VALIDATION_FAILED' }); };
 
