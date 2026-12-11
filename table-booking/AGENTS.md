@@ -59,6 +59,8 @@ node /Users/surachart/.solao-tools/ssd-workspace.mjs run --project market-order-
 
 ## Deploy (ยังไม่เคย deploy — รอเจ้าของอนุมัติ)
 
+การตัดสินใจของเจ้าของ (11 ธ.ค. 2569): **ยังไม่สร้าง service/ฐานข้อมูลบน Railway และยังไม่ deploy** (รอสั่งอีกครั้ง); เมื่อขึ้นจริงให้ใช้บัญชี ClickHouse เดียวกับ `market-order-app` (คัดลอก `CLICKHOUSE_*`); PIN ผู้ดูแล/พนักงาน KK/SK เจ้าของจะบอกเอง — ห้ามสุ่มหรือตั้งเอง
+
 ต้องได้รับอนุมัติเจ้าของก่อนทุกครั้ง และทำตามข้อ 7 ของ `AGENTS.md` root + กุญแจ `table-booking/production` (`~/.solao-tools/deploy-locks/deploy-lock.mjs`)
 
 เทสต์ก่อนปล่อย (บน SSD ทั้งสองชุด):

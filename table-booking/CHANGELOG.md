@@ -1,5 +1,12 @@
 # CHANGELOG — ระบบจองโต๊ะ
 
+## 2026-12-11 — เตรียมขึ้น Railway (ยังไม่สร้าง/ยังไม่ deploy ตามเจ้าของสั่ง)
+
+- เทสต์กับ MySQL จริง: `server/scripts/test-mysql.sh` เปิด mysqld 9.5 ชั่วคราวบน SSD แล้วรัน API tests ทั้งชุดกับฐานจริง (ฐานทิ้งต่อเทสต์) — 15/15 ผ่าน รวมจองชนพร้อมกันที่ล็อกแถวด้วย `SELECT … FOR UPDATE`; ชุดปกติ (memory) 15/15 ผ่าน
+- เขียนขั้นตอนขึ้น Railway ครั้งแรกใน `AGENTS.md` (schema/ผู้ใช้แยกใน MySQL เดิม, service ไม่ผูก GitHub, ตัวแปร, `railway up`, ตรวจหลังปล่อย, branch `booking/production-base`)
+- ตรวจ Railway: project market-order-system มี MySQL ตัวหลักอยู่แล้ว, กุญแจ deploy ว่าง — ไม่ได้เปลี่ยนอะไรบน Railway
+- เจ้าของตัดสิน: ยังไม่สร้าง service/ฐาน, ยังไม่ deploy; ClickHouse ใช้บัญชีเดียวกับระบบสั่งของ; PIN เจ้าของบอกเอง
+
 ## 2026-12-11 — ใส่โลโก้จริงจากเพจ + ปรับสีแบรนด์ตามโลโก้ (Local, ยังไม่ deploy)
 
 - เจ้าของสั่ง "โหลดโลโก้มาจากเพจเอามาใส่": โลโก้จากรูปโปรไฟล์เพจของร้านเอง — บ้านเจ๊ (พื้นแดง ตัวอักษรครีม "Solao บ้านเจ๊", ต้นฉบับ 1563px) และคันคลอง (พื้นครีม ตัวอักษรแดง "Solao Thai Esan", ต้นฉบับ 500px) ตัดเป็นวงกลม 256px (`client/public/img/logo-kk.webp`, `logo-sk.webp`); ต้นฉบับบน SSD `SOLAO/market-order/tmp/table-booking-mockup/logos/`
