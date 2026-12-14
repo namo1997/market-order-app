@@ -32,6 +32,13 @@
   - AI อ่านซ้ำทั้งรอบต้องไม่เข้าคิวเพิ่ม
   - ไม่มี push หรือ reply ออกไป
   - รอบพัฒนาบนไดรฟ์ข้อมูล: ผ่าน 56 ข้อ และ duplicate-alert-test เดิมยังผ่าน 57 ข้อ
+- ผลเทสต์ commit d23795f บน iMac (สำเนาจาก `git archive` ที่ `/Volumes/ข้อมูล/ทดสอบระบบ/line-bill-capture/d23795f/`)
+  - `npm run check` ผ่านทุกขั้น
+    - duplicate-chat-alert-test 56 ข้อ
+    - duplicate-alert-test 57 ข้อ
+    - mobile3 25 ข้อ และ build ได้
+  - `npm run smoke` ผ่าน
+  - ข้อยกเว้นของสภาพแวดล้อมเทสต์เหมือนรอบก่อน ดู guard-adjusted.txt
 
 ## 2026-12-14 — บอทตอบในกลุ่มเมื่อมีรูปบิลเดิมถูกส่งซ้ำ (branch claude/lbc-duplicate-alert-20261214)
 
