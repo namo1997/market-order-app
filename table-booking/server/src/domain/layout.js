@@ -92,6 +92,7 @@ export const DEFAULT_BRANCHES = [
 export const DEFAULT_BRANCH_SETTINGS = {
   onlineEnabled: true,
   advanceDays: 7,
+  advanceUntil: null, // 'YYYY-MM-DD': customers may book at least up to this date
   leadMinutes: 30,
   maxParty: 20,
   posAutoArrive: true,

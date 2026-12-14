@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  BookingError, ACTIVE_STATUSES, STATUSES, assertCanBook, bookableDates, formatPhone, newBookingCode,
+  BookingError, ACTIVE_STATUSES, MAX_ADVANCE_DAYS, STATUSES, assertCanBook, bookableDates, formatPhone, newBookingCode,
   newCancelToken, overridesFor, publicBookingView, slotAvailability, slotsForDate, validateBookingInput, seatsUsed
 } from './domain/booking.js';
 import { DEFAULT_BRANCH_SETTINGS, normalizeTableNo } from './domain/layout.js';
@@ -140,7 +140,7 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
   app.get('/api/public/availability', wrap(async (req, res) => {
     const ctx = await branchCtx(req.query.branch);
     const now = clock();
-    const dates = bookableDates({ now, settings: ctx.settings, closures: ctx.closures })
+    const dates = bookableDates({ now, settings: ctx.settings, closures: ctx.closures, slots: ctx.slots, overrides: ctx.dayRounds })
       .map((d) => ({ ...d, label: thaiDateLabel(d.date) }));
     const date = isDateString(req.query.date) ? req.query.date : dates[0].date;
     const party = intIn(req.query.party, 1, ctx.settings.maxParty) || 2;
@@ -335,6 +335,13 @@ export const createApp = ({ store, pos, tokens, clock = () => new Date(), client
     bool('onlineEnabled'); bool('posAutoArrive'); bool('staffOverbook');
     if ('notice' in b) patch.notice = String(b.notice ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
     int('advanceDays', 0, 60); int('leadMinutes', 0, 240); int('maxParty', 1, 60); int('noShowMinutes', 0, 240);
+    if ('advanceUntil' in b) {
+      const v = b.advanceUntil;
+      const ahead = isDateString(v) ? daysBetween(bangkokParts(clock()).date, v) : NaN;
+      if (v === null || v === '') patch.advanceUntil = null;
+      else if (isDateString(v) && addDays(v, 0) === v && ahead >= 1 && ahead <= MAX_ADVANCE_DAYS) patch.advanceUntil = v;
+      else throw new BookingError('invalid', 'กรุณาเลือกวันที่ในอีก 1 ปีข้างหน้า');
+    }
     const updated = await store.updateBranchSettings(ctx.branch.code, patch);
     res.json({ settings: { ...DEFAULT_BRANCH_SETTINGS, ...updated.settings } });
   }));

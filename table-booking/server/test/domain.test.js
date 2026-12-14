@@ -143,3 +143,16 @@ test('rounds for a date and the changes needed to reach a wanted list', () => {
   assert.deepEqual(after.map((x) => [x.time, x.capacity]), [['12:00', 10], ['20:00', 0], ['21:00', 4]]);
   assert.deepEqual(overridesFor(slots, '2026-12-12', [{ time: '12:00', capacity: 10 }, { time: '20:00', capacity: 8 }]), []);
 });
+
+import { advanceLimit, bookableDates } from '../src/domain/booking.js';
+
+test('advance limit: rolling window stretched to a chosen date', () => {
+  const st = { ...DEFAULT_BRANCH_SETTINGS };
+  assert.equal(advanceLimit(st, '2026-12-10'), 7);
+  assert.equal(advanceLimit({ ...st, advanceUntil: '2026-12-31' }, '2026-12-10'), 21);
+  assert.equal(advanceLimit({ ...st, advanceUntil: '2026-12-31' }, '2026-12-28'), 7, 'window already past the date');
+  assert.equal(advanceLimit({ ...st, advanceUntil: '2030-01-01' }, '2026-12-10'), 366);
+  const dates = bookableDates({ now: new Date('2026-12-10T05:00:00Z'), settings: { ...st, advanceUntil: '2026-12-31' }, closures: [{ date: '2026-12-25' }] });
+  assert.equal(dates.length, 22);
+  assert.deepEqual(dates.filter((d) => d.closed).map((d) => d.date), ['2026-12-25'], 'without slots only closures count');
+});

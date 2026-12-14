@@ -196,6 +196,33 @@ test('admin settings: validation, slots, closures, staff PIN', async (t) => {
   assert.ok(await s.login('SK', '5678'));
 });
 
+test('open booking up to a chosen date; dates without rounds are closed', async (t) => {
+  const s = await boot();
+  t.after(s.close);
+  const admin = await s.login('', '9999');
+  const set = (body) => s.call('PATCH', '/api/admin/branches/KK', body, admin);
+  const dates = async () => (await s.call('GET', '/api/public/availability?branch=KK&party=2')).body.dates;
+
+  for (const bad of ['2026-12-10', '2027-12-12', '2027-02-30', 'soon']) assert.equal((await set({ advanceUntil: bad })).status, 400, bad);
+  assert.equal((await set({ advanceUntil: '2027-01-31' })).body.settings.advanceUntil, '2027-01-31');
+  const far = await dates();
+  assert.equal(far.length, 53, '10 Dec 2026 .. 31 Jan 2027');
+  assert.equal(far.at(-1).date, '2027-01-31');
+  assert.equal((await s.call('POST', '/api/public/bookings', guest({ date: '2027-01-31', time: '12:00' }))).status, 201);
+  const beyond = await s.call('POST', '/api/public/bookings', guest({ date: '2027-02-01', time: '12:00', phone: '081-234-5568' }));
+  assert.equal(beyond.body.code, 'out_of_range');
+
+  await set({ advanceUntil: '2026-12-12' });
+  assert.equal((await dates()).length, 8, 'a date inside the 7-day window changes nothing');
+  await set({ advanceUntil: null });
+  assert.equal((await s.call('GET', '/api/admin/branches', undefined, admin)).body[0].settings.advanceUntil, null);
+
+  await s.call('PUT', '/api/admin/branches/KK/slots', [{ time: '12:00', capacity: 20, days: [1] }], admin);
+  assert.deepEqual((await dates()).filter((d) => !d.closed).map((d) => d.date), ['2026-12-14'], 'Monday-only rounds');
+  await s.call('PUT', '/api/admin/branches/KK/day/2026-12-14', { rounds: [] }, admin);
+  assert.ok((await dates()).every((d) => d.closed), 'that Monday closed for the day');
+});
+
 const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([20, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(12, 7)]);
 
 test('admin shop info: edit details, hours, features, map link', async (t) => {

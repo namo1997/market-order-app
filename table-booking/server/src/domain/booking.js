@@ -76,13 +76,25 @@ export const overridesFor = (slots, date, rounds) => {
   return out;
 };
 
-// Dates a customer may pick: today .. today+advanceDays, flagged when closed.
-export const bookableDates = ({ now, settings, closures }) => {
+export const MAX_ADVANCE_DAYS = 366;
+
+// How many days ahead a customer may book: the rolling window (advanceDays), stretched to
+// advanceUntil while that date is further out. Once the window passes it, the window rules.
+export const advanceLimit = (settings, today) => {
+  let days = Number(settings.advanceDays) || 0;
+  if (isDateString(settings.advanceUntil)) days = Math.max(days, daysBetween(today, settings.advanceUntil));
+  return Math.min(days, MAX_ADVANCE_DAYS);
+};
+
+// Dates a customer may pick: today .. the advance limit. A date is closed when the branch
+// closed it or it has no open round (given slots).
+export const bookableDates = ({ now, settings, closures, slots = null, overrides = [] }) => {
   const today = bangkokParts(now).date;
   const closed = new Set((closures || []).map((c) => c.date));
-  return Array.from({ length: settings.advanceDays + 1 }, (_, i) => {
+  return Array.from({ length: advanceLimit(settings, today) + 1 }, (_, i) => {
     const date = addDays(today, i);
-    return { date, closed: closed.has(date) };
+    const noRound = Boolean(slots) && !slotsForDate(slots, overrides, date).some((s) => Number(s.capacity) > 0);
+    return { date, closed: closed.has(date) || noRound };
   });
 };
 
@@ -100,7 +112,7 @@ export const slotAvailability = ({ now, date, party, slots, overrides = [], book
       if (forPublic && !settings.onlineEnabled) reason = 'offline';
       else if (closed) reason = 'closed';
       else if (forPublic && Number(slot.capacity) === 0) reason = 'round_closed';
-      else if (dayOffset < 0 || (forPublic && dayOffset > settings.advanceDays)) reason = 'out_of_range';
+      else if (dayOffset < 0 || (forPublic && dayOffset > advanceLimit(settings, nowParts.date))) reason = 'out_of_range';
       else if (dayOffset === 0 && toMinutes(slot.time) < nowParts.minutes + (forPublic ? settings.leadMinutes : -30)) reason = 'past';
       else if (overbook) reason = null;
       else if (left === 0) reason = 'full';

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { useConfirmTap } from '../hooks.js';
 import { Check, Clock, MapPin, Minus, Phone, Plus } from '../components/Icons.jsx';
+import Calendar from '../components/Calendar.jsx';
 
 // Customer booking page, designed for older guests: one question per block in plain
 // words, large type and targets, only bookable times shown, a call button always
@@ -78,7 +79,6 @@ export default function Book() {
   const [time, setTime] = useState('');
   const [name, setName] = useState(guest.name || '');
   const [phone, setPhone] = useState(formatPhoneInput(guest.phone || ''));
-  const [moreDates, setMoreDates] = useState(false);
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -105,7 +105,9 @@ export default function Book() {
     const q = new URLSearchParams({ branch, party: String(party), ...(date ? { date } : {}) });
     api('GET', `/api/public/availability?${q}`).then((data) => {
       if (stop) return;
-      if (!date && !data.todayOpen && data.dates[1]) { setDate(data.dates[1].date); return; }
+      // Today has nothing left: land on the next date that has rounds.
+      const next = data.dates.slice(1).find((d) => !d.closed);
+      if (!date && !data.todayOpen && next) { setDate(next.date); return; }
       setAvail(data);
       if (!date) setDate(data.date);
       setTime((t) => (data.slots.some((s) => s.time === t && s.available) ? t : ''));
@@ -120,13 +122,18 @@ export default function Book() {
   const offline = avail && !avail.onlineEnabled;
   const digits = phone.replace(/\D/g, '');
   const dateIdx = dates.findIndex((d) => d.date === date);
+  const offDates = useMemo(() => new Set([
+    ...dates.filter((d) => d.closed).map((d) => d.date),
+    ...(avail && !avail.todayOpen && dates[0] ? [dates[0].date] : [])
+  ]), [avail, dates]);
+  const relDay = dateIdx === 0 ? 'วันนี้ · ' : dateIdx === 1 ? 'พรุ่งนี้ · ' : '';
 
   let hint = 'กรุณาเลือกเวลา';
   if (time && !name.trim()) hint = 'กรุณากรอกชื่อ';
   else if (time && digits.length < 9) hint = 'กรุณากรอกเบอร์โทรศัพท์';
   const ready = Boolean(time && name.trim() && digits.length >= 9 && !busy);
 
-  const pickBranch = (code) => { setBranch(code); setDate(''); setTime(''); setMoreDates(false); setMessage(''); };
+  const pickBranch = (code) => { setBranch(code); setDate(''); setTime(''); setMessage(''); };
   const pickDate = (iso) => { setDate(iso); setTime(''); setMessage(''); };
 
   const submit = async () => {
@@ -225,31 +232,11 @@ export default function Book() {
           <>
             <div className="q">
               <h2>เลือกวันที่</h2>
-              <div className="choice3">
-                {dates.slice(0, 2).map((d, i) => {
-                  const disabled = (i === 0 && avail && !avail.todayOpen) || d.closed;
-                  return (
-                    <button key={d.date} type="button" className="choice" disabled={disabled} aria-pressed={d.date === date} onClick={() => { pickDate(d.date); setMoreDates(false); }}>
-                      <b>{i === 0 ? 'วันนี้' : 'พรุ่งนี้'}</b>
-                      <small>{disabled ? (d.closed ? 'ปิดรับจอง' : 'เต็มแล้ว') : shortDate(d.date)}</small>
-                    </button>
-                  );
-                })}
-                <button type="button" className="choice" aria-pressed={dateIdx >= 2} aria-expanded={moreDates} onClick={() => setMoreDates((m) => !m)}>
-                  <b>{dateIdx >= 2 ? dayName(date) : 'วันอื่น'}</b>
-                  <small>{dateIdx >= 2 ? shortDate(date) : 'เลือกวัน'}</small>
-                </button>
-              </div>
-              {moreDates && (
-                <div className="more-dates">
-                  {dates.slice(2).map((d) => (
-                    <button key={d.date} type="button" className="choice row-choice" disabled={d.closed} aria-pressed={d.date === date}
-                      onClick={() => { pickDate(d.date); setMoreDates(false); }}>
-                      <b>{dayName(d.date)}</b><span>{d.closed ? 'ปิดรับจอง' : shortDate(d.date)}</span>
-                    </button>
-                  ))}
-                </div>
+              {dates.length > 0 && (
+                <Calendar className="big-cal" label="เลือกวันที่" value={date} min={dates[0].date} max={dates[dates.length - 1].date} today={dates[0].date}
+                  isOff={(iso) => offDates.has(iso)} onPick={pickDate} />
               )}
+              {date && <p className="cal-picked">{relDay}{fullDate(date)}</p>}
             </div>
 
             <div className="q">

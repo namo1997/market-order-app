@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useConfirmTap } from '../hooks.js';
 import { Close, Minus, Plus } from '../components/Icons.jsx';
+import Calendar, { thaiShortDate } from '../components/Calendar.jsx';
 
 const DAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
@@ -183,7 +184,7 @@ export function RoundsTab({ b, code, save }) {
 }
 
 // ---------- กติกา ----------
-const ADVANCE = [3, 7, 14, 30];
+const ADVANCE = [7, 14, 30];
 const LEAD = [{ v: 0, t: 'ทันที' }, { v: 30, t: '30 น.' }, { v: 60, t: '1 ชม.' }, { v: 120, t: '2 ชม.' }];
 const MAX_PARTY = [10, 15, 20, 30];
 const NO_SHOW = [{ v: 15, t: '15 น.' }, { v: 30, t: '30 น.' }, { v: 60, t: '1 ชม.' }, { v: 0, t: 'ปิด' }];
@@ -191,8 +192,13 @@ const NO_SHOW = [{ v: 15, t: '15 น.' }, { v: 30, t: '30 น.' }, { v: 60, t: '
 export function RulesTab({ b, code, save, showToast }) {
   const st = b.settings;
   const [notice, setNotice] = useState(st.notice || '');
+  const [pickUntil, setPickUntil] = useState(false);
   useEffect(() => { setNotice(st.notice || ''); }, [st.notice]);
   const set = (patch) => save(() => api('PATCH', `/api/admin/branches/${code}`, patch));
+  // "Open until a date" only counts while it is past the rolling window.
+  const rolling = addDays(b.today, st.advanceDays);
+  const until = st.advanceUntil && st.advanceUntil > rolling ? st.advanceUntil : null;
+  const advance = ADVANCE.includes(st.advanceDays) ? ADVANCE : [st.advanceDays, ...ADVANCE].sort((x, y) => x - y);
   const link = `${window.location.origin}/?b=${code.toLowerCase()}`;
   const Chips = ({ items, value, k }) => (
     <div className="chips">{items.map((o) => <button key={o.v} type="button" className="chip" aria-pressed={value === o.v} onClick={() => set({ [k]: o.v })}>{o.t}</button>)}</div>
@@ -214,7 +220,23 @@ export function RulesTab({ b, code, save, showToast }) {
       </div>
 
       <div className="card">
-        <div className="line stack"><span>จองล่วงหน้าได้</span><Chips k="advanceDays" value={st.advanceDays} items={ADVANCE.map((d) => ({ v: d, t: `${d} วัน` }))} /></div>
+        <div className="line stack">
+          <span>จองล่วงหน้าได้</span>
+          <div className="chips">
+            {advance.map((d) => (
+              <button key={d} type="button" className="chip" aria-pressed={!until && st.advanceDays === d}
+                onClick={() => { setPickUntil(false); set({ advanceDays: d, advanceUntil: null }); }}>{d} วัน</button>
+            ))}
+            <button type="button" className="chip" aria-pressed={Boolean(until)} aria-expanded={pickUntil} onClick={() => setPickUntil((p) => !p)}>
+              {until ? `ถึง ${thaiShortDate(until)}` : 'เลือกวันที่'}
+            </button>
+          </div>
+          {pickUntil && (
+            <Calendar className="small" label="เปิดจองถึงวันที่" value={until} min={addDays(rolling, 1)} max={addDays(b.today, 366)} today={b.today}
+              onPick={(iso) => { setPickUntil(false); set({ advanceUntil: iso }); }} />
+          )}
+          {until && <small className="muted">พ้นวันนั้นแล้วกลับเป็น {st.advanceDays} วัน</small>}
+        </div>
         <div className="line stack"><span>ต้องจองก่อนถึงเวลา</span><Chips k="leadMinutes" value={st.leadMinutes} items={LEAD} /></div>
         <div className="line stack"><span>จองได้สูงสุดต่อครั้ง</span><Chips k="maxParty" value={st.maxParty} items={MAX_PARTY.map((n) => ({ v: n, t: `${n} ท่าน` }))} /></div>
       </div>
