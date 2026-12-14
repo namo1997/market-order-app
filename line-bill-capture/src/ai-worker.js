@@ -27,6 +27,7 @@ import {
   splitBatchPaymentSummary
 } from './db.js';
 import { runConfiguredGroupChecks } from './group-check.js';
+import { queueDuplicateChatAlert } from './duplicate-alert.js';
 import {
   extractCpAxtraBillReference,
   extractCpAxtraSlipReference,
@@ -2506,6 +2507,10 @@ export const storeAnalysisResult = async ({ claimed, config, analysis, startedAt
         createdBy: AI_WORKER_ACTOR
       });
     }
+  }
+  // AI เพิ่งจัดบิลนี้เป็นซ้ำ (เลขที่ ยอด ผู้ขายตรงบิลเดิม) → ใส่คิวให้เครื่องร้านพิมพ์เตือนในกลุ่ม
+  if (updated && claimed.status !== 'duplicate' && updated.status === 'duplicate' && updated.duplicate_of_item_id) {
+    await queueDuplicateChatAlert({ itemId: updated.id, duplicateOfItemId: updated.duplicate_of_item_id });
   }
   return updated;
 };

@@ -72,7 +72,9 @@ import {
   updateExpenseProfile,
   upsertReceivedImage,
   voidCashPayment,
-  getDuplicateAlertOriginal
+  getDuplicateAlertOriginal,
+  claimDuplicateChatAlerts,
+  finishDuplicateChatAlert
 } from './db.js';
 import { renderDayReport } from './day-report.js';
 import {
@@ -101,7 +103,7 @@ import {
   startAiWorker
 } from './ai-worker.js';
 import { getConfiguredGroupSettings, pushLineGroupMessage, runConfiguredGroupChecks } from './group-check.js';
-import { maybeSendDuplicateAlert } from './duplicate-alert.js';
+import { CHAT_ALERT_MAX_AGE_MS, maybeSendDuplicateAlert, verifyChatRelayToken } from './duplicate-alert.js';
 import {
   ExternalRunnerError,
   READER_AGENTS,
@@ -880,6 +882,28 @@ app.post('/api/ai-runner/items/:id/release', runnerRoute((req) => releaseExterna
   claim: req.body?.claim
 })));
 app.post('/api/ai-runner/finish', runnerRoute(() => finishExternalBatch()));
+
+// เครื่องร้าน (iMac) รับข้อความแจ้งบิลซ้ำที่ AI เจอ ไปพิมพ์เข้ากลุ่มผ่านหน้าแชท LINE OA — token แยก ไม่ใช้ cookie ผู้ใช้
+const requireChatRelayToken = (req, res, next) => {
+  const check = verifyChatRelayToken(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+  if (check === 'disabled') return res.status(503).json({ success: false, error: 'CHAT_RELAY_NOT_ENABLED' });
+  if (check !== 'ok') return res.status(401).json({ success: false, error: 'INVALID_CHAT_RELAY_TOKEN' });
+  return next();
+};
+app.use('/api/chat-relay', noStore, requireChatRelayToken, express.json({ limit: '64kb' }));
+app.post('/api/chat-relay/duplicate-alerts/claim', runnerRoute(async (req) => ({
+  alerts: await claimDuplicateChatAlerts({ limit: req.body?.limit, maxAgeMs: CHAT_ALERT_MAX_AGE_MS })
+})));
+app.post('/api/chat-relay/duplicate-alerts/:id/result', runnerRoute(async (req) => {
+  const row = await finishDuplicateChatAlert({
+    id: Number(req.params.id),
+    sent: req.body?.sent === true,
+    retry: req.body?.retry === true,
+    error: String(req.body?.error || '')
+  });
+  if (!row) throw new ExternalRunnerError(404, 'ALERT_NOT_FOUND', 'ไม่พบรายการแจ้งนี้');
+  return { id: row.id, status: row.status, attempts: row.attempts };
+}));
 
 app.use('/api/admin', noStore, requireAuthApi, express.json({ limit: '1mb' }));
 

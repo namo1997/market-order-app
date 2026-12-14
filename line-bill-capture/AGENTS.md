@@ -172,6 +172,7 @@ manual category or bill-amount edits.
 | `LINE_BILL_CAPTURE_ACCOUNTING_EXPORT_TOKEN` | Read-only token for the standalone management-accounting rounds/snapshot API. |
 | `LINE_BILL_CAPTURE_SILENT_MODE` | Set `1` to block every outbound LINE push while keeping webhook ingestion, image downloads, and chat capture active. This overrides validation-group replies and explicit admin transfer pushes. The one exception is the duplicate-bill reply below. |
 | `LINE_BILL_CAPTURE_DUPLICATE_ALERT_GROUPS` | Owner request 2026-12-14. JSON `["<groupId>"]` or `{ "<groupId>": { "mention_user_ids": ["U…"], "min_gap_minutes": 30 } }`. Empty/invalid = off. In listed groups, when an image is byte-identical to an older **bill** (`bill`/`bill_page`/`payment_voucher`) in the same group sent at least `min_gap_minutes` earlier, the bot **replies** (reply API + the image's `quoteToken`, never push) with when/who/what/amount and the original's payment status, tagging the listed users. Reply only within 50 s of the event (LINE reply-token limit is 1 minute); otherwise silent. Works even when `LINE_BILL_CAPTURE_SILENT_MODE=1`; to stop it, clear this variable. Code `src/duplicate-alert.js`, test `scripts/duplicate-alert-test.mjs`. |
+| `LINE_BILL_CAPTURE_CHAT_RELAY_TOKEN` | Owner request 2026-12-14 (layer 2). Random token, at least 24 characters; empty = off. When set, a bill that the AI marks as a semantic duplicate (same doc ref + amount + vendor, different file) in a group listed in `LINE_BILL_CAPTURE_DUPLICATE_ALERT_GROUPS` is queued in `duplicate_chat_alerts` (one row per item). The shop iMac claims rows through `POST /api/chat-relay/duplicate-alerts/claim` and reports `POST /api/chat-relay/duplicate-alerts/:id/result` with `Authorization: Bearer <token>`, then types the message into the group through LINE OA chat (chat.line.biz) as the bill bot, which does not count toward the message quota. Never push. Rows older than 3 h expire unsent; bills received more than 3 h ago (re-reads) are never queued. Image-appearance matching was tested on 485 real bills and rejected: different bills from the same vendor look the same. Test `scripts/duplicate-chat-alert-test.mjs`. |
 | `LINE_BILL_CAPTURE_DOWNLOAD_MAX_ATTEMPTS` | Maximum recovery cycles for a failed LINE image download (default 5, each cycle already retries the HTTP request three times). |
 | `LINE_BILL_CAPTURE_PUBLIC_BASE_URL` | Public HTTPS service origin used only to build a 15-minute HMAC-signed bill-image URL for explicit **แจ้งให้โอน** pushes. |
 | `LINE_BILL_CAPTURE_PUSH_MOCK` | `1` makes explicit admin push actions record a simulated send without contacting LINE. Forced on by `npm run preview`. |
@@ -457,13 +458,17 @@ Secrets are never committed. `.env` and `.env.*` are in `.gitignore` and `.docke
    the affected active transaction anchors and reopens their bill-owner rounds atomically; grouped
    transactions use the original earliest slip before mutation. Historical closing snapshots and
    closed/reopened audit fields remain available.
+   **Duplicate-bill chat alert, layer 2 (2026-12-14):** in `storeAnalysisResult` (ai-worker.js), when an item turns
+   `duplicate` through the semantic bill check, `queueDuplicateChatAlert` (duplicate-alert.js) queues a group message for the
+   shop iMac relay (`LINE_BILL_CAPTURE_CHAT_RELAY_TOKEN`). It never throws and never changes the capture item.
+
    **Duplicate-bill reply (2026-12-14):** right after `markDownloaded` reports a byte-identical
    duplicate, `processImageEvent` calls `maybeSendDuplicateAlert` (`src/duplicate-alert.js`). It only
    acts for groups in `LINE_BILL_CAPTURE_DUPLICATE_ALERT_GROUPS`, never throws into the capture path,
    writes nothing to the database, and logs `duplicate alert replied|skipped (<reason>)|failed`.
    Reply API only: LINE does not count replies toward the message quota, while a group push counts
    once per group member. Semantic duplicates (re-photographed bills) are found only after AI reads
-   the image, which is past the 1-minute reply window, so they are deliberately not announced.
+   the image, which is past the 1-minute reply window, so they go through the layer-2 chat alert above.
    Before matching, semantic duplicate bills are checked using the same LINE group, normalized
    `doc_ref`, payable amount, and vendor tax ID/vendor name. A later matching bill is marked
    `status='duplicate'`, points to the first bill via `duplicate_of_item_id`, and cannot be

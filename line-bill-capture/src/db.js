@@ -469,6 +469,23 @@ const ensureSchema = () => {
       updated_at TEXT NOT NULL
     );
 
+    -- ข้อความแจ้งบิลซ้ำที่ AI เจอ รอเครื่องร้านพิมพ์เข้ากลุ่มผ่านหน้าแชท LINE OA (14 ธ.ค. 2569)
+    CREATE TABLE IF NOT EXISTS duplicate_chat_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id INTEGER NOT NULL UNIQUE,
+      original_item_id INTEGER NOT NULL,
+      source_id TEXT NOT NULL,
+      lines_json TEXT NOT NULL,
+      mention_user_ids_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      claimed_at TEXT,
+      sent_at TEXT,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS decision_events (
       id TEXT PRIMARY KEY,
       action_key TEXT NOT NULL,
@@ -1693,7 +1710,7 @@ export const getDuplicateAlertOriginal = async (id) =>
     const statement = database.prepare(
       `SELECT ci.id, ci.source_type, ci.source_id, ci.sender_user_id, ci.category, ci.status,
               ci.match_status, ci.supplier_name, ci.vendor_name, ci.bill_purpose,
-              ci.bill_total_value, ci.announced_amount, ci.event_timestamp_ms, ci.created_at,
+              ci.bill_total_value, ci.announced_amount, ci.event_timestamp_ms, ci.created_at, ci.doc_ref,
               (SELECT ls.display_name FROM line_senders ls
                 WHERE ls.source_type = ci.source_type AND ls.source_id = ci.source_id
                   AND ls.user_id = ci.sender_user_id LIMIT 1) AS sender_display_name,
@@ -1708,6 +1725,105 @@ export const getDuplicateAlertOriginal = async (id) =>
     } finally {
       statement.free();
     }
+  });
+
+const duplicateChatAlertRow = (row) => {
+  if (!row) return null;
+  const parse = (value, fallback) => {
+    try { return JSON.parse(value); } catch { return fallback; }
+  };
+  return {
+    id: Number(row.id),
+    item_id: Number(row.item_id),
+    original_item_id: Number(row.original_item_id),
+    source_id: row.source_id,
+    lines: parse(row.lines_json, []),
+    mention_user_ids: parse(row.mention_user_ids_json, []),
+    status: row.status,
+    attempts: Number(row.attempts || 0),
+    last_error: row.last_error || null,
+    created_at: row.created_at,
+    claimed_at: row.claimed_at || null,
+    sent_at: row.sent_at || null
+  };
+};
+
+const getDuplicateChatAlertSync = (database, id) => {
+  const statement = database.prepare('SELECT * FROM duplicate_chat_alerts WHERE id = ? LIMIT 1', [Number(id || 0)]);
+  try {
+    return getFirstRow(statement) || null;
+  } finally {
+    statement.free();
+  }
+};
+
+// ใส่คิวแจ้งบิลซ้ำ 1 รายการต่อรูป (รูปเดิมใส่ซ้ำไม่ได้ = ไม่แจ้งซ้ำ)
+export const enqueueDuplicateChatAlert = async ({ itemId, originalItemId, sourceId, lines, mentionUserIds = [] }) =>
+  runWrite((database) => {
+    const now = nowIso();
+    database.run(
+      `INSERT OR IGNORE INTO duplicate_chat_alerts
+         (item_id, original_item_id, source_id, lines_json, mention_user_ids_json, status, attempts, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+      [Number(itemId || 0), Number(originalItemId || 0), String(sourceId || ''), JSON.stringify(lines || []),
+        JSON.stringify(mentionUserIds || []), now, now]
+    );
+    return { queued: database.getRowsModified() > 0 };
+  });
+
+// เครื่องร้านจองรายการไปพิมพ์ เก่ากว่า maxAgeMs ไม่ส่งแล้ว (ข้อมูลเก่าเกินจะช่วยกันจ่ายซ้ำ)
+// รายการที่จองไว้นานเกิน claimTimeoutMs โดยไม่รายงานผล ให้จองใหม่ได้ (เครื่องร้านจำรายการที่ส่งแล้วเอง กันส่งซ้ำ)
+export const claimDuplicateChatAlerts = async ({ limit = 3, maxAgeMs, claimTimeoutMs = 10 * 60 * 1000, nowMs = Date.now() } = {}) =>
+  runWrite((database) => {
+    const now = new Date(nowMs).toISOString();
+    database.run(
+      `UPDATE duplicate_chat_alerts SET status = 'expired', updated_at = ?
+       WHERE status IN ('pending', 'claimed') AND created_at < ?`,
+      [now, new Date(nowMs - Number(maxAgeMs || 0)).toISOString()]
+    );
+    const statement = database.prepare(
+      `SELECT * FROM duplicate_chat_alerts
+       WHERE status = 'pending' OR (status = 'claimed' AND claimed_at < ?)
+       ORDER BY id ASC LIMIT ?`,
+      [new Date(nowMs - claimTimeoutMs).toISOString(), Math.max(1, Math.min(5, Number(limit) || 3))]
+    );
+    let rows = [];
+    try {
+      rows = allRows(statement);
+    } finally {
+      statement.free();
+    }
+    return rows.map((row) => {
+      database.run(
+        `UPDATE duplicate_chat_alerts
+         SET status = 'claimed', claimed_at = ?, attempts = attempts + 1, updated_at = ?
+         WHERE id = ?`,
+        [now, now, Number(row.id)]
+      );
+      return duplicateChatAlertRow(getDuplicateChatAlertSync(database, row.id));
+    });
+  });
+
+// เครื่องร้านรายงานผล: ส่งแล้ว / ส่งไม่ได้ (retry=true และยังลองไม่ครบ = กลับเข้าคิว)
+export const finishDuplicateChatAlert = async ({ id, sent, retry = false, error = '', maxAttempts = 3 }) =>
+  runWrite((database) => {
+    const row = getDuplicateChatAlertSync(database, id);
+    if (!row) return null;
+    if (row.status !== 'claimed') return duplicateChatAlertRow(row);
+    const now = nowIso();
+    if (sent) {
+      database.run(
+        `UPDATE duplicate_chat_alerts SET status = 'sent', sent_at = ?, last_error = NULL, updated_at = ? WHERE id = ?`,
+        [now, now, Number(row.id)]
+      );
+    } else {
+      const nextStatus = retry && Number(row.attempts || 0) < maxAttempts ? 'pending' : 'failed';
+      database.run(
+        `UPDATE duplicate_chat_alerts SET status = ?, last_error = ?, updated_at = ? WHERE id = ?`,
+        [nextStatus, String(error || 'ส่งไม่สำเร็จ').slice(0, 500), now, Number(row.id)]
+      );
+    }
+    return duplicateChatAlertRow(getDuplicateChatAlertSync(database, row.id));
   });
 
 export const bindRecentBillAnnouncement = async ({
