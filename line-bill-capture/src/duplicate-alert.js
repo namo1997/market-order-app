@@ -13,8 +13,10 @@
 // ผ่านหน้าแชท LINE OA ในนามบอท (ไม่นับโควตา) ผ่าน /api/chat-relay ด้วย LINE_BILL_CAPTURE_CHAT_RELAY_TOKEN
 // - กลุ่มที่แจ้งใช้ค่าตั้งเดียวกับข้างบน ไม่ตั้ง token = ไม่ใส่คิว
 // - ไม่เทียบหน้าตารูป: ลองกับบิลจริง 485 ใบแล้ว บิลคนละใบของร้านเดียวกันหน้าตาเหมือนกันจนแยกไม่ออก จะเตือนผิด
+// - บิลที่ไม่มีเลขที่ (เจ้าของลอง #8816): ผู้ขายเดียวกัน ยอดเท่ากันถึงสตางค์ ส่งก่อนหน้าไม่เกิน 14 วัน → แจ้งว่า "อาจซ้ำ"
+//   (findPossibleDuplicateWithoutRef) ไม่เปลี่ยนสถานะบิลในระบบ เพราะไม่มีเลขที่ยืนยัน
 import crypto from 'crypto';
-import { enqueueDuplicateChatAlert, getDuplicateAlertOriginal } from './db.js';
+import { enqueueDuplicateChatAlert, findPossibleDuplicateWithoutRef, getDuplicateAlertOriginal } from './db.js';
 
 const CHANNEL_ACCESS_TOKEN = String(process.env.LINE_BILL_CAPTURE_CHANNEL_ACCESS_TOKEN || '').trim();
 const REPLY_URL = 'https://api.line.me/v2/bot/message/reply';
@@ -211,7 +213,7 @@ export const verifyChatRelayToken = (provided) => {
  * ตัดสินว่าจะแจ้งบิลซ้ำที่ AI เจอไหม (ไม่มีผลข้างเคียง)
  * item = บิลใหม่ที่ถูกจัดเป็นซ้ำ, original = บิลเดิม (รูปแบบเดียวกับ getDuplicateAlertOriginal)
  */
-export const planChatAlert = ({ item, original, groups, nowMs = Date.now() }) => {
+export const planChatAlert = ({ item, original, groups, nowMs = Date.now(), kind = 'same_ref' }) => {
   const skip = (reason) => ({ send: false, reason });
   const groupId = String(item?.source_id || '').trim();
   const settings = groups?.[groupId];
@@ -233,30 +235,37 @@ export const planChatAlert = ({ item, original, groups, nowMs = Date.now() }) =>
   const ref = String(original.doc_ref || item.doc_ref || '').trim();
   const amount = formatMoney(original.bill_total_value) || formatMoney(item.bill_total_value);
   const detail = [what, ref ? `เลขที่ ${ref}` : '', amount ? `ยอด ${amount} บาท` : ''].filter(Boolean).join(' ');
+  const possible = kind === 'no_ref';
   const lines = [
-    '⚠️ บิลนี้น่าจะซ้ำกับบิลที่เคยส่งแล้ว',
+    possible ? '⚠️ บิลนี้อาจซ้ำกับบิลที่เคยส่งแล้ว' : '⚠️ บิลนี้น่าจะซ้ำกับบิลที่เคยส่งแล้ว',
     `รูปใหม่: ส่งเมื่อ ${thaiDateTime(itemMs, nowMs)}${who(item) ? ` โดย ${who(item)}` : ''}`,
     `บิลเดิม: ส่งเมื่อ ${thaiDateTime(sentMs, nowMs)}${who(original) ? ` โดย ${who(original)}` : ''}`,
     detail,
+    possible ? 'บิลไม่มีเลขที่ให้เทียบ แต่ร้านเดียวกันและยอดเท่ากัน' : '',
     `ในระบบ: ${paymentStatusText(original)}`
   ].filter(Boolean);
-  return { send: true, reason: 'semantic_duplicate_bill', lines, mentionUserIds: settings.mentionUserIds };
+  return {
+    send: true,
+    reason: possible ? 'possible_duplicate_no_ref' : 'semantic_duplicate_bill',
+    lines,
+    mentionUserIds: settings.mentionUserIds
+  };
 };
 
 /**
  * เรียกหลัง AI เพิ่งจัดบิลเป็นซ้ำ ไม่โยน error ออกไป เพื่อไม่ให้กระทบการอ่านบิล
  */
 export const queueDuplicateChatAlert = async ({
-  itemId, duplicateOfItemId, loadItem = getDuplicateAlertOriginal, enqueue = enqueueDuplicateChatAlert, nowMs
+  itemId, duplicateOfItemId, loadItem = getDuplicateAlertOriginal, enqueue = enqueueDuplicateChatAlert, nowMs, kind = 'same_ref'
 }) => {
-  const label = `item ${itemId} duplicate of ${duplicateOfItemId}`;
+  const label = `item ${itemId} ${kind === 'no_ref' ? 'possible duplicate' : 'duplicate'} of ${duplicateOfItemId}`;
   try {
     if (!chatRelayEnabled()) return { queued: false, reason: 'relay_not_enabled' };
     const groups = parseDuplicateAlertGroups();
     const item = await loadItem(itemId);
     if (!groups[String(item?.source_id || '').trim()]) return { queued: false, reason: 'group_not_enabled' };
     const original = await loadItem(duplicateOfItemId);
-    const plan = planChatAlert({ item, original, groups, nowMs: nowMs ?? Date.now() });
+    const plan = planChatAlert({ item, original, groups, nowMs: nowMs ?? Date.now(), kind });
     if (!plan.send) {
       console.log(`[LINE CAPTURE] duplicate chat alert skipped (${plan.reason}): ${label}`);
       return { queued: false, reason: plan.reason };
@@ -268,6 +277,31 @@ export const queueDuplicateChatAlert = async ({
     return { queued: result.queued, reason: plan.reason, lines: plan.lines };
   } catch (error) {
     console.warn(`[LINE CAPTURE] duplicate chat alert failed: ${label}: ${error?.message || error}`);
+    return { queued: false, reason: 'error', error: error?.message || String(error) };
+  }
+};
+
+/**
+ * เรียกหลัง AI อ่านบิลที่ไม่ถูกจัดเป็นซ้ำ: หาบิลเดิมแบบไม่มีเลขที่ (ผู้ขายเดียวกัน ยอดเท่ากัน) ถ้าเจอใส่คิวแจ้ง "อาจซ้ำ"
+ * เช็คกลุ่มก่อนค้นฐานข้อมูล ไม่โยน error ออกไป
+ */
+export const queuePossibleDuplicateChatAlert = async ({
+  itemId, findPossible = findPossibleDuplicateWithoutRef, loadItem = getDuplicateAlertOriginal,
+  enqueue = enqueueDuplicateChatAlert, nowMs
+}) => {
+  try {
+    if (!chatRelayEnabled()) return { queued: false, reason: 'relay_not_enabled' };
+    const groups = parseDuplicateAlertGroups();
+    const item = await loadItem(itemId);
+    if (!groups[String(item?.source_id || '').trim()]) return { queued: false, reason: 'group_not_enabled' };
+    if (String(item?.category || '') !== 'bill' || !(Number(item?.bill_total_value) > 0)) {
+      return { queued: false, reason: 'item_not_bill' };
+    }
+    const found = await findPossible(itemId);
+    if (!found?.item_id) return { queued: false, reason: 'no_candidate' };
+    return queueDuplicateChatAlert({ itemId, duplicateOfItemId: found.item_id, loadItem, enqueue, nowMs, kind: 'no_ref' });
+  } catch (error) {
+    console.warn(`[LINE CAPTURE] possible duplicate chat alert failed: item ${itemId}: ${error?.message || error}`);
     return { queued: false, reason: 'error', error: error?.message || String(error) };
   }
 };

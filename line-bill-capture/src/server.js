@@ -104,6 +104,7 @@ import {
 } from './ai-worker.js';
 import { getConfiguredGroupSettings, pushLineGroupMessage, runConfiguredGroupChecks } from './group-check.js';
 import { CHAT_ALERT_MAX_AGE_MS, maybeSendDuplicateAlert, verifyChatRelayToken } from './duplicate-alert.js';
+import { markEventsAsRead } from './read-receipt.js';
 import {
   ExternalRunnerError,
   READER_AGENTS,
@@ -697,6 +698,8 @@ app.post(['/webhook', '/api/webhook', '/api/line-bill-capture/webhook'], express
     res.status(200).json({ success: true });
 
     setImmediate(() => {
+      // เปิดแชทบอทบิลแล้ว LINE ไม่ขึ้น "อ่านแล้ว" ให้เอง ต้องสั่งเอง (ดู read-receipt.js)
+      markEventsAsRead(events).catch(() => {});
       processEvents(events, persistedEvents).catch((error) => {
         console.error('[LINE CAPTURE] process events failed:', error?.message || error);
       });

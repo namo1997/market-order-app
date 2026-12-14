@@ -27,7 +27,7 @@ import {
   splitBatchPaymentSummary
 } from './db.js';
 import { runConfiguredGroupChecks } from './group-check.js';
-import { queueDuplicateChatAlert } from './duplicate-alert.js';
+import { queueDuplicateChatAlert, queuePossibleDuplicateChatAlert } from './duplicate-alert.js';
 import {
   extractCpAxtraBillReference,
   extractCpAxtraSlipReference,
@@ -1584,6 +1584,25 @@ const analyzeWithMock = async ({ item, nearbyText = [] }) => {
       amount_conflict: false
     });
   }
+  if (key.includes('noref-dup')) {
+    // บิลไม่มีเลขที่ (เหมือนบิลที่เจ้าของลอง 14 ธ.ค. 2569) diffamt = ยอดต่าง, withref = ใบใหม่อ่านเลขที่ได้
+    const amount = key.includes('diffamt') ? 1234.5 : 16628.35;
+    return normalizeAnalysis({
+      category: 'bill',
+      confidence: 0.95,
+      category_confidence: 0.96,
+      vendor_name: key.includes('withref') ? 'บริษัท ทดสอบไม่มีเลขที่ จำกัด' : 'บริษัททดสอบไม่มีเลขที่จำกัด',
+      vendor_tax_id: key.includes('withref') ? '' : '0105566666666',
+      doc_ref: key.includes('withref') ? 'NR-0001' : '',
+      bill_total_text: amount.toLocaleString('en-US', { minimumFractionDigits: 2 }),
+      bill_total_value: amount,
+      raw_text: `บริษัททดสอบไม่มีเลขที่ จำกัด ยอดสุทธิ ${amount}`,
+      summary: 'บิลทดสอบไม่มีเลขที่',
+      evidence: ['mock no-ref bill'],
+      needs_review: false,
+      amount_conflict: false
+    });
+  }
   if (key.includes('report-slip')) {
     return normalizeAnalysis({
       category: 'transfer',
@@ -2511,6 +2530,9 @@ export const storeAnalysisResult = async ({ claimed, config, analysis, startedAt
   // AI เพิ่งจัดบิลนี้เป็นซ้ำ (เลขที่ ยอด ผู้ขายตรงบิลเดิม) → ใส่คิวให้เครื่องร้านพิมพ์เตือนในกลุ่ม
   if (updated && claimed.status !== 'duplicate' && updated.status === 'duplicate' && updated.duplicate_of_item_id) {
     await queueDuplicateChatAlert({ itemId: updated.id, duplicateOfItemId: updated.duplicate_of_item_id });
+  } else if (updated && updated.status !== 'duplicate' && updated.category === 'bill') {
+    // บิลไม่มีเลขที่ กติกาข้างบนจับไม่ได้ → ผู้ขายเดียวกัน ยอดเท่ากัน แจ้งว่า "อาจซ้ำ" (ไม่เปลี่ยนสถานะบิล)
+    await queuePossibleDuplicateChatAlert({ itemId: updated.id });
   }
   return updated;
 };

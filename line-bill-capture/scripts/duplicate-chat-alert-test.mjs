@@ -13,8 +13,10 @@ import {
   parseDuplicateAlertGroups,
   planChatAlert,
   queueDuplicateChatAlert,
+  queuePossibleDuplicateChatAlert,
   verifyChatRelayToken
 } from '../src/duplicate-alert.js';
+import { markEventAsRead, markEventsAsRead, resetMarkAsReadWarningsForTest } from '../src/read-receipt.js';
 
 let passed = 0;
 const assert = (condition, message) => {
@@ -61,6 +63,12 @@ assert(reason({}, { event_timestamp_ms: item.event_timestamp_ms + 60000 }) === '
 const noRef = planChatAlert({ item: { ...item, doc_ref: null }, original: { ...original, doc_ref: null, supplier_name: null, vendor_name: 'ร้านเจ๊' }, groups, nowMs: now });
 assert(noRef.send && noRef.lines.join('\n').includes('ร้านเจ๊ ยอด 11,635.00 บาท'), 'ไม่มีเลขที่ก็ยังบอกร้านและยอด');
 
+const possible = planChatAlert({ item: { ...item, doc_ref: null }, original: { ...original, doc_ref: null }, groups, nowMs: now, kind: 'no_ref' });
+assert(possible.send && possible.reason === 'possible_duplicate_no_ref', 'บิลไม่มีเลขที่ต้องแจ้งแบบอาจซ้ำ');
+assert(possible.lines[0] === '⚠️ บิลนี้อาจซ้ำกับบิลที่เคยส่งแล้ว', 'หัวข้อต้องบอกว่าอาจซ้ำ ไม่ใช่น่าจะซ้ำ');
+assert(possible.lines.includes('บิลไม่มีเลขที่ให้เทียบ แต่ร้านเดียวกันและยอดเท่ากัน'), 'ต้องบอกว่าทำไมถึงว่าอาจซ้ำ');
+assert(planChatAlert({ item, original: { ...original, event_timestamp_ms: item.event_timestamp_ms - 10 * 60000 }, groups, nowMs: now, kind: 'no_ref' }).reason === 'resent_too_soon', 'อาจซ้ำก็ต้องเว้น 30 นาทีเหมือนกัน');
+
 delete process.env.LINE_BILL_CAPTURE_CHAT_RELAY_TOKEN;
 assert(verifyChatRelayToken(TOKEN) === 'disabled', 'ไม่ตั้ง token = ปิด');
 process.env.LINE_BILL_CAPTURE_CHAT_RELAY_TOKEN = 'short';
@@ -80,7 +88,47 @@ assert(!q2.queued && q2.reason === 'error', 'ฐานข้อมูลพั�
 delete process.env.LINE_BILL_CAPTURE_CHAT_RELAY_TOKEN;
 const q3 = await queueDuplicateChatAlert({ itemId: 8814, duplicateOfItemId: 8642, loadItem: async (id) => rows[id], enqueue: fakeEnqueue, nowMs: now });
 assert(!q3.queued && q3.reason === 'relay_not_enabled' && queued.length === 1, 'ไม่ตั้ง token = ไม่ใส่คิว');
+process.env.LINE_BILL_CAPTURE_CHAT_RELAY_TOKEN = TOKEN;
+const possibleQueued = [];
+const possibleEnqueue = async (input) => { possibleQueued.push(input); return { queued: true }; };
+const noRefRows = { 8816: { ...item, id: 8816, status: 'downloaded', doc_ref: null }, 8798: { ...original, id: 8798, doc_ref: null } };
+const pq = (over = {}) => queuePossibleDuplicateChatAlert({
+  itemId: 8816, findPossible: async () => ({ item_id: 8798 }), loadItem: async (id) => noRefRows[id], enqueue: possibleEnqueue, nowMs: now, ...over
+});
+const p1 = await pq();
+assert(p1.queued && possibleQueued.length === 1 && possibleQueued[0].originalItemId === 8798, 'เจอบิลเดิมไม่มีเลขที่ต้องใส่คิว');
+assert(possibleQueued[0].lines[0] === '⚠️ บิลนี้อาจซ้ำกับบิลที่เคยส่งแล้ว', 'คิวต้องเป็นข้อความอาจซ้ำ');
+assert((await pq({ findPossible: async () => null })).reason === 'no_candidate', 'ไม่เจอบิลเดิมต้องเงียบ');
+let searched = false;
+const p3 = await pq({ loadItem: async (id) => ({ ...noRefRows[id], source_id: 'Cother' }), findPossible: async () => { searched = true; return { item_id: 8798 }; } });
+assert(p3.reason === 'group_not_enabled' && !searched, 'กลุ่มที่ไม่ได้เปิดต้องไม่ค้นฐานข้อมูล');
+assert((await pq({ loadItem: async (id) => ({ ...noRefRows[id], category: 'transfer' }) })).reason === 'item_not_bill', 'สลิปไม่แจ้ง');
+assert((await pq({ findPossible: async () => { throw new Error('db down'); } })).reason === 'error', 'ค้นพังต้องไม่โยน error');
+assert(possibleQueued.length === 1, 'กรณีที่ไม่แจ้งต้องไม่ใส่คิว');
+delete process.env.LINE_BILL_CAPTURE_CHAT_RELAY_TOKEN;
+assert((await pq()).reason === 'relay_not_enabled' && possibleQueued.length === 1, 'ไม่ตั้ง token = ไม่ใส่คิว');
 delete process.env.LINE_BILL_CAPTURE_DUPLICATE_ALERT_GROUPS;
+
+// ขึ้น "อ่านแล้ว" (read-receipt.js)
+const readCalls = [];
+const okFetch = async (url, init) => { readCalls.push({ url, init }); return { ok: true, status: 200, text: async () => '{}' }; };
+const readEvent = { type: 'message', message: { id: 'm1', type: 'image', markAsReadToken: 'mrt-1' } };
+delete process.env.LINE_BILL_CAPTURE_PUSH_MOCK;
+const r1 = await markEventAsRead(readEvent, { fetchImpl: okFetch, accessToken: 'tok' });
+assert(r1.ok && readCalls.length === 1 && readCalls[0].url === 'https://api.line.me/v2/bot/chat/markAsRead', 'ต้องเรียก API markAsRead');
+assert(readCalls[0].init.headers.Authorization === 'Bearer tok' && JSON.parse(readCalls[0].init.body).markAsReadToken === 'mrt-1', 'ต้องส่ง token ของข้อความนั้น');
+assert((await markEventAsRead({ type: 'unsend' }, { fetchImpl: okFetch, accessToken: 'tok' })).reason === 'not_message', 'ไม่ใช่ข้อความไม่ต้องสั่งอ่าน');
+assert((await markEventAsRead({ type: 'message', message: { id: 'm2' } }, { fetchImpl: okFetch, accessToken: 'tok' })).reason === 'no_token', 'ไม่มี token ข้ามไป');
+process.env.LINE_BILL_CAPTURE_MARK_AS_READ = '0';
+assert((await markEventAsRead(readEvent, { fetchImpl: okFetch, accessToken: 'tok' })).reason === 'disabled', 'ปิดด้วยค่าตั้งได้');
+delete process.env.LINE_BILL_CAPTURE_MARK_AS_READ;
+resetMarkAsReadWarningsForTest();
+const r5 = await markEventAsRead(readEvent, { fetchImpl: async () => ({ ok: false, status: 403, text: async () => 'forbidden' }), accessToken: 'tok' });
+assert(!r5.ok && r5.reason === 'http_403', 'LINE ไม่รับต้องคืนผล ไม่โยน error');
+const r6 = await markEventAsRead(readEvent, { fetchImpl: async () => { throw new Error('network'); }, accessToken: 'tok' });
+assert(!r6.ok && r6.reason === 'error', 'เน็ตพังต้องไม่โยน error');
+const rs = await markEventsAsRead([readEvent, { type: 'follow' }, { ...readEvent, message: { ...readEvent.message, markAsReadToken: 'mrt-2' } }], { fetchImpl: okFetch, accessToken: 'tok' });
+assert(rs.length === 3 && rs.filter((r) => r.ok).length === 2 && readCalls.length === 3, 'หลายข้อความต้องสั่งอ่านทีละข้อความ');
 
 // ---------- ส่วนที่ 2 ----------
 const rootDir = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -95,7 +143,9 @@ const OTHER_GROUP = 'Cother0000000000000000000000000000';
 
 const tinyPng = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 255, g: 255, b: 255 } } }).png().toBuffer();
 // ทุกรูปคนละไฟล์ (เหมือนส่งจากอัลบั้มใหม่) แต่ AI จำลองอ่าน "semantic-duplicate" ได้เลขที่ DUP-4224 ยอด 4,224 เหมือนกัน
-const ids = ['semantic-duplicate-a', 'semantic-duplicate-b', 'semantic-duplicate-late', 'semantic-duplicate-o1', 'semantic-duplicate-o2'];
+const ids = ['semantic-duplicate-a', 'semantic-duplicate-b', 'semantic-duplicate-late', 'semantic-duplicate-o1', 'semantic-duplicate-o2',
+  // บิลไม่มีเลขที่: a = บิลเดิม, b = ส่งใหม่, diffamt = ร้านเดียวกันยอดต่าง, withref = ใบใหม่อ่านเลขที่ได้แต่บิลเดิมไม่มี
+  'noref-dup-a', 'noref-dup-b', 'noref-dup-diffamt', 'noref-dup-withref'];
 for (const [index, id] of ids.entries()) await fs.writeFile(path.join(contentDir, `${id}.png`), Buffer.concat([tinyPng, Buffer.from([index + 10])]));
 
 const server = spawn(process.execPath, ['src/server.js'], {
@@ -150,7 +200,7 @@ const sendImage = async ({ id, group = ALERT_GROUP, timestamp, user = 'Usender' 
       source: { type: 'group', groupId: group, userId: user },
       webhookEventId: `evt-${id}`, deliveryContext: { isRedelivery: false },
       replyToken: `rt-${id}`,
-      message: { id, type: 'image', quoteToken: `qt-${id}`, contentProvider: { type: 'line' } }
+      message: { id, type: 'image', quoteToken: `qt-${id}`, markAsReadToken: `mrt-${id}`, contentProvider: { type: 'line' } }
     }]
   });
   const result = await fetch(`${baseUrl}/api/line-bill-capture/webhook`, {
@@ -231,10 +281,44 @@ try {
   assert((await relay('/duplicate-alerts/claim', {})).json.data.alerts.length === 0, 'ส่งแล้วต้องไม่ออกมาอีก');
   assert((await relay('/duplicate-alerts/99999/result', { sent: true })).status === 404, 'รายการที่ไม่มีต้องตอบ 404');
 
+  // บิลไม่มีเลขที่ (เหมือนที่เจ้าของลอง #8816): AI จับซ้ำไม่ได้ แต่ร้านเดียวกันยอดเท่ากัน → แจ้งว่าอาจซ้ำ
+  const waitMessages = async (messageIds) => {
+    for (let i = 0; i < 60; i += 1) {
+      const rows = (await api('/api/admin/items?limit=50')).json?.data || [];
+      if (messageIds.every((id) => rows.some((row) => row.line_message_id === id && row.status === 'downloaded'))) return;
+      await sleep(100);
+    }
+    throw new Error(`รูปไม่มีเลขที่โหลดไม่ครบ\n${stdout.slice(-2000)}`);
+  };
+  await sendImage({ id: 'noref-dup-a', timestamp: Date.now() - 2 * 3600 * 1000, user: 'Uoriginal' });
+  await waitMessages(['noref-dup-a']);
+  await runAi();
+  assert(!stdout.includes('possible duplicate of'), 'บิลไม่มีเลขที่ใบแรกต้องไม่แจ้ง');
+  await sendImage({ id: 'noref-dup-b', timestamp: Date.now() - 60 * 1000 });
+  await sendImage({ id: 'noref-dup-diffamt', timestamp: Date.now() - 50 * 1000 });
+  await sendImage({ id: 'noref-dup-withref', timestamp: Date.now() - 40 * 1000 });
+  await waitMessages(['noref-dup-b', 'noref-dup-diffamt', 'noref-dup-withref']);
+  await runAi();
+  const rowsAfter = Object.fromEntries((await api('/api/admin/items?limit=50')).json.data.map((row) => [row.line_message_id, row]));
+  const na = rowsAfter['noref-dup-a'];
+  const nb = rowsAfter['noref-dup-b'];
+  const nw = rowsAfter['noref-dup-withref'];
+  assert(nb.status === 'downloaded' && !nb.duplicate_of_item_id, 'อาจซ้ำต้องไม่เปลี่ยนสถานะบิลในระบบ');
+  assert(stdout.includes(`duplicate chat alert queued: item ${nb.id} possible duplicate of ${na.id}`), `ต้องใส่คิวอาจซ้ำ\n${stdout.slice(-2000)}`);
+  assert(stdout.includes(`duplicate chat alert queued: item ${nw.id} possible duplicate of ${na.id}`), 'ใบใหม่มีเลขที่แต่บิลเดิมไม่มี ต้องแจ้งและชี้บิลแรกสุด');
+  assert(!stdout.includes(`item ${rowsAfter['noref-dup-diffamt'].id} possible duplicate`), 'ยอดต่างต้องไม่แจ้ง');
+  const claim3 = await relay('/duplicate-alerts/claim', { limit: 5 });
+  const possibleAlerts = claim3.json.data.alerts;
+  assert(possibleAlerts.length === 2 && possibleAlerts.every((row) => row.lines[0] === '⚠️ บิลนี้อาจซ้ำกับบิลที่เคยส่งแล้ว'), `ต้องได้ 2 รายการอาจซ้ำ ${JSON.stringify(claim3.json)}`);
+  assert(possibleAlerts[0].lines.join('\n').includes('ยอด 16,628.35 บาท') && possibleAlerts[0].lines.includes('บิลไม่มีเลขที่ให้เทียบ แต่ร้านเดียวกันและยอดเท่ากัน'), `ข้อความอาจซ้ำต้องมียอดและเหตุผล ${possibleAlerts[0].lines.join(' | ')}`);
+  for (const row of possibleAlerts) await relay(`/duplicate-alerts/${row.id}/result`, { sent: true });
+
   // AI อ่านซ้ำทั้งรอบ ต้องไม่ใส่คิวเพิ่ม
   await runAi();
   const queuedLines = stdout.split('\n').filter((row) => row.includes('duplicate chat alert queued'));
-  assert(queuedLines.length === 1, `ทั้งเทสต์ต้องใส่คิวแค่ 1 ครั้ง ได้ ${queuedLines.length}`);
+  assert(queuedLines.length === 3, `ทั้งเทสต์ต้องใส่คิว 3 ครั้ง (ซ้ำ 1 อาจซ้ำ 2) ได้ ${queuedLines.length}`);
+  const readLines = stdout.split('\n').filter((row) => row.includes('mark as read (mock)'));
+  assert(readLines.length === 9, `ทุกรูปที่เข้ามาต้องสั่งขึ้นอ่านแล้ว ได้ ${readLines.length}`);
   assert(!/LINE push|validation reply|duplicate alert replied/.test(stdout + stderr), 'ต้องไม่มี push หรือ reply ออกไป');
   console.log(`duplicate-chat-alert-test: ผ่าน ${passed} ข้อ`);
 } finally {

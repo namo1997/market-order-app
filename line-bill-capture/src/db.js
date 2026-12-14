@@ -1705,6 +1705,58 @@ export const getItemById = async (id) =>
   });
 
 // ข้อมูลของบิลต้นฉบับ ใช้ตอนบอทตอบกลับในกลุ่มว่ารูปบิลนี้เคยส่งแล้ว (อ่านอย่างเดียว ไม่เขียนอะไร)
+// บิลที่ไม่มีเลขที่ (หรือ AI อ่านเลขที่ไม่ได้) จับซ้ำด้วยกติกาเดิมไม่ได้ เพราะต้องใช้เลขที่ (เจ้าของลอง 14 ธ.ค. 2569 #8816)
+// ใช้แค่ "แจ้งเตือนในกลุ่มว่าอาจซ้ำ" ไม่เปลี่ยนสถานะบิล: กลุ่มเดียวกัน ผู้ขายเดียวกัน ยอดเท่ากันถึงสตางค์
+// ส่งก่อนหน้าไม่เกิน 14 วัน และมีอย่างน้อย 1 ใบที่ไม่มีเลขที่ (ถ้ามีเลขที่ทั้งคู่ กติกาเดิมตัดสินแล้ว)
+// ลองกับบิลจริง 337 ใบ ต.ค.–ธ.ค. 2569 เจอคู่แบบนี้คู่เดียวคือบิลที่เจ้าของส่งทดสอบ บิลที่ซื้อซ้ำยอดเดิมมีเลขที่ต่างกันทุกคู่
+export const POSSIBLE_DUPLICATE_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const COMPANY_WORDS = /บริษัท|บจก|บมจ|หจก|ห้างหุ้นส่วนจำกัด|ห้างหุ้นส่วน|จำกัด|มหาชน|COMPANYLIMITED|COLTD|LIMITED/g;
+const vendorKey = (value) => normalizeIdentityText(value).replace(COMPANY_WORDS, '');
+
+const sameVendorForPossibleDuplicate = (a, b) => {
+  const taxA = normalizeTaxId(a.vendor_tax_id) || extractTaxId(a.ai_raw_text);
+  const taxB = normalizeTaxId(b.vendor_tax_id) || extractTaxId(b.ai_raw_text);
+  if (taxA && taxB) return taxA === taxB ? 'เลขผู้เสียภาษีตรงกัน' : null;
+  const nameA = vendorKey(a.vendor_name || a.supplier_name);
+  const nameB = vendorKey(b.vendor_name || b.supplier_name);
+  return nameA.length >= 3 && nameA === nameB ? 'ชื่อผู้ขายตรงกัน' : null;
+};
+
+export const findPossibleDuplicateWithoutRef = async (id, { windowMs = POSSIBLE_DUPLICATE_WINDOW_MS } = {}) =>
+  runRead((database) => {
+    const itemStatement = database.prepare('SELECT * FROM capture_items WHERE id = ? LIMIT 1', [Number(id || 0)]);
+    let item;
+    try {
+      item = getFirstRow(itemStatement);
+    } finally {
+      itemStatement.free();
+    }
+    const amount = Number(item?.bill_total_value);
+    const itemMs = Number(item?.event_timestamp_ms || 0);
+    if (!item || item.category !== 'bill' || ['unsent', 'duplicate'].includes(item.status)) return null;
+    if (!Number.isFinite(amount) || amount <= 0 || !itemMs) return null;
+    const itemRef = normalizeIdentityText(item.doc_ref);
+    const statement = database.prepare(
+      `SELECT * FROM capture_items
+       WHERE id < ? AND source_type = ? AND source_id = ? AND category = 'bill'
+         AND status NOT IN ('unsent', 'duplicate')
+         AND ABS(COALESCE(bill_total_value, 0) - ?) < 0.005
+         AND event_timestamp_ms BETWEEN ? AND ?
+       ORDER BY event_timestamp_ms ASC, id ASC`,
+      [Number(item.id), item.source_type, item.source_id, amount, itemMs - windowMs, itemMs]
+    );
+    try {
+      for (const candidate of allRows(statement)) {
+        if (itemRef && normalizeIdentityText(candidate.doc_ref)) continue;
+        const reason = sameVendorForPossibleDuplicate(item, candidate);
+        if (reason) return { item_id: Number(candidate.id), reason: `ไม่มีเลขที่ให้เทียบ ${reason} ยอดเท่ากัน` };
+      }
+      return null;
+    } finally {
+      statement.free();
+    }
+  });
+
 export const getDuplicateAlertOriginal = async (id) =>
   runRead((database) => {
     const statement = database.prepare(
