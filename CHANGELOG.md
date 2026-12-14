@@ -2,7 +2,7 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
-## 2026-12-14 — วางบิลเจ้าหนี้: การ์ดแบบประวัติ + หน้ารอบจ่ายแยก — สถานะ: **ยังไม่ขึ้น Production** (branch `market/login-accounting-card-20261211`)
+## 2026-12-14 — วางบิลเจ้าหนี้: การ์ดแบบประวัติ + หน้ารอบจ่ายแยก — สถานะ: **Production 14 ธ.ค. 2569 14:22 (deployment `1e37f51a-e949-4744-8d6a-91df6c0051b8` จาก 64c8a05c; build แรก eb7b21ed ล้มสุ่ม backend-safety "Unable to deserialize cloned data" → ปล่อยซ้ำผ่าน; hash server/src+client/src 539 ไฟล์ตรง `d2f7a6bbb66ce00a`; สำรอง `backups/pre-release-market-20261214T0711Z` 638 MB; กุญแจ market-order/production)**
 
 - ลองบิลจริง 14 ธ.ค. 69 (แพปลาภูเก็ต 2 ใบ ถ่ายหลายบิล): iMac อ่านเสร็จใน 13–25 วิ วันที่ ยอด รายการตรงบิล บันทึกเอง; เลขที่บิลที่พิมพ์คนละบรรทัดกับคำว่า "เลขที่" ยังอ่านไม่ได้ (เตือน NO_REF)
 - เจ้าของ: "ux ก็ทำได้ งง อยู่ครับ ต้องขึ้นเป็นการ์ดแบบประวัติเลย"
@@ -16,7 +16,7 @@
 - ตรวจ: fastcheck 2 รอบ (server 870, client 948, pilot 55) + ภาพมือถือ 390px สว่าง/มืด บนฐานทดลอง SSD (AI จำลอง)
 - ไฟล์: `client/src/pages/payables/{Payables.jsx,payables.css,payables-logic.js}`, `server/src/models/payables.model.js`, tests
 
-## 2026-12-11 — หน้า login: การ์ด "ระบบบัญชี" ในหมวดระบบอื่นๆ + หน้าวางบิลเจ้าหนี้ — สถานะ: **Production 14 ธ.ค. 2569 10:59 (deployment `99d1d345-ca00-4f72-85ad-6f76654e09a9` จาก 76469999 = branch `market/login-accounting-card-20261211` รวมฐาน 6a267ebd; เจ้าของสั่ง "ขอลิงค์ production เลย"; build ผ่านครั้งแรก; hash server/src+client/src 539 ไฟล์ตรง `82a5b0ab…`; /health และ /health/db 200; ตั้ง `PAYABLES_PIN` (เจ้าของเลือก PIN เดียวกับตอนทดสอบ) และ `PAYABLES_RUNNER_TOKEN` ด้วย --skip-deploys; สำรองฐานก่อนปล่อย `backups/pre-release-market-20261214T0332Z` 634 MB; กุญแจ `market-order/production`; ตัวอ่าน AI บน iMac ยังไม่ติดตั้ง — บิลที่ขออ่านจะรอคิว กรอกเองได้)**
+## 2026-12-11 — หน้า login: การ์ด "ระบบบัญชี" ในหมวดระบบอื่นๆ + หน้าวางบิลเจ้าหนี้ — สถานะ: **Production 14 ธ.ค. 2569 10:59 (deployment `99d1d345-ca00-4f72-85ad-6f76654e09a9` จาก 76469999 = branch `market/login-accounting-card-20261211` รวมฐาน 6a267ebd; เจ้าของสั่ง "ขอลิงค์ production เลย"; build ผ่านครั้งแรก; hash server/src+client/src 539 ไฟล์ตรง `82a5b0ab…`; /health และ /health/db 200; ตั้ง `PAYABLES_PIN` (เจ้าของเลือก PIN เดียวกับตอนทดสอบ) และ `PAYABLES_RUNNER_TOKEN` ด้วย --skip-deploys; สำรองฐานก่อนปล่อย `backups/pre-release-market-20261214T0332Z` 634 MB; กุญแจ `market-order/production`; ตัวอ่าน AI บน iMac ติดตั้งแล้ว 14 ธ.ค. 69 12:22 ลองบิลจริงผ่าน 13:54 — บิลที่ขออ่านจะรอคิว กรอกเองได้)**
 
 - เจ้าของสั่ง: "ระบบอื่นๆ เพิ่ม ระบบบัญชีเข้าไปหน่อย" → เลือกการ์ดเดียว แตะแล้วเลือก 3 ปุ่ม
 - แตะ 📒 ระบบบัญชี → หน้าต่าง "ระบบบัญชี": General Cashflow (เปิดแท็บใหม่), Bill Capture แอดมิน (เปิดแท็บใหม่), วางบิลเจ้าหนี้ (หน้า `/payables` ในแอปนี้)
