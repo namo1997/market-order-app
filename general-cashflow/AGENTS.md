@@ -3,7 +3,7 @@
 - Route `server/src/ktcEtaxInbox.js`, parser `server/src/domain/ktcEtax.js`, tests `server/test/ktcEtax.test.js`. ใบกำกับภาษี KTC เป็นหลักฐานค่าธรรมเนียมเท่านั้น ห้ามใช้แก้ยอดเงิน/fee/net หรือสถานะจับคู่; Krungthai settlement ยังเป็นตัวกำหนดเงิน
 - รหัส PDF = เลขผู้เสียภาษีบริษัท เก็บใน Railway `CASHFLOW_KTC_ETAX_PASSWORD` เท่านั้น ห้ามใส่ในโค้ด/รายงาน/raw_payload. ไฟล์ต้นฉบับ (signed) เก็บใน import, PDF ที่ปลดรหัสแล้วอยู่ใน attachment
 - อีเมลมาที่ Gmail ส่วนตัวของเจ้าของ ไม่ใช่ solao.acc; ต้องมี filter ส่งต่อก่อน runtime `ktc` จะเห็น. การตั้ง filter/ทริกเกอร์เป็น standing config ต้องได้อนุมัติแยก
-- KTC ตัดยอดราว 21:00: เงิน KTC ที่เข้าวันที่ไม่มียอดรูด ให้ดูบิลบัตรหลัง 21:00 ของวันก่อนและใบกำกับภาษีของวันนั้นก่อนสงสัยว่าเงินหาย. `repairGroupedKrungthaiKtcSettlements` ไม่รวมคู่ที่อีกวันยอดแคชเชียร์ KTC เป็น 0
+- KTC ตัดยอดราว 21:00: เงิน KTC ที่เข้าวันที่ไม่มียอดรูด ให้ดูบิลบัตรหลัง 21:00 ของวันก่อนและใบกำกับภาษีของวันนั้นก่อนสงสัยว่าเงินหาย. ตัวรวม `server/src/ktcSettlementGroups.js` จัดการกรณีนี้ (LATE_SWIPE) ตั้งแต่ branch `cashflow/ktc-late-swipe-20261214`; ห้ามแก้ให้ย้ายเงินย้อนวันหรือแตะรอบรวมที่มีอยู่แล้ว
 
 # Production audit release — 2026-11-04
 

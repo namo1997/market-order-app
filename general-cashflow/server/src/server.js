@@ -13,6 +13,7 @@ import { createDotHandler, DOT_PATH } from './dotReconciliation.js';
 import { buildInfo } from './buildInfo.js';
 import { createGrabInboxImportHandler, grabReportFinancialPayload } from './grabInboxRoute.js';
 import { createKtcEtaxInboxImportHandler } from './ktcEtaxInbox.js';
+import { groupKrungthaiKtcSettlements } from './ktcSettlementGroups.js';
 import { recalculateStatementAmount } from './receiptStatementAmount.js';
 import crypto from 'crypto';
 import express from 'express';
@@ -1441,6 +1442,14 @@ const serializeReceipt = async (receiptId, connection = getPool()) => {
               ORDER BY bi.id DESC, bit.id DESC
               LIMIT 1
             ) AS ktc_etax_payload
+            ,(
+              SELECT SUM(bit.amount)
+              FROM bank_inbox_transactions bit
+              JOIN bank_inbox_imports bi ON bi.id = bit.inbox_import_id
+              JOIN receipt_line_reconciliations batch_rlr ON batch_rlr.receipt_line_id = bit.receipt_line_id
+              WHERE bi.provider = 'KTC_ETAX' AND rlr.settlement_batch_key IS NOT NULL
+                AND batch_rlr.settlement_batch_key = rlr.settlement_batch_key
+            ) AS ktc_etax_batch_total
      FROM daily_receipt_lines drl
      JOIN payment_channels pc ON pc.id = drl.payment_channel_id
      LEFT JOIN receipt_line_reconciliations rlr ON rlr.receipt_line_id = drl.id
@@ -1601,14 +1610,17 @@ const serializeReceipt = async (receiptId, connection = getPool()) => {
       post_close_adjustment_amount: roundMoney(postCloseAdjustments.filter((note) => Number(note.receipt_line_id) === Number(line.id) && note.adjustment_type !== 'OTHER_INCOME').reduce((sum, note) => sum + Number(note.amount), 0)),
       post_close_other_income_amount: roundMoney(postCloseAdjustments.filter((note) => Number(note.receipt_line_id) === Number(line.id) && note.adjustment_type === 'OTHER_INCOME').reduce((sum, note) => sum + Number(note.amount), 0)),
       grab_report_payload: grabReportPayload,
-      ktc_etax_invoice: ktcEtaxPayload ? {
-        document_id: ktcEtaxPayload.document_id,
-        issue_date: ktcEtaxPayload.issue_date,
-        basis_amount: ktcEtaxPayload.basis_amount,
-        vat_amount: ktcEtaxPayload.vat_amount,
-        grand_total: ktcEtaxPayload.grand_total
+      // A batch compares all its days' KTC invoices with the batch fee.
+      ktc_etax_invoice: ktcEtaxPayload || line.ktc_etax_batch_total != null ? {
+        document_id: ktcEtaxPayload?.document_id ?? null,
+        issue_date: ktcEtaxPayload?.issue_date ?? null,
+        basis_amount: ktcEtaxPayload?.basis_amount ?? null,
+        vat_amount: ktcEtaxPayload?.vat_amount ?? null,
+        grand_total: ktcEtaxPayload?.grand_total ?? null,
+        batch_total: line.ktc_etax_batch_total == null ? null : roundMoney(line.ktc_etax_batch_total)
       } : null,
       ktc_etax_payload: undefined,
+      ktc_etax_batch_total: undefined,
       settlement_source: evidence.settlementSource,
       evidence_reference_gross_amount: evidence.referenceGross,
       evidence_reference_net_amount: evidence.referenceNet,
@@ -4652,102 +4664,9 @@ const repairDuplicateKrungthaiKtcTransactions = async () => {
   }
 };
 
-const repairGroupedKrungthaiKtcSettlements = async () => {
-  const connection = await getPool().getConnection();
-  try {
-    const [rows] = await connection.query(
-      `SELECT dr.receipt_date, dr.status AS receipt_status, dr.id AS receipt_id,
-              drl.id AS receipt_line_id, drl.cashier_amount,
-              rlr.matched_amount, rlr.settlement_batch_key
-       FROM daily_receipts dr
-       JOIN branches b ON b.id = dr.branch_id AND b.code = 'KK'
-       JOIN daily_receipt_lines drl ON drl.receipt_id = dr.id
-       JOIN payment_channels pc ON pc.id = drl.payment_channel_id AND pc.code = 'CREDIT_CARD_KTC'
-       JOIN receipt_line_reconciliations rlr ON rlr.receipt_line_id = drl.id
-       WHERE dr.status <> 'CLOSED' AND drl.cashier_amount > 0 AND rlr.matched_amount > 0
-       ORDER BY dr.receipt_date ASC`
-    );
-    const usedLineIds = new Set();
-    const groups = [];
-    for (let index = 0; index < rows.length - 1; index += 1) {
-      const first = rows[index];
-      const second = rows[index + 1];
-      if (usedLineIds.has(first.receipt_line_id) || usedLineIds.has(second.receipt_line_id)) continue;
-      const dayGap = (new Date(`${second.receipt_date}T00:00:00Z`) - new Date(`${first.receipt_date}T00:00:00Z`)) / 86400000;
-      if (dayGap !== 1) continue;
-      const firstComparison = deriveKtcSettlementComparison({ cashierAmount: first.cashier_amount, bankAmount: first.matched_amount });
-      const secondComparison = deriveKtcSettlementComparison({ cashierAmount: second.cashier_amount, bankAmount: second.matched_amount });
-      if (firstComparison.canInferFee || secondComparison.canInferFee) continue;
-
-      const grossAmount = roundMoney(Number(first.cashier_amount) + Number(second.cashier_amount));
-      const netAmount = roundMoney(Number(first.matched_amount) + Number(second.matched_amount));
-      const combined = deriveKtcSettlementComparison({ cashierAmount: grossAmount, bankAmount: netAmount });
-      const feeRate = grossAmount > 0 ? combined.feeAmount / grossAmount : 0;
-      if (!combined.canInferFee || feeRate < 0.015 || feeRate > 0.04) continue;
-
-      groups.push({ first, second, grossAmount, netAmount, feeAmount: combined.feeAmount });
-      usedLineIds.add(first.receipt_line_id);
-      usedLineIds.add(second.receipt_line_id);
-    }
-    if (groups.length === 0) return { groupedCount: 0 };
-
-    await connection.beginTransaction();
-    for (const group of groups) {
-      const batchKey = `KTC-KK-${group.first.receipt_date}-${group.second.receipt_date}`;
-      const firstFee = roundMoney(group.feeAmount * Number(group.first.cashier_amount) / group.grossAmount);
-      const secondFee = roundMoney(group.feeAmount - firstFee);
-      const allocations = [
-        { row: group.first, feeAmount: firstFee },
-        { row: group.second, feeAmount: secondFee }
-      ];
-      const note = `กระทบยอด KTC รวม ${group.first.receipt_date} ถึง ${group.second.receipt_date}: ยอดขาย ${group.grossAmount.toFixed(2)} ค่าธรรมเนียม ${group.feeAmount.toFixed(2)} เงินเข้า ${group.netAmount.toFixed(2)}`;
-      for (const allocation of allocations) {
-        const allocatedNetAmount = roundMoney(Number(allocation.row.cashier_amount) - allocation.feeAmount);
-        await connection.query(
-          `UPDATE receipt_line_reconciliations
-           SET settlement_source = 'BANK_SETTLEMENT', settlement_status = 'MATCHED_MANUAL',
-               cashier_reference_variance_amount = 0, settlement_variance_amount = 0,
-               settlement_batch_key = ?, settlement_batch_start_date = ?, settlement_batch_end_date = ?,
-               settlement_batch_gross_amount = ?, settlement_batch_fee_amount = ?,
-               settlement_batch_net_amount = ?, settlement_batch_variance_amount = 0,
-               settlement_batch_allocated_fee_amount = ?, settlement_batch_allocated_net_amount = ?,
-               exception_category = 'OTHER', exception_note = ?
-           WHERE receipt_line_id = ?`,
-          [batchKey, group.first.receipt_date, group.second.receipt_date, group.grossAmount,
-            group.feeAmount, group.netAmount, allocation.feeAmount, allocatedNetAmount,
-            note, allocation.row.receipt_line_id]
-        );
-        await connection.query(
-          'UPDATE daily_receipt_lines SET variance_amount = 0, variance_reason = ? WHERE id = ?',
-          [note, allocation.row.receipt_line_id]
-        );
-        await logAudit({
-          connection,
-          entityType: 'daily_receipt',
-          entityId: allocation.row.receipt_id,
-          action: 'group_krungthai_ktc_settlement',
-          afterPayload: {
-            batch_key: batchKey,
-            batch_gross_amount: group.grossAmount,
-            batch_fee_amount: group.feeAmount,
-            batch_net_amount: group.netAmount,
-            bank_amount_for_date: roundMoney(allocation.row.matched_amount),
-            allocated_fee_amount: allocation.feeAmount,
-            allocated_net_amount: allocatedNetAmount
-          },
-          note
-        });
-      }
-    }
-    await connection.commit();
-    return { groupedCount: groups.length };
-  } catch (error) {
-    await connection.rollback().catch(() => {});
-    throw error;
-  } finally {
-    connection.release();
-  }
-};
+// Consecutive KTC days paid together, including a card swiped after KTC's cut-off
+// that KTC counts on the next day. See ktcSettlementGroups.js.
+const repairGroupedKrungthaiKtcSettlements = () => groupKrungthaiKtcSettlements({ pool: getPool(), logAudit });
 
 app.post('/api/inbox-imports/krungthai-business', requireGmailInboxToken, upload.single('file'), asyncHandler(async (req, res) => {
   if (!req.file || !/\.(zip|pdf)$/i.test(req.file.originalname || '')) {
@@ -4854,6 +4773,11 @@ app.post('/api/inbox-imports/krungthai-business', requireGmailInboxToken, upload
       }
     });
     await connection.commit();
+    // A late KTC swipe shows up only once the next day's statement arrives.
+    const grouping = await repairGroupedKrungthaiKtcSettlements().catch((error) => {
+      console.error('[ktc-grouping] after Krungthai import failed', error?.message || error);
+      return { groupedCount: 0, failed: true };
+    });
     res.status(201).json({
       success: true,
       data: {
@@ -4864,7 +4788,8 @@ app.post('/api/inbox-imports/krungthai-business', requireGmailInboxToken, upload
         total_amount: parsed.totalAmount,
         profiles: parsed.profiles,
         evidence_attached_count: evidence.attachedCount,
-        linked_transaction_count: reconciliation.linkedCount
+        linked_transaction_count: reconciliation.linkedCount,
+        grouped_settlement_count: grouping.groupedCount
       }
     });
   } catch (error) {

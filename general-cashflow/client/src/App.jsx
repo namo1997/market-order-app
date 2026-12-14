@@ -42,6 +42,7 @@ import { cashierPosWarningRequired, shouldAutoSyncCashierReceipt, thailandBusine
 import { dashboardFiltersEqual, receiptMatchesDashboardFilters } from './dashboardReceipt.js';
 import { addToPrintBudget, createPrintBudget, PRINT_LIMITS, selectReceiptEvidenceEntries } from './printEvidence.js';
 import { buildLineEvidenceReconciliation, buildLineSettlementAmounts, buildReconciliationSummary, roundCurrency } from './reconciliationSummary.js';
+import { ktcEtaxInvoiceCheck } from './ktcEtaxInvoice.js';
 import { groupCalendarReceipts, receiptCalendarMonthlyVariance, receiptCalendarRefreshKey, receiptDateState } from './receiptCalendar.js';
 import { ClosedReceiptSummary, PostCloseAdjustmentEditor, PostCloseAdjustmentHistory, PostCloseAdjustmentPrintPages } from './PostCloseAdjustments.jsx';
 import ReceiptIssues from './ReceiptIssues.jsx';
@@ -3303,12 +3304,17 @@ const ReconciliationMatrix = ({ user, lines, attachments = [], statementTransact
                   </div>
                   <div className="matrix-expected matrix-fee">
                     <strong>{Math.abs(feeBreakdown.fee) >= 0.01 ? signedDeduction(feeBreakdown.fee) : ''}</strong>
-                    {line.channel_code === 'CREDIT_CARD_KTC' && line.ktc_etax_invoice && (
-                      <small className={moneyValuesEqual(line.ktc_etax_invoice.grand_total, feeBreakdown.fee) ? 'amount-ok' : 'amount-bad'}
-                        title={`MDR ${money(line.ktc_etax_invoice.basis_amount)} + VAT ${money(line.ktc_etax_invoice.vat_amount)} · ${line.ktc_etax_invoice.document_id}`}>
-                        {`ใบกำกับภาษี ${money(line.ktc_etax_invoice.grand_total)}${moneyValuesEqual(line.ktc_etax_invoice.grand_total, feeBreakdown.fee) ? ' ตรง' : ' ต่าง'}`}
-                      </small>
-                    )}
+                    {line.channel_code === 'CREDIT_CARD_KTC' && (() => {
+                      const invoiceCheck = ktcEtaxInvoiceCheck(line, feeBreakdown.fee);
+                      if (!invoiceCheck) return null;
+                      const invoice = line.ktc_etax_invoice;
+                      return (
+                        <small className={invoiceCheck.matches ? 'amount-ok' : 'amount-bad'}
+                          title={invoice.document_id ? `MDR ${money(invoice.basis_amount)} + VAT ${money(invoice.vat_amount)} · ${invoice.document_id}` : undefined}>
+                          {`${invoiceCheck.label} ${money(invoiceCheck.total)}${invoiceCheck.matches ? ' ตรง' : ' ต่าง'}`}
+                        </small>
+                      );
+                    })()}
                   </div>
                   <div className={`matrix-money-input matrix-actual ${comparisonTone}`}>
                     {line.channel_code === 'QR_KPLUS' && secondaryIncome.length > 0 ? (
