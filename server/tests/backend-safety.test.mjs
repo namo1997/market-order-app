@@ -9,7 +9,7 @@ import * as deadlockRetry from '../src/utils/deadlock-retry.js';
 import * as receivingGroupSql from '../src/models/receiving-group-sql.js';
 import * as receivingLeadTime from '../src/models/receiving-lead-time.js';
 import { lockBalanceRow } from '../src/models/inventory-balance-lock.js';
-import { buildBangkokDateRangeSql } from '../src/utils/stock-ledger.js';
+import { buildBangkokDateRangeSql, bangkokDateRangeToUtc } from '../src/utils/stock-ledger.js';
 
 // Execute the actual modules with in-memory boundaries: no database, network,
 // credentials or notification services are contacted by these regression tests.
@@ -19,7 +19,8 @@ async function load(relativePath, dependencies, globals = {}) {
   await mod.link((specifier) => {
     if (specifier === '../utils/line-login.js') dependencies[specifier] = lineLogin;
     if (specifier === '../models/product-usage-unit.model.js') dependencies[specifier] = { convertIngredientsToBase() {} };
-    if (specifier === '../utils/stock-ledger.js') dependencies[specifier] = { buildBangkokDateRangeSql };
+    if (specifier === '../utils/stock-ledger.js') dependencies[specifier] = { buildBangkokDateRangeSql, bangkokDateRangeToUtc };
+    if (specifier === '../models/production-transform-cancel.model.js') dependencies[specifier] = {};
     assert.ok(Object.hasOwn(dependencies, specifier), `Unexpected dependency: ${specifier}`);
     const exports = dependencies[specifier];
     return new vm.SyntheticModule(Object.keys(exports), function () {

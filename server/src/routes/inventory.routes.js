@@ -143,6 +143,20 @@ router.put('/production/usage-units/:productId', productionUsageUnitController.s
 router.get('/production/transform/history', inventoryController.getProductionTransformHistory);
 
 /**
+ * GET /api/inventory/production/transform/cancellations
+ * รายการแปรรูปที่ถูกยกเลิก (ตามวันที่ผลิต)
+ */
+router.get('/production/transform/cancellations', inventoryController.getProductionTransformCancellations);
+
+/**
+ * GET /api/inventory/production/transform/:transactionId/cancel-preview
+ * POST /api/inventory/production/transform/:transactionId/cancel
+ * ยกเลิกรายการแปรรูป: คืนวัตถุดิบ + เอาสินค้าที่ผลิตออก
+ */
+router.get('/production/transform/:transactionId/cancel-preview', inventoryController.previewProductionTransformCancel);
+router.post('/production/transform/:transactionId/cancel', inventoryController.cancelProductionTransform);
+
+/**
  * PUT /api/inventory/production/transform/:transactionId
  * แก้ไขประวัติการแปรรูปสินค้า
  */
