@@ -159,3 +159,22 @@ test('failed ZIP inspection reads one selected message and never changes import 
   assert.equal(h.calls.some(c => c.url.includes('/api/inbox-imports/')), false);
   assert.ok(h.logs.some(l => JSON.parse(l).krungsriCsvLine));
 });
+
+test('KTC e-Tax invoices are read from the forwarded KTC sender and posted as PDF files', () => {
+  const ktcMail = (id, filename) => ({ id, internalDate: '1797213852000', payload: {
+    headers: [{ name: 'From', value: 'Merchant_Service <merchant_service@ktc.co.th>' }, { name: 'Subject', value: 'e-Tax Invoice for HELLO SOLAO (x2439) Date : 12/12/2569' }],
+    parts: [{ mimeType: 'text/html', body: { data: encode('<p>body</p>') } },
+      { partId: '1', filename, mimeType: 'application/pdf', body: { attachmentId: 'att-' + id, size: 12 } }]
+  } });
+  const h = harness({ pages: [{ messages: [{ id: 'k1' }, { id: 'k2' }] }], messages: { k1: ktcMail('k1', 'TIV_MDR_x2439_261212.pdf'), k2: ktcMail('k2', 'notes.pdf') } });
+  const result = h.run('ktc');
+  assert.equal(result.imported, 1);
+  assert.equal(result.failed, 1, 'a KTC mail without a TIV_ file is retried, not silently accepted');
+  const list = h.calls.find(c => c.url.includes('/messages?'));
+  assert.match(decodeURIComponent(list.url), /from:merchant_service@ktc\.co\.th has:attachment filename:pdf subject:"e-Tax Invoice"/);
+  const posts = h.calls.filter(c => c.url.includes('/api/inbox-imports/'));
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0].url.endsWith('/api/inbox-imports/ktc-etax'));
+  assert.equal(posts[0].options.payload.file.name, 'TIV_MDR_x2439_261212.pdf');
+  assert.equal(posts[0].options.payload.message_id, 'k1');
+});

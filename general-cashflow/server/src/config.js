@@ -64,6 +64,8 @@ export const config = {
   // Krungthai Business historical-statement ZIP exports can use a separate password.
   // Leave blank when the bank export is not encrypted.
   krungthaiBusinessZipPassword: process.env.CASHFLOW_KRUNGTHAI_ZIP_PASSWORD || '',
+  // KTC e-Tax Invoice PDFs open with the company's 13-digit tax ID. Railway secret only.
+  ktcEtaxPdfPassword: String(process.env.CASHFLOW_KTC_ETAX_PASSWORD || '').trim(),
   seed: {
     adminUsername,
     adminPassword: process.env.CASHFLOW_ADMIN_PASSWORD || (isProduction ? '' : 'admin12345'),

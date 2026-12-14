@@ -156,6 +156,28 @@ Generic incoming transfers are deliberately not auto-classified as KTC because c
 and KTC settlements can share an account. Set `CASHFLOW_KRUNGTHAI_ZIP_PASSWORD` in Railway only
 when the ZIP is password-protected.
 
+## KTC e-Tax Invoice Import
+
+KTC e-mails one ETDA e-Tax Invoice per day with KTC card sales (MDR fee) and one per month for the
+EDC machine rental. Each is a signed PDF/A-3, locked with the company's 13-digit tax ID, with the
+official XML embedded. `POST /api/inbox-imports/ktc-etax` (Gmail token) unlocks it with
+`CASHFLOW_KTC_ETAX_PASSWORD`, reads the amounts from the XML (never the PDF text) and refuses a
+document that is not from KTC (seller tax ID 0107545000110), not addressed to the company, not a
+T02–T04 invoice, or whose basis + VAT does not equal the total.
+
+- Stored as provider `KTC_ETAX`, one row per tax invoice number (`ktc-etax:<document id>`); the
+  signed original is kept as the import file.
+- An MDR invoice is matched by issue date to the `CREDIT_CARD_KTC` line of the branch whose KTC
+  receiving account ends in the `x####` digits of the file name. The unlocked PDF is attached to
+  that receipt and the receipt screen shows the invoice total next to the fee, marked ตรง/ต่าง.
+  It never changes cashier, bank, fee or net amounts; the Krungthai settlement still does that.
+- If the receipt does not exist yet the invoice stays `PENDING` and is linked by the next KTC
+  import (up to 120 days back). EDC invoices are recorded (`PROCESSED`) without a receipt.
+- Mail: KTC sends to the owner's personal Gmail. A Gmail filter there forwards
+  `from:merchant_service@ktc.co.th subject:"e-Tax Invoice"` to solao.acc, where
+  [`KtcEtaxGmailImport.gs`](./google-apps-script/KtcEtaxGmailImport.gs) runs the `ktc` source of
+  `CashflowMailRuntime.gs` hourly.
+
 ## ClickHouse Rules
 
 Expected sales use:

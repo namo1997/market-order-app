@@ -3301,7 +3301,15 @@ const ReconciliationMatrix = ({ user, lines, attachments = [], statementTransact
                       </>
                     )}
                   </div>
-                  <div className="matrix-expected matrix-fee"><strong>{Math.abs(feeBreakdown.fee) >= 0.01 ? signedDeduction(feeBreakdown.fee) : ''}</strong></div>
+                  <div className="matrix-expected matrix-fee">
+                    <strong>{Math.abs(feeBreakdown.fee) >= 0.01 ? signedDeduction(feeBreakdown.fee) : ''}</strong>
+                    {line.channel_code === 'CREDIT_CARD_KTC' && line.ktc_etax_invoice && (
+                      <small className={moneyValuesEqual(line.ktc_etax_invoice.grand_total, feeBreakdown.fee) ? 'amount-ok' : 'amount-bad'}
+                        title={`MDR ${money(line.ktc_etax_invoice.basis_amount)} + VAT ${money(line.ktc_etax_invoice.vat_amount)} · ${line.ktc_etax_invoice.document_id}`}>
+                        {`ใบกำกับภาษี ${money(line.ktc_etax_invoice.grand_total)}${moneyValuesEqual(line.ktc_etax_invoice.grand_total, feeBreakdown.fee) ? ' ตรง' : ' ต่าง'}`}
+                      </small>
+                    )}
+                  </div>
                   <div className={`matrix-money-input matrix-actual ${comparisonTone}`}>
                     {line.channel_code === 'QR_KPLUS' && secondaryIncome.length > 0 ? (
                       <span className="kplus-actual-split" aria-label="แยกยอด K SHOP จากอีเมลและเงินเข้า กสิกร">
@@ -4919,11 +4927,13 @@ const INBOX_PROVIDER_LABELS = {
   KRUNGTHAI_BUSINESS: 'Krungthai Business',
   SCB_BUSINESS_ANYWHERE: 'SCB Business Anywhere',
   GRAB_DAILY: 'Grab',
-  KPLUSSHOP: 'K SHOP'
+  KPLUSSHOP: 'K SHOP',
+  KTC_ETAX: 'ใบกำกับภาษี KTC'
 };
 
 const INBOX_STATUS_LABELS = {
   PENDING_REVIEW: 'รอตรวจ',
+  AUTO_LINKED: 'ผูกกับวันขายแล้ว',
   PROCESSED: 'นำเข้าแล้ว',
   FAILED: 'อ่านไม่สำเร็จ'
 };

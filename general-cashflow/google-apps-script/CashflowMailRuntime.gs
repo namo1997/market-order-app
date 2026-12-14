@@ -8,7 +8,9 @@ const CFMAIL_V3_ = Object.freeze({
     kplus: { sender: 'KPLUSSHOP@kasikornbank.com', query: '', endpoint: 'kplus-shop' },
     scb: { sender: 'contact_business@email.scb.co.th', query: 'has:attachment filename:zip', file: /^HISTSTMT.*\.zip$/i, endpoint: 'scb-business-anywhere' },
     krungsri: { sender: 'Krungsri.BizMungMee@krungsri.com', query: 'has:attachment', file: /\.zip$/i, endpoint: 'krungsri' },
-    krungthai: { sender: 'noreply@krungthai.com', query: 'has:attachment filename:zip', file: /\.zip$/i, endpoint: 'krungthai-business' }
+    krungthai: { sender: 'noreply@krungthai.com', query: 'has:attachment filename:zip', file: /\.zip$/i, endpoint: 'krungthai-business' },
+    // Arrives in the owner's personal Gmail; a Gmail filter there forwards it to solao.acc.
+    ktc: { sender: 'merchant_service@ktc.co.th', query: 'has:attachment filename:pdf subject:"e-Tax Invoice"', file: /^TIV_[A-Z]+_x\d{4}_\d{6}\.pdf$/i, endpoint: 'ktc-etax' }
   }
 });
 

@@ -12,6 +12,7 @@ import { hasPermission } from './domain/permissions.js';
 import { createDotHandler, DOT_PATH } from './dotReconciliation.js';
 import { buildInfo } from './buildInfo.js';
 import { createGrabInboxImportHandler, grabReportFinancialPayload } from './grabInboxRoute.js';
+import { createKtcEtaxInboxImportHandler } from './ktcEtaxInbox.js';
 import { recalculateStatementAmount } from './receiptStatementAmount.js';
 import crypto from 'crypto';
 import express from 'express';
@@ -1432,6 +1433,14 @@ const serializeReceipt = async (receiptId, connection = getPool()) => {
               ORDER BY bi.id DESC, bit.id DESC
               LIMIT 1
             ), rlr.expected_gross_amount) AS grab_cashier_reference_amount
+            ,(
+              SELECT bit.raw_payload
+              FROM bank_inbox_transactions bit
+              JOIN bank_inbox_imports bi ON bi.id = bit.inbox_import_id
+              WHERE bit.receipt_line_id = drl.id AND bi.provider = 'KTC_ETAX'
+              ORDER BY bi.id DESC, bit.id DESC
+              LIMIT 1
+            ) AS ktc_etax_payload
      FROM daily_receipt_lines drl
      JOIN payment_channels pc ON pc.id = drl.payment_channel_id
      LEFT JOIN receipt_line_reconciliations rlr ON rlr.receipt_line_id = drl.id
@@ -1576,6 +1585,14 @@ const serializeReceipt = async (receiptId, connection = getPool()) => {
         grabReportPayload = null;
       }
     }
+    let ktcEtaxPayload = line.ktc_etax_payload || null;
+    if (typeof ktcEtaxPayload === 'string') {
+      try {
+        ktcEtaxPayload = JSON.parse(ktcEtaxPayload);
+      } catch {
+        ktcEtaxPayload = null;
+      }
+    }
     const evidence = calculateStoredLineEvidence(line);
     return {
       ...line,
@@ -1584,6 +1601,14 @@ const serializeReceipt = async (receiptId, connection = getPool()) => {
       post_close_adjustment_amount: roundMoney(postCloseAdjustments.filter((note) => Number(note.receipt_line_id) === Number(line.id) && note.adjustment_type !== 'OTHER_INCOME').reduce((sum, note) => sum + Number(note.amount), 0)),
       post_close_other_income_amount: roundMoney(postCloseAdjustments.filter((note) => Number(note.receipt_line_id) === Number(line.id) && note.adjustment_type === 'OTHER_INCOME').reduce((sum, note) => sum + Number(note.amount), 0)),
       grab_report_payload: grabReportPayload,
+      ktc_etax_invoice: ktcEtaxPayload ? {
+        document_id: ktcEtaxPayload.document_id,
+        issue_date: ktcEtaxPayload.issue_date,
+        basis_amount: ktcEtaxPayload.basis_amount,
+        vat_amount: ktcEtaxPayload.vat_amount,
+        grand_total: ktcEtaxPayload.grand_total
+      } : null,
+      ktc_etax_payload: undefined,
       settlement_source: evidence.settlementSource,
       evidence_reference_gross_amount: evidence.referenceGross,
       evidence_reference_net_amount: evidence.referenceNet,
@@ -4852,6 +4877,9 @@ app.post('/api/inbox-imports/krungthai-business', requireGmailInboxToken, upload
 
 app.post('/api/inbox-imports/grab', requireGmailInboxToken, upload.single('file'),
   asyncHandler(createGrabInboxImportHandler({ getPool, logAudit })));
+
+app.post('/api/inbox-imports/ktc-etax', requireGmailInboxToken, upload.single('file'),
+  asyncHandler(createKtcEtaxInboxImportHandler({ getPool, logAudit, password: config.ktcEtaxPdfPassword, uploadRoot })));
 
 const KASIKORN_MONTHLY_BRANCHES = Object.freeze({
   KK: { accountNumber: '0308663108' },
