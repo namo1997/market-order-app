@@ -14,6 +14,7 @@ import { buildInfo } from './buildInfo.js';
 import { createGrabInboxImportHandler, grabReportFinancialPayload } from './grabInboxRoute.js';
 import { createKtcEtaxInboxImportHandler } from './ktcEtaxInbox.js';
 import { groupKrungthaiKtcSettlements } from './ktcSettlementGroups.js';
+import { createCashierDailySummaryHandler } from './cashierDailySummaryRoute.js';
 import { recalculateStatementAmount } from './receiptStatementAmount.js';
 import crypto from 'crypto';
 import express from 'express';
@@ -6765,6 +6766,7 @@ app.get('/api/reports/morning-brief/history', authenticate, requirePermission('i
 }));
 
 app.get('/api/reports/receipts-overview', authenticate, requirePermission('report:overview'), createOverviewHandler(getPool()));
+app.get('/api/reports/cashier-daily-summary', createCashierDailySummaryHandler({ pool: getPool(), token: config.cashierSummaryToken }));
 
 app.get('/api/monthly-sales-closes/preview', authenticate, requirePermission('report:overview'), asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');

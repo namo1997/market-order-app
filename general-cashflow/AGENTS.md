@@ -1,3 +1,9 @@
+# สรุปขาด/เกินแคชเชียร์ทาง LINE ของ iMac — 14 ธันวาคม 2026
+
+- Route `server/src/cashierDailySummaryRoute.js`, ข้อความ `server/src/domain/cashierDailySummary.js`, ตัวส่ง iMac `scripts/cashier-line-sender.mjs`, วิธีติดตั้ง `docs/cashier-line-imac.md`. Server ไม่ส่ง LINE เอง; iMac เป็นผู้พิมพ์ส่ง
+- เจ้าของเลือกไม่ใช้บอท LINE OA (โควตา) และใช้กลุ่มใหม่ ไม่ใช่กลุ่ม "บัญชี/การเงิน" ที่บอทผู้ช่วยอ่านบิลอยู่. ห้ามส่งทดสอบเข้ากลุ่มจริงโดยไม่ได้รับอนุญาต
+- ยอดรวมเทียบ POS ใช้ cashier_variance_latest ของหน้าภาพรวม (ไม่รวมช่อง อื่นๆ) แต่ข้อความแสดงช่อง อื่นๆ แยกให้แคชเชียร์เห็น
+
 # KTC e-Tax Invoice import — 14 ธันวาคม 2026
 
 - Route `server/src/ktcEtaxInbox.js`, parser `server/src/domain/ktcEtax.js`, tests `server/test/ktcEtax.test.js`. ใบกำกับภาษี KTC เป็นหลักฐานค่าธรรมเนียมเท่านั้น ห้ามใช้แก้ยอดเงิน/fee/net หรือสถานะจับคู่; Krungthai settlement ยังเป็นตัวกำหนดเงิน

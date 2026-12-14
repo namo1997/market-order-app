@@ -66,6 +66,8 @@ export const config = {
   krungthaiBusinessZipPassword: process.env.CASHFLOW_KRUNGTHAI_ZIP_PASSWORD || '',
   // KTC e-Tax Invoice PDFs open with the company's 13-digit tax ID. Railway secret only.
   ktcEtaxPdfPassword: String(process.env.CASHFLOW_KTC_ETAX_PASSWORD || '').trim(),
+  // Read-only token for the iMac that types the 10:30 cashier note into each branch's LINE group.
+  cashierSummaryToken: String(process.env.CASHFLOW_CASHIER_SUMMARY_TOKEN || '').trim(),
   seed: {
     adminUsername,
     adminPassword: process.env.CASHFLOW_ADMIN_PASSWORD || (isProduction ? '' : 'admin12345'),
