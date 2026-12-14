@@ -2,7 +2,7 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
-## 2026-12-14 — วางบิลเจ้าหนี้: ช่องทาง LINE OA (อีก 1 ช่องทาง) + เลขที่บิลตัวเลขล้วนไม่หาย — สถานะ: **ยังไม่ขึ้น Production (ทดสอบบนเครื่องด้วย LINE จำลอง; ต้องตั้งตัวแปร + ย้าย webhook ของ OA ตอนปล่อย)**
+## 2026-12-14 — วางบิลเจ้าหนี้: ช่องทาง LINE OA (อีก 1 ช่องทาง) + เลขที่บิลตัวเลขล้วนไม่หาย — สถานะ: **Production 14 ธ.ค. 2569 17:43 (deployment `891ed97d-2c50-4625-8094-b03dd90b1cb4` จาก 98726add แล้ว redeploy ภาพเดิม `b42a5090-2ac7-448a-bbc6-31f37f338a79` หลังแก้ secret; hash server/src+client/src 541 ไฟล์ตรง `70efd2e9ef106804`; สำรอง `backups/pre-release-market-20261214T1029Z` 643 MB 148 ตาราง; ตั้ง PAYABLES_LINE_* แบบ --skip-deploys; ย้าย webhook OA @874dlayx จาก Apps Script มาที่ `/api/payables/line/webhook` (ค่าเดิมจดไว้ `reports/payables-line-oa-20261214/webhook-before.json`) LINE ทดสอบ webhook 200; กุญแจ market-order/production)**
 
 - เจ้าของ: "หาช่องไลน์ที่ว่างสำหรับส่งรูปบิลเข้า line oa เพื่อทำเป็นระบบเลย" · "เป็นระบบที่ควบคู่กันไปกับที่เรามี หรือก็คืออีก 1 ช่องทาง"
   - สำรวจ OA ที่ผูกระบบบน Railway 5 บัญชี: ผู้ช่วยอ่านบิล (line-bill-capture), สรุปให้ (เก็บข้อความกลุ่มรับวัตถุดิบ/สั่งของตลาด), อ่านบิลสำหรับรับของ (line-receiving-archive), เงินเดือนโซลาว (HRMS) ใช้งานอยู่; "ตอบได้แหละ" @874dlayx ไม่มีข้อความออก 120 วัน webhook ชี้ Apps Script เก่า → เจ้าของเลือกใช้ตัวนี้
@@ -14,6 +14,7 @@
 - ร้าน: คำสั่งให้ AI อ่านชื่อร้านจากหัวบิล → จับคู่ 1) บิลที่คนเคยบันทึกด้วยชื่อที่อ่านได้เดียวกัน (ระบบจำ) 2) ชื่อในทะเบียน (ตัดคำนิติบุคคล/วงเล็บ/ท่อนหลัง |) เจอหลายร้านเท่ากัน = ไม่เดา → เตือน NO_SHOP ไม่บันทึกเอง ช่อง "ร้าน · ส่งทาง LINE" ในฟอร์มตรวจให้เลือกร้าน (ไม่เปิดกล้อง) บันทึกไม่ได้จนกว่ามีร้าน; การ์ดหน้าแรกต่อท้าย "· LINE"
 - **เลขที่บิลตัวเลขล้วนหาย (พบตอนลองบิลจำลอง):** ตัวกรองกลาง `receiptText(..., { reference: true })` ตัดตัวเลข ≥ 7 หลักทิ้งเพราะกันเบอร์โทร/เลขบัญชี → "06052210" กลายเป็น NO_REF — บิลจริงแพปลาภูเก็ต 2 ใบเมื่อเช้าน่าจะหายเพราะตรงนี้ ไม่ใช่เพราะ AI (คำสั่ง `PAYABLE_REF_HINT` ที่ปล่อย aee7061c ยังคงไว้) → วางบิลเก็บเลขที่จากผลอ่านเดิมด้วย `payableRef` ยกเว้นรูปแบบเบอร์โทรไทย (0+8–9 หลัก, 66…) และ 13 หลัก; หน้ารับสินค้ายังใช้ตัวกรองเดิม (ยังไม่แก้)
 - ตัวแปรใหม่ (market-order-app): `PAYABLES_LINE_CHANNEL_SECRET`, `PAYABLES_LINE_CHANNEL_ACCESS_TOKEN` (ของ OA ตอบได้แหละ); ใช้ `LINE_LOGIN_*`/`LINE_STATE_SECRET` เดิม
+  - ตอนปล่อย: secret ที่เก็บใน carefree-purpose/web มีตัว "Y" เกินหน้า 1 ตัว (33 ตัว) → LINE ทดสอบ webhook ได้ 401; ตรวจกับ LINE (ขอ stateless token ด้วย channel 1657766507) ว่าแบบ 32 hex ถูก แล้วตั้งใหม่ + redeploy ภาพเดิม → 200 (Apps Script เดิมไม่ได้ตรวจลายเซ็นจึงไม่มีใครเห็น)
 - ตรวจ: fastcheck 2 รอบ; ทั้งสายบนเครื่อง (ฐาน SSD + LINE จำลองใน `tmp/payables-phone-20261211/sim`): คนแปลกหน้าได้ปุ่มยืนยัน, ปุ่มไป LINE Login ทันที, บัญชีนอกรายชื่อถูกปฏิเสธ, เบราว์เซอร์อื่นใช้ state ไม่ได้, account link, รูปเดี่ยว/ชุด 3 รูป, ส่งซ้ำ, ร้านจับคู่ได้บันทึกเอง, บิลซ้ำ/ยอดไม่ตรงค้างตรวจ, ร้านไม่รู้จักเลือกเองแล้วบันทึก, ระบบจำร้าน; ภาพ 390px สว่าง/มืด ไม่มีเลื่อนแนวนอน
 - ไฟล์: `server/src/services/payables-line.js` (ใหม่), `server/src/models/{payables.model.js,payables-logic.js}`, `server/src/routes/{payables.routes.js,auth.routes.js}`, `client/src/pages/payables/{PayablesLineLink.jsx (ใหม่),Payables.jsx,payables-logic.js,payables.css}`, `client/src/api/payables.js`, `client/src/App.jsx`, tests
 
