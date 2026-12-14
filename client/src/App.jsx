@@ -245,7 +245,7 @@ const App = () => {
         <Route path="/receiving" element={<ProtectedRoute><ReceivingWeb /></ProtectedRoute>} />
         {/* วางบิลเจ้าหนี้: เข้าด้วย PIN บัญชีในหน้าเอง ไม่ใช้ login ระบบสั่งของ */}
         <Route path="/payables" element={<Payables />} />
-        {/* ผูกแชท LINE OA วางบิล (14 ธ.ค. 69): เปิดจากปุ่มในแชท ใส่ PIN บัญชีแล้วไป LINE Login */}
+        {/* ผูกแชท LINE OA วางบิล (14 ธ.ค. 69): ปุ่มในแชทไป LINE Login เลย หน้านี้บอกเหตุเมื่อยืนยันไม่สำเร็จ */}
         <Route path="/payables/line-link" element={<PayablesLineLink />} />
 
         <Route path="/admin/receiving/suppliers" element={<ProtectedRoute requireReceivingLedger><AdminReceivingSuppliers /></ProtectedRoute>} />

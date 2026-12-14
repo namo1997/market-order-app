@@ -1,6 +1,7 @@
 // ช่องทาง LINE OA ของวางบิลเจ้าหนี้ (เจ้าของ 14 ธ.ค. 69: "หาช่องไลน์ที่ว่างสำหรับส่งรูปบิลเข้า line oa" · "อีก 1 ช่องทาง" คู่กับหน้าวางบิล)
 // เจ้าของเลือก: OA "ตอบได้แหละ" (@874dlayx ว่างอยู่) · แชทตรง ยืนยันตัวด้วย LINE Login เดียวกับ HRMS · AI อ่านชื่อร้านเอง · 1 รูป = 1 บิล
-// ผูกครั้งเดียว: แชทครั้งแรก → ปุ่มยืนยันตัวตน → หน้า /payables/line-link ใส่ PIN บัญชี → LINE Login → account link ของ LINE → ส่งรูปได้เลย
+// ผูกครั้งเดียว (เจ้าของ 14 ธ.ค. 69 "ไม่ต้องใส่ pin เอาเป็นผมแค่คนเดียวก่อน"): แชทครั้งแรก → ปุ่มยืนยันตัวตน → LINE Login → account link ของ LINE → ส่งรูปได้เลย
+// สิทธิ์ = userId ของ LINE Login ที่อยู่ในรายชื่อ: PAYABLES_LINE_ALLOWED_LOGIN_IDS (คั่นด้วย comma) ไม่ตั้ง = ใช้ SUPER_ADMIN_LINE_USER_IDS (ตอนนี้ = เจ้าของคนเดียว)
 // ตอบกลับด้วย reply เท่านั้น (ฟรี ไม่กินโควตา push)
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
@@ -20,9 +21,10 @@ export const lineConfig = (env = process.env) => {
     secret: value('PAYABLES_LINE_CHANNEL_SECRET'), token: value('PAYABLES_LINE_CHANNEL_ACCESS_TOKEN'),
     loginId: value('LINE_LOGIN_CHANNEL_ID'), loginSecret: value('LINE_LOGIN_CHANNEL_SECRET'), redirectUri, origin,
     stateSecret: value('LINE_STATE_SECRET') || value('JWT_SECRET'),
+    allowedLoginIds: (value('PAYABLES_LINE_ALLOWED_LOGIN_IDS') || value('SUPER_ADMIN_LINE_USER_IDS')).split(',').map(id => id.trim()).filter(Boolean),
   };
   config.enabled = Boolean(config.secret && config.token);
-  config.linkEnabled = Boolean(config.enabled && config.loginId && config.loginSecret && origin && config.stateSecret);
+  config.linkEnabled = Boolean(config.enabled && config.loginId && config.loginSecret && origin && config.stateSecret && config.allowedLoginIds.length);
   return config;
 };
 
@@ -73,7 +75,8 @@ export const LINE_TEXT = Object.freeze({
   retry: 'รับรูปไม่สำเร็จ ส่งใหม่อีกครั้ง',
 });
 const text = value => ({ type: 'text', text: value });
-export const linkPageUrl = (config, linkToken) => `${config.origin}/payables/line-link?${new URLSearchParams({ t: linkToken })}`;
+// ปุ่มในแชทเปิด GET /api/payables/line/link → ไป LINE Login ทันที (ไม่มีหน้าให้กรอก)
+export const linkPageUrl = (config, linkToken) => `${config.origin}/api/payables/line/link?${new URLSearchParams({ t: linkToken })}`;
 async function linkPrompt(api, config, userId) {
   if (!config.linkEnabled) return text(LINE_TEXT.notReady);
   const url = linkPageUrl(config, await api.linkToken(userId));
@@ -91,7 +94,9 @@ async function handleEvent(db, event, { api, config, now }) {
     return 'link-failed';
   }
   if (event.type !== 'message' && event.type !== 'follow') return 'ignored';
-  const sender = await model.lineSender(db, userId);
+  // ผูกแล้วแต่ถูกเอาออกจากรายชื่อ = ส่งไม่ได้ (ต้องยืนยันใหม่และต้องอยู่ในรายชื่อ)
+  const linked = await model.lineSender(db, userId);
+  const sender = linked && config.allowedLoginIds?.includes(linked.login_user_id) ? linked : null;
   if (!sender) { await api.reply(event.replyToken, [await linkPrompt(api, config, userId)]); return 'need-link'; }
   const message = event.message || {};
   if (event.type === 'follow' || message.type !== 'image' || (message.contentProvider && message.contentProvider.type !== 'line')) {
@@ -148,6 +153,16 @@ export function linkStart(config, linkToken) {
   const params = new URLSearchParams({ response_type: 'code', client_id: config.loginId, redirect_uri: config.redirectUri, state, scope: 'profile openid' });
   return { nonce, url: `https://access.line.me/oauth2/v2.1/authorize?${params}` };
 }
+const linkError = message => `/payables/line-link?${new URLSearchParams({ error: message })}`;
+export function lineLinkStart(req, res, { config = lineConfig() } = {}) {
+  res.set('Cache-Control', 'private, no-store');
+  if (!config.linkEnabled) return res.redirect(linkError(LINE_TEXT.notReady));
+  const linkToken = String(req.query?.t ?? '').trim();
+  if (!/^[A-Za-z0-9_-]{10,100}$/.test(linkToken)) return res.redirect(linkError('ลิงก์ไม่ถูกต้อง กดปุ่มยืนยันในแชท LINE ใหม่'));
+  const { nonce, url } = linkStart(config, linkToken);
+  res.setHeader('Set-Cookie', linkNonceCookie(nonce, 600));
+  return res.redirect(url);
+}
 export const linkNonceCookie = (value, maxAgeSeconds, env = process.env) =>
   `${LINE_NONCE_COOKIE}=${encodeURIComponent(value)}; Path=/api/auth/line; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${env.NODE_ENV === 'production' ? '; Secure' : ''}`;
 
@@ -159,7 +174,7 @@ export const payablesLineCallbackGate = (req, res, next) => {
   return payablesLineCallback(req, res);
 };
 export async function payablesLineCallback(req, res, { db = pool, config = lineConfig(), fetchImpl = fetch } = {}) {
-  const back = message => res.redirect(`/payables/line-link?${new URLSearchParams({ error: message })}`);
+  const back = message => res.redirect(linkError(message));
   if (!config.linkEnabled) return back(LINE_TEXT.notReady);
   if (req.query.error) return back('ยกเลิกการยืนยันด้วย LINE');
   let payload;
@@ -169,6 +184,10 @@ export async function payablesLineCallback(req, res, { db = pool, config = lineC
   }
   try {
     const profile = await exchangeLineCodeForProfile(req.query.code, { channelId: config.loginId, channelSecret: config.loginSecret, redirectUri: config.redirectUri }, fetchImpl);
+    if (!config.allowedLoginIds.includes(profile.userId)) {
+      console.warn('[payables LINE] ปฏิเสธบัญชี LINE ที่ไม่อยู่ในรายชื่อ');
+      return back('บัญชี LINE นี้ยังไม่มีสิทธิ์ส่งบิล');
+    }
     await model.ensurePayablesTables(db);
     const nonce = await model.createLineLinkNonce(db, { loginUserId: profile.userId, displayName: profile.displayName });
     return res.redirect(`https://access.line.me/dialog/bot/accountLink?${new URLSearchParams({ linkToken: payload.lt, nonce })}`);

@@ -6,7 +6,7 @@ import { expressRequest } from './helpers/express-request.mjs';
 import { autoSaveAllowed, editsFromBody, matchShop, payableWarnings, shopKey } from '../src/models/payables-logic.js';
 import * as model from '../src/models/payables.model.js';
 import { LINE_TEXT, handleLineEvents, isPayablesLineState, lineConfig, lineWebhook, linkStart, payablesLineCallback, payablesLineCallbackGate, verifySignature } from '../src/services/payables-line.js';
-import payablesRoutes, { resetPinAttemptsForTests } from '../src/routes/payables.routes.js';
+import payablesRoutes from '../src/routes/payables.routes.js';
 
 // เจ้าของ 14 ธ.ค. 69: "หาช่องไลน์ที่ว่างสำหรับส่งรูปบิลเข้า line oa เพื่อทำเป็นระบบเลย" · "เป็นระบบที่ควบคู่กันไปกับที่เรามี (อีก 1 ช่องทาง)"
 // เลือกแล้ว: OA "ตอบได้แหละ" · แชทตรง ยืนยันตัวด้วย LINE Login เดียวกับ HRMS · AI อ่านชื่อร้านเอง · 1 รูป = 1 บิล
@@ -94,30 +94,34 @@ function fakeDb() {
   } };
   return db;
 }
-const CONFIG = { enabled: true, linkEnabled: true, origin: 'https://market.example', secret: 's', token: 't' };
+const CONFIG = { enabled: true, linkEnabled: true, origin: 'https://market.example', secret: 's', token: 't', allowedLoginIds: ['Ulogin-owner', 'Ulogin'] };
 function fakeApi({ image = { buffer: Buffer.from('jpeg-bytes'), mime: 'image/jpeg' } } = {}) {
   const replies = [];
   return { replies, async reply(token, messages) { replies.push({ token, messages }); }, async linkToken(userId) { return `LT${userId}xxxxxxxx`; }, async content() { if (image instanceof Error) throw image; return image; } };
 }
 const message = (id, extra = {}, userId = 'Uaccount') => ({ type: 'message', replyToken: `r${id}`, source: { type: 'user', userId }, message: { id: String(id), type: 'image', contentProvider: { type: 'line' }, ...extra } });
 
-test('LINE OA: a stranger gets the one-time "verify" button; the link with PIN-verified LINE Login lets them send', async () => {
+test('LINE OA: a stranger gets the one-time "verify" button; a linked LINE Login on the list can send, off the list cannot', async () => {
   const db = fakeDb(); const api = fakeApi();
   assert.deepEqual(await handleLineEvents(db, [message(100)], { api, config: CONFIG, now: NOW }), ['need-link']);
   const button = api.replies[0].messages[0];
-  assert.equal(button.type, 'template'); assert.equal(button.template.actions[0].uri, 'https://market.example/payables/line-link?t=LTUaccountxxxxxxxx');
+  assert.equal(button.type, 'template'); assert.equal(button.template.actions[0].uri, 'https://market.example/api/payables/line/link?t=LTUaccountxxxxxxxx');
   assert.equal(db.bills.size, 0, 'nothing saved before linking');
 
-  const nonce = await model.createLineLinkNonce(db, { loginUserId: 'Ulogin-hrms', displayName: 'นุ่น บัญชี' });
+  const nonce = await model.createLineLinkNonce(db, { loginUserId: 'Ulogin-owner', displayName: 'Namo' });
   assert.match(nonce, /^[A-Za-z0-9_-]{43}$/);
   const link = nonce => ({ type: 'accountLink', replyToken: 'rl', source: { type: 'user', userId: 'Uaccount' }, link: { result: 'ok', nonce } });
   assert.deepEqual(await handleLineEvents(db, [link('made-up-nonce-0000000000')], { api, config: CONFIG, now: NOW }), ['link-failed']);
   assert.deepEqual(await handleLineEvents(db, [link(nonce)], { api, config: CONFIG, now: NOW }), ['linked']);
   assert.equal(api.replies.at(-1).messages[0].text, LINE_TEXT.linked);
-  assert.equal(db.users.get('Uaccount').login_user_id, 'Ulogin-hrms');
+  assert.equal(db.users.get('Uaccount').login_user_id, 'Ulogin-owner');
   assert.deepEqual(await handleLineEvents(db, [link(nonce)], { api, config: CONFIG, now: NOW }), ['link-failed'], 'a nonce works once');
-  const off = await handleLineEvents(db, [message(101, {}, 'Uother')], { api: fakeApi(), config: { ...CONFIG, linkEnabled: false }, now: NOW });
-  assert.deepEqual(off, ['need-link']);
+  assert.deepEqual(await handleLineEvents(db, [message(102)], { api, config: CONFIG, now: NOW }), ['bill']);
+  // เอาออกจากรายชื่อแล้ว = ส่งไม่ได้แม้เคยผูกไว้
+  assert.deepEqual(await handleLineEvents(db, [message(103)], { api, config: { ...CONFIG, allowedLoginIds: ['Ulogin'] }, now: NOW }), ['need-link']);
+  const off = fakeApi();
+  assert.deepEqual(await handleLineEvents(db, [message(101, {}, 'Uother')], { api: off, config: { ...CONFIG, linkEnabled: false }, now: NOW }), ['need-link']);
+  assert.equal(off.replies[0].messages[0].text, LINE_TEXT.notReady);
 });
 
 test('LINE OA: every photo = one bill with no shop yet, queued for the iMac reader; sets answer once; repeats and groups ignored', async () => {
@@ -182,42 +186,48 @@ test('LINE webhook route: signed by the channel secret only; unset = 503; answer
   const off = express(); off.use('/hook', express.raw({ type: '*/*' }), lineWebhook({ getConfig: () => ({ enabled: false }) }));
   assert.equal((await expressRequest(off, '/hook', { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status, 503);
   assert.equal(lineConfig({}).enabled, false);
-  assert.equal(lineConfig({ PAYABLES_LINE_CHANNEL_SECRET: 'a', PAYABLES_LINE_CHANNEL_ACCESS_TOKEN: 'b', LINE_LOGIN_CHANNEL_ID: '1', LINE_LOGIN_CHANNEL_SECRET: 'c',
-    LINE_LOGIN_REDIRECT_URI: 'https://m.example/api/auth/line/callback', JWT_SECRET: 'j' }).linkEnabled, true, 'reuses the LINE Login of HRMS / Super Admin');
+  const login = { PAYABLES_LINE_CHANNEL_SECRET: 'a', PAYABLES_LINE_CHANNEL_ACCESS_TOKEN: 'b', LINE_LOGIN_CHANNEL_ID: '1', LINE_LOGIN_CHANNEL_SECRET: 'c',
+    LINE_LOGIN_REDIRECT_URI: 'https://m.example/api/auth/line/callback', JWT_SECRET: 'j' };
+  assert.equal(lineConfig(login).linkEnabled, false, 'nobody on the list = nobody can link');
+  assert.deepEqual(lineConfig({ ...login, SUPER_ADMIN_LINE_USER_IDS: 'Uowner' }).allowedLoginIds, ['Uowner'], 'the owner (Super Admin LINE) by default');
+  assert.equal(lineConfig({ ...login, SUPER_ADMIN_LINE_USER_IDS: 'Uowner' }).linkEnabled, true, 'reuses the LINE Login of HRMS / Super Admin');
+  assert.deepEqual(lineConfig({ ...login, SUPER_ADMIN_LINE_USER_IDS: 'Uowner', PAYABLES_LINE_ALLOWED_LOGIN_IDS: 'U1, U2' }).allowedLoginIds, ['U1', 'U2'], 'more people later by variable');
 });
 
-test('LINE link: PIN first (shared lockout); then LINE Login state tied to this browser; the callback hands LINE the account-link nonce', async () => {
+// เจ้าของ 14 ธ.ค. 69: "ยืนยันตัวครั้งแรกครั้งเดียว ไม่ต้องใส่ pin เอาเป็นผมแค่คนเดียวก่อนครับ"
+test('LINE link: the chat button goes straight to LINE Login (no PIN); only listed LINE accounts get the account-link nonce', async () => {
   const env = { PAYABLES_LINE_CHANNEL_SECRET: 'a', PAYABLES_LINE_CHANNEL_ACCESS_TOKEN: 'b', LINE_LOGIN_CHANNEL_ID: '2003', LINE_LOGIN_CHANNEL_SECRET: 'c',
-    LINE_LOGIN_REDIRECT_URI: 'https://m.example/api/auth/line/callback', JWT_SECRET: 'test-secret' };
-  const saved = { ...process.env }; Object.assign(process.env, env, { NODE_ENV: 'test' }); delete process.env.PAYABLES_PIN; delete process.env.LINE_STATE_SECRET;
+    LINE_LOGIN_REDIRECT_URI: 'https://m.example/api/auth/line/callback', JWT_SECRET: 'test-secret', SUPER_ADMIN_LINE_USER_IDS: 'Uowner' };
+  const saved = { ...process.env }; Object.assign(process.env, env, { NODE_ENV: 'test' }); delete process.env.LINE_STATE_SECRET; delete process.env.PAYABLES_LINE_ALLOWED_LOGIN_IDS;
   try {
-    resetPinAttemptsForTests();
     const app = express(); app.use('/api/payables', payablesRoutes);
-    const post = body => expressRequest(app, '/api/payables/line/link/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    assert.equal((await post({ t: 'short', pin: '1997' })).status, 400);
-    assert.equal((await post({ t: 'LinkToken123456', pin: '0000' })).status, 401);
-    const ok = await post({ t: 'LinkToken123456', pin: '1997' });
-    assert.equal(ok.status, 200);
-    const { url } = (await ok.json()).data;
-    const authorize = new URL(url);
-    assert.equal(authorize.origin, 'https://access.line.me'); assert.equal(authorize.searchParams.get('client_id'), '2003');
+    const open = t => expressRequest(app, `/api/payables/line/link?t=${encodeURIComponent(t)}`);
+    const bad = await open('short');
+    assert.equal(bad.status, 302); assert.match(bad.headers.get('location'), /^\/payables\/line-link\?error=/);
+    const ok = await open('LinkToken123456');
+    assert.equal(ok.status, 302);
+    const authorize = new URL(ok.headers.get('location'));
+    assert.equal(`${authorize.origin}${authorize.pathname}`, 'https://access.line.me/oauth2/v2.1/authorize'); assert.equal(authorize.searchParams.get('client_id'), '2003');
     assert.equal(authorize.searchParams.get('redirect_uri'), env.LINE_LOGIN_REDIRECT_URI);
     const state = authorize.searchParams.get('state'); assert.equal(isPayablesLineState(state), true);
     const cookie = ok.headers.get('set-cookie'); assert.match(cookie, /market_line_nonce=[a-f0-9]{32}; Path=\/api\/auth\/line; HttpOnly/);
 
     const db = fakeDb();
-    const redirect = async (query, cookieHeader) => { let to = ''; await payablesLineCallback({ query, headers: { cookie: cookieHeader } }, { redirect: value => { to = value; } }, {
-      db, config: lineConfig(), fetchImpl: async target => new Response(JSON.stringify(String(target).includes('token') ? { access_token: 'x' } : { userId: 'Ulogin', displayName: 'นุ่น' })) }); return to; };
+    const redirect = async (query, cookieHeader, userId = 'Uowner') => { let to = ''; await payablesLineCallback({ query, headers: { cookie: cookieHeader } }, { redirect: value => { to = value; } }, {
+      db, config: lineConfig(), fetchImpl: async target => new Response(JSON.stringify(String(target).includes('token') ? { access_token: 'x' } : { userId, displayName: 'Namo' })) }); return to; };
     const nonceCookie = cookie.split(';')[0];
     assert.match(await redirect({ state, code: 'c' }, 'market_line_nonce=other00000000000000000000000000'), /^\/payables\/line-link\?error=/, 'another browser');
+    const stranger = await redirect({ state, code: 'c' }, nonceCookie, 'Ustranger');
+    assert.equal(new URL(stranger, 'https://m.example').searchParams.get('error'), 'บัญชี LINE นี้ยังไม่มีสิทธิ์ส่งบิล'); assert.equal(db.links.size, 0);
     const done = new URL(await redirect({ state, code: 'c' }, nonceCookie));
     assert.equal(`${done.origin}${done.pathname}`, 'https://access.line.me/dialog/bot/accountLink');
     assert.equal(done.searchParams.get('linkToken'), 'LinkToken123456');
-    const linkNonce = done.searchParams.get('nonce'); assert.equal(db.links.get(linkNonce).login_user_id, 'Ulogin');
+    const linkNonce = done.searchParams.get('nonce'); assert.equal(db.links.get(linkNonce).login_user_id, 'Uowner');
     const other = new URL(linkStart(lineConfig(), 'x'.repeat(12)).url).searchParams.get('state'); assert.equal(isPayablesLineState(other), true);
     let passed = false; payablesLineCallbackGate({ query: { state: 'not-a-jwt' } }, {}, () => { passed = true; }); assert.equal(passed, true, 'Super Admin login untouched');
     assert.equal(isPayablesLineState('not-a-jwt'), false);
-  } finally { process.env = saved; resetPinAttemptsForTests(); }
+    assert.equal((await expressRequest(app, '/api/payables/line/link/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401, 'no PIN route any more');
+  } finally { process.env = saved; }
 });
 
 // ลองบิลจำลอง 14 ธ.ค. 69: "06052210" (ใบเสร็จ POS แพปลาภูเก็ต) ถูกตัวกรองกลางตัดเป็นเบอร์โทร → ไม่พบเลขที่บิล

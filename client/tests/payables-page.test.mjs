@@ -198,16 +198,17 @@ test('payables LINE channel: bills with no shop cannot save until a shop is pick
   assert.equal('supplier_key' in formBody({ ...form, supplier_key: 'none' }, 'draft'), false);
 });
 
-test('payables LINE channel: the review form picks a shop without the camera; cards say LINE; the link page asks the PIN then goes to LINE', async () => {
+test('payables LINE channel: the review form picks a shop without the camera; cards say LINE; the link page only explains a failed link', async () => {
   const page = await read('../src/pages/payables/Payables.jsx');
   assert.match(page, /bill\.source === 'line' && <button type="button" className="pb-field pb-shop-pick"/);
   assert.match(page, /onClick=\{\(\) => setShowShops\('set'\)\}/);
   assert.match(page, /showShops === 'set' \? setShop : pickShop/, 'picking a shop for a LINE bill does not open the camera');
   assert.match(page, /row\.source === 'line' \? ' · LINE' : ''/);
   assert.match(page, /warning\.code !== 'NO_SHOP' \|\| form\.supplier_key === PENDING_SHOP_KEY/, 'the no-shop warning goes once a shop is picked');
+  // เจ้าของ 14 ธ.ค. 69 "ไม่ต้องใส่ pin เอาเป็นผมแค่คนเดียวก่อน": ไม่มีช่อง PIN หน้านี้บอกเหตุเมื่อยืนยันไม่สำเร็จเท่านั้น
   const link = await read('../src/pages/payables/PayablesLineLink.jsx');
-  assert.match(link, /payablesAPI\.lineLinkStart\(linkToken, pin\.trim\(\)\)/); assert.match(link, /window\.location\.assign/);
-  assert.match(link, /type="password" inputMode="numeric"/);
+  assert.doesNotMatch(link, /PIN|password|lineLinkStart/); assert.match(link, /get\('error'\)/);
+  assert.doesNotMatch(await read('../src/api/payables.js'), /lineLinkStart/);
   const app = await read('../src/App.jsx');
   assert.match(app, /<Route path="\/payables\/line-link" element=\{<PayablesLineLink \/>\} \/>/);
   const css = await read('../src/pages/payables/payables.css');
