@@ -132,7 +132,10 @@ test('one read per day serves every branch, one at a time, retrying when Cash Fl
   assert.equal(kk.days[0].channels, undefined); // compact for confirmed small days
   assert.equal(sk.status, 'PARTIAL');
   assert.equal(sk.summary.days_waiting_money_evidence, 3);
-  assert.equal(sk.days[0].channels.length, 8);
+  assert.equal(sk.days[0].channels, undefined);
+  assert.equal(sk.days[0].pending_channels[0].channel_code, 'CASH');
+  const full = await createService(config, config.clients[0], {readCashflow: async (_c, day) => ({source: 'GENERAL_CASHFLOW', day, rows: [{...structuredClone(confirmedRow), business_date: day}], pagination: {complete: true, next_cursor: null}})}).cashVariance({branches: ['KK'], from: '2026-11-01', to: '2026-11-01', include_channels: true});
+  assert.equal(full.branches[0].days[0].channels.length, 8);
   void slept;
 });
 

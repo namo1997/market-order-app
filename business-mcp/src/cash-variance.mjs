@@ -123,8 +123,8 @@ export function createCashVariance(config, client, readers, scopedRange, scoped,
     const results = branches.map(branch => {
       const days = perBranch.get(branch.code);
       const summary = summarize(days);
-      // Keep the answer small: channel detail only where a person has to look (not confirmed, or over 100 THB).
-      const compact = days.map(d => input.include_channels === true || d.status !== 'CONFIRMED_BY_MONEY' || d.exceeds_100_thb ? d : {...d, channels: undefined});
+      // Keep the answer small: full channel detail only for days over 100 THB (pending_channels already says what is missing).
+      const compact = days.map(d => input.include_channels === true || d.exceeds_100_thb ? d : {...d, channels: undefined});
       return {branch: branch.code, status: summary.days_confirmed_by_money === days.length ? 'OK' : 'PARTIAL', summary, days: compact};
     });
     return {
