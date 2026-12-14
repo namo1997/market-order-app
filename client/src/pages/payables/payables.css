@@ -129,3 +129,11 @@
 
 /* คีย์บอร์ดมือถือ: แถบล่างลอยเหนือคีย์บอร์ด (--pb-keyboard วัดจาก visualViewport ใน Payables.jsx) */
 .solao.pb-app .sg-bar:not(.sg-bar-inline) { bottom: calc(var(--sg-space-3) + var(--sg-safe-bottom) + var(--pb-keyboard, 0px)); }
+
+/* บิลจาก LINE OA (14 ธ.ค. 69): ช่องร้านแตะเพื่อเลือก/เปลี่ยน; ยังไม่รู้ร้าน = เน้นให้เห็น */
+.solao .pb-shop-pick { width: 100%; min-height: var(--sg-touch); padding: var(--sg-space-3) var(--sg-space-4); border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-md, 14px);
+  background: var(--sg-surface); color: var(--sg-text); text-align: left; font: inherit; cursor: pointer; gap: var(--sg-space-1); }
+.solao .pb-shop-pick strong { font-size: var(--sg-type-title); }
+.solao .pb-shop-pick[data-empty] { border-color: var(--sg-warning, #b45309); border-width: 2px; }
+.solao .pb-shop-pick[data-empty] strong { color: var(--sg-warning, #b45309); }
+.solao .pb-shop-pick:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: 2px; }

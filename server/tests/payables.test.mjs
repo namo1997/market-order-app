@@ -52,9 +52,11 @@ test('payables read: keeps bill numbers, falls back to rows for the total, warns
 test('payables edits: only known fields; the date must be real and in range; money non-negative', () => {
   assert.deepEqual(editsFromBody({ doc_ref: ' 77 ', total: 1000, status: 'saved', doc_date: '2026-12-01' }, { today: TODAY }),
     { doc_ref: '77', total: 1000, status: 'saved', doc_date: '2026-12-01' });
-  for (const bad of [{ total: -1 }, { total: 'abc' }, { doc_date: '' }, { doc_date: '2026-12-12' }, { status: 'void' }, { supplier_key: 'sm:1' }, { period: '2026-11' }, null, []]) {
+  for (const bad of [{ total: -1 }, { total: 'abc' }, { doc_date: '' }, { doc_date: '2026-12-12' }, { status: 'void' }, { supplier_name: 'ร้านอื่น' }, { supplier_key: 'none' }, { period: '2026-11' }, null, []]) {
     assert.throws(() => editsFromBody(bad, { today: TODAY }), error => error.code === 'VALIDATION_FAILED', JSON.stringify(bad));
   }
+  // เลือกร้านให้บิลที่ส่งทาง LINE (14 ธ.ค. 69): รหัสร้านในทะเบียนเท่านั้น ชื่อร้านมาจากทะเบียน ไม่รับจากหน้าเว็บ
+  assert.deepEqual(editsFromBody({ supplier_key: 'sm:1' }), { supplier_key: 'sm:1' });
 });
 
 test('payables month: saved bills per supplier, drafts apart, void never; highest first', () => {

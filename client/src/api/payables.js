@@ -34,4 +34,6 @@ export const payablesAPI = {
   update: (id, body) => data(apiClient.put(bill(id), body, config())),
   remove: id => data(apiClient.delete(bill(id), config())),
   page: async (id, pageNo) => (await apiClient.get(`${bill(id)}/pages/${encodeURIComponent(pageNo)}`, config({ responseType: 'blob' }))).data,
+  // ผูก LINE OA วางบิล (14 ธ.ค. 69): ลิงก์จากแชท (t) + PIN บัญชี → URL ของ LINE Login
+  lineLinkStart: (t, pin) => data(apiClient.post(`${base}/line/link/start`, { t, pin }, { skipAuthRedirect: true })),
 };

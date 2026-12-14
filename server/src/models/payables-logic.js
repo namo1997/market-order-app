@@ -66,6 +66,19 @@ export function billFromRead(read = {}) {
   };
 }
 
+// เลขที่บิลที่เป็นตัวเลขล้วน (ลองบิลจำลองช่องทาง LINE 14 ธ.ค. 69): ตัวกรองกลางของตัวอ่านบิล (receiptText) ตัดตัวเลข ≥ 7 หลักทิ้งทั้งหมด
+// กันเบอร์โทร/เลขบัญชี → ใบเสร็จ POS แพปลาภูเก็ต "06052210" กลายเป็น "ไม่พบเลขที่บิล" (บิลจริง 2 ใบเมื่อเช้าก็เป็นแบบนี้)
+// วางบิลเก็บเลขที่ตัวเลขล้วนไว้ ยกเว้นรูปแบบเบอร์โทรไทย (0 + 8–9 หลัก, +66) และเลขผู้เสียภาษี/บัตร 13 หลัก
+export function payableRef(value) {
+  const raw = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
+  if (typeof raw !== 'string') return null;
+  const ref = raw.normalize('NFC').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9 ./#_-]{0,99}$/.test(ref)) return null;
+  const digits = ref.replace(/[\s.\-_/#]/g, '');
+  if (/^\d+$/.test(digits) && (/^0\d{8,9}$/.test(digits) || /^66\d{8,9}$/.test(digits) || digits.length === 13)) return null;
+  return ref;
+}
+
 const refKey = value => String(value ?? '').normalize('NFC').toUpperCase().replace(/[\s\-_/.#]+/g, '');
 export const sameRef = (a, b) => !!refKey(a) && refKey(a) === refKey(b);
 
@@ -73,8 +86,9 @@ const MONTH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.',
 export const thaiDay = iso => { const [y, m, d] = iso.split('-').map(Number); return `${d} ${MONTH[m - 1]} ${y + 543}`; };
 
 // ข้อความเตือนก่อนบันทึก สั้น บรรทัดเดียว. keptDate = วันที่คนระบุเอง (ถ่ายหลายบิล): บิลเขียนวันอื่นให้เตือน ไม่เปลี่ยนวัน
-export function payableWarnings(bill, { duplicates = [], received = [], dateSource = null, keptDate = null } = {}) {
+export function payableWarnings(bill, { duplicates = [], received = [], dateSource = null, keptDate = null, noShop = false } = {}) {
   const warnings = [];
+  if (noShop) warnings.push({ code: 'NO_SHOP', message: bill.shop_name_read ? `ไม่รู้ว่าร้าน "${bill.shop_name_read}" คือร้านไหน เลือกร้าน` : 'ยังไม่รู้ร้าน เลือกร้าน' });
   if (keptDate && bill.doc_date && bill.doc_date !== keptDate) warnings.push({ code: 'DATE_DIFFERS', bill_date: bill.doc_date, message: `บิลเขียนวันที่ ${thaiDay(bill.doc_date)} แต่ระบุ ${thaiDay(keptDate)}` });
   if (bill.doc_kind === 'statement') warnings.push({ code: 'NOT_A_BILL', message: 'อาจเป็นใบวางบิล/ใบสรุปยอด ไม่ใช่บิลรายใบ' });
   else if (bill.doc_kind && bill.doc_kind !== 'bill') warnings.push({ code: 'NOT_A_BILL', message: 'อาจไม่ใช่บิล ตรวจรูปอีกครั้ง' });
@@ -99,12 +113,53 @@ export const autoSaveAllowed = (bill, warnings) => bill.total !== null && bill.t
 
 const fail = message => { throw Object.assign(new Error(message), { code: 'VALIDATION_FAILED' }); };
 
+// บิลที่ส่งเข้า LINE OA (เจ้าของ 14 ธ.ค. 69 "อีก 1 ช่องทาง" คู่กับหน้าวางบิล): ยังไม่รู้ร้านจนกว่า AI อ่านชื่อร้านบนบิลแล้วจับคู่ได้
+// หรือคนเลือกร้านในฟอร์มตรวจ — บิลที่ยังไม่รู้ร้านบันทึกไม่ได้
+export const PENDING_SHOP = Object.freeze({ key: 'none', name: 'รอระบุร้าน' });
+export const isPendingShop = key => key === PENDING_SHOP.key;
+export const SHOP_KEY_RE = /^(sm|pg):[1-9]\d{0,9}$/;
+
+// ชื่อร้านสำหรับเทียบ: ตัดคำนำหน้า/ท้ายนิติบุคคล วงเล็บ ช่องว่าง และเครื่องหมาย (ให้ "บจก.จันทิรา... (แพปลาภูเก็ต)" กับ "แพปลาภูเก็ต" เทียบกันได้)
+const LEGAL_WORDS = /บริษัท|บจก\.?|หจก\.?|ห้างหุ้นส่วนจำกัด|ห้างหุ้นส่วนสามัญ|ห้างหุ้นส่วน|จำกัด|\(?มหาชน\)?|มหาชัน|สำนักงานใหญ่|สาขา\s*\d*|ร้าน|co\.?,?\s*ltd\.?|company|limited|ltd\.?|inc\.?/giu;
+export const shopKey = value => String(value ?? '').normalize('NFC').toLowerCase().replace(LEGAL_WORDS, ' ').replace(/[\s.,|()\[\]{}"'`’‘“”\-_/&+*:;#!?]+/g, '');
+// ชื่อในทะเบียนอาจมีหลายชื่อ: "Asiamart | เอเซียเกษตร...", "... (แพปลาภูเก็ต)" → ชื่อเต็ม + ทุกท่อน
+const shopNames = name => {
+  const raw = String(name ?? '');
+  const parts = [raw, ...raw.split(/[|()]/)];
+  return [...new Set(parts.map(shopKey).filter(key => key.length >= 3))];
+};
+// จับคู่ชื่อร้านที่ AI อ่านกับทะเบียนร้าน: 1) บิลที่คนบันทึกไว้แล้วที่ AI อ่านชื่อเดียวกัน (ระบบจำ) 2) ชื่อตรง 3) ชื่อหนึ่งอยู่ในอีกชื่อ (≥ 4 ตัว)
+// เจอหลายร้านคะแนนเท่ากัน = ไม่เดา (ให้คนเลือก)
+export function matchShop(readName, { catalog = [], learned = [] } = {}) {
+  const read = shopKey(readName);
+  if (read.length < 3) return null;
+  const memory = learned.find(row => shopKey(row.shop_name_read) === read && SHOP_KEY_RE.test(String(row.supplier_key)));
+  if (memory) return { supplier_key: memory.supplier_key, name: memory.supplier_name, how: 'learned' };
+  let best = null; let tie = false;
+  for (const shop of catalog) {
+    let score = 0;
+    for (const name of shopNames(shop.name)) {
+      if (name === read) score = Math.max(score, 100);
+      else if (Math.min(name.length, read.length) >= 4 && (read.includes(name) || name.includes(read))) score = Math.max(score, 50 + Math.min(name.length, read.length));
+    }
+    if (!score) continue;
+    if (!best || score > best.score) { best = { supplier_key: shop.supplier_key, name: shop.name, score }; tie = false; }
+    else if (score === best.score && shop.supplier_key !== best.supplier_key) tie = true;
+  }
+  return best && !tie ? { supplier_key: best.supplier_key, name: best.name, how: 'name' } : null;
+}
+
 // การแก้จากฟอร์มตรวจ เฉพาะฟิลด์เหล่านี้; เงินต้องเป็นตัวเลข ≥ 0; บันทึก (saved) ต้องมีวันที่และยอดรวม
+// supplier_key = เลือกร้านให้บิลที่ส่งมาทาง LINE (หรือเปลี่ยนร้าน)
 export function editsFromBody(body = {}, { today } = {}) {
-  const allowed = ['doc_ref', 'doc_date', 'total', 'note', 'status'];
+  const allowed = ['doc_ref', 'doc_date', 'total', 'note', 'status', 'supplier_key'];
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail('รูปแบบข้อมูลไม่ถูกต้อง');
   if (Object.keys(body).some(key => !allowed.includes(key))) fail('มีฟิลด์ที่ไม่รองรับ');
   const edits = {};
+  if ('supplier_key' in body) {
+    if (typeof body.supplier_key !== 'string' || !SHOP_KEY_RE.test(body.supplier_key)) fail('รหัสร้านไม่ถูกต้อง');
+    edits.supplier_key = body.supplier_key;
+  }
   if ('doc_ref' in body) edits.doc_ref = text(body.doc_ref, 100);
   if ('note' in body) edits.note = text(body.note, 500);
   if ('doc_date' in body) {

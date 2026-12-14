@@ -6,7 +6,7 @@ import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchDayChips, batchState, billDateChoices, billState, canSave, dayStrip, formBody, formOf,
-  inQueue, message, needsPin, pickable, rateLimited, thaiDay } from './payables-logic';
+  inQueue, message, needsPin, pickable, rateLimited, thaiDay, PENDING_SHOP_KEY } from './payables-logic';
 import '../receiving/receiving.css';
 import './payables.css';
 
@@ -78,7 +78,7 @@ function ShopSheet({ date, many, onPick, onClose }) {
   return <ReceivingDialog title={many ? 'เลือกร้าน · หลายบิล' : 'เลือกร้าน'} onClose={onClose}>
     <div className="rc-stack">
       <label>ร้าน<input type="search" maxLength={100} value={q} autoFocus placeholder="ค้นหาชื่อร้านหรือรหัสซัพ" onChange={event => setQ(event.target.value)} /></label>
-      {!many && <p className="pb-sheet-date"><Icon name="calendar" />{thaiDay(date)}</p>}
+      {!many && date && <p className="pb-sheet-date"><Icon name="calendar" />{thaiDay(date)}</p>}
       {error && <Toast status="error">{error}</Toast>}
       {rows && <div className="rc-search-results" aria-label="ร้าน">
         {rows.map(row => <button key={row.supplier_key} type="button" className="rc-option-card" onClick={() => onPick(row)}>
@@ -343,6 +343,8 @@ export function Payables() {
     if (fresh) { payablesAPI.remove(target.id).catch(() => {}); setDone('ยกเลิกบิลแล้ว'); }
   };
   const openBill = id => run(async () => { setDone(''); showBill(await payablesAPI.get(id)); });
+  // บิลจาก LINE OA: เลือก/เปลี่ยนร้านในฟอร์ม (ไม่เปิดกล้อง) บันทึกพร้อมกดบันทึก
+  const setShop = shop => { setForm(current => ({ ...current, supplier_key: shop.supplier_key, supplier_name: shop.name })); setShowShops(false); };
 
   // ---- ถ่ายหลายบิล: เลือกร้าน → ถ่าย → แตะวันที่ของใบนั้น (แตะแล้วกล้องเปิดใบต่อไป) → ส่ง+AI อ่านเบื้องหลังทีละใบ
   // วันที่ = ที่คนระบุ (บิลเขียนวันอื่น = เตือน); อ่านยอดได้และไม่มีเตือน = บันทึกเอง; ใบอื่นค้าง "ต้องตรวจ"
@@ -463,13 +465,18 @@ export function Payables() {
       {bill || reading || picking ? <section className="rc-stack" aria-labelledby="pb-bill-title">
         <div className="pb-bill-head">
           <IconButton icon="back" label="ย้อนกลับ (ยกเลิก)" disabled={busy || reading} onClick={cancelBill} />
-          <h1 id="pb-bill-title">{bill?.supplier_name || 'บิลใหม่'}</h1>
+          <h1 id="pb-bill-title">{(bill && form.supplier_key !== PENDING_SHOP_KEY && form.supplier_name) || bill?.supplier_name || 'บิลใหม่'}</h1>
         </div>
         {error && <Toast status="error">{error}</Toast>}
         {reading || !bill ? <p className="pb-reading" role="status" aria-busy="true"><span className="sg-spinner" aria-hidden="true" />กำลังอ่านบิล</p> : <>
           {bill.pages?.length > 0 && <div className="pb-pages">{bill.pages.map(page => <BillPage key={page.id} id={bill.id} page={page.page_no} />)}</div>}
           {inQueue(bill) && <p className="pb-queue" role="status"><span className="sg-spinner" aria-hidden="true" />{bill.ocr_status === 'reading' ? 'AI บน iMac กำลังอ่าน' : 'รอ AI บน iMac อ่าน'} · กลับไปถ่ายใบอื่นได้</p>}
-          {bill.warnings?.length > 0 && <ul className="pb-warnings">{bill.warnings.map((warning, index) => <li key={index} data-code={warning.code}><Icon name="warning" />{warning.message}</li>)}</ul>}
+          {/* เลือกร้านแล้ว (บิลจาก LINE) = เตือน "ไม่รู้ร้าน" หายทันที ไม่ต้องรอบันทึก */}
+          {(() => { const shown = (bill.warnings || []).filter(warning => warning.code !== 'NO_SHOP' || form.supplier_key === PENDING_SHOP_KEY);
+            return shown.length > 0 && <ul className="pb-warnings">{shown.map((warning, index) => <li key={index} data-code={warning.code}><Icon name="warning" />{warning.message}</li>)}</ul>; })()}
+          {bill.source === 'line' && <button type="button" className="pb-field pb-shop-pick" data-empty={form.supplier_key === PENDING_SHOP_KEY || undefined} onClick={() => setShowShops('set')}>
+            <span className="pb-label">ร้าน · ส่งทาง LINE</span><strong>{form.supplier_key === PENDING_SHOP_KEY ? 'เลือกร้าน' : form.supplier_name}</strong>
+          </button>}
           <div className="pb-field">
             <span className="pb-label">วันที่บนบิล</span>
             <strong className="pb-date">{thaiDay(form.doc_date)}</strong>
@@ -519,7 +526,7 @@ export function Payables() {
         {error && <Toast status="error">{error}</Toast>}
         {bills?.length > 0 && <h2 className="pb-recent-title">ล่าสุด</h2>}
         {bills && !bills.length && <EmptyState title="ยังไม่มีบิล" icon="receipt" />}
-        {bills?.map(row => <BillCard key={row.id} title={row.supplier_name} detail={`${thaiDay(row.doc_date)}${row.doc_ref ? ` · ${row.doc_ref}` : ''}`}
+        {bills?.map(row => <BillCard key={row.id} title={row.supplier_name} detail={`${thaiDay(row.doc_date)}${row.doc_ref ? ` · ${row.doc_ref}` : ''}${row.source === 'line' ? ' · LINE' : ''}`}
           state={billState(row)} tone={rowTone(row)} total={row.total}
           disabled={busy} onOpen={() => openBill(row.id)} />)}
         <GlassBar label="วางบิล" className="rc-receiving-actions">
@@ -529,6 +536,6 @@ export function Payables() {
         </GlassBar>
       </>}
     </main>
-    {showShops && <ShopSheet date={date} many={showShops === 'many'} onPick={showShops === 'many' ? startBatch : pickShop} onClose={() => setShowShops(false)} />}
+    {showShops && <ShopSheet date={showShops === 'set' ? null : date} many={showShops === 'many'} onPick={showShops === 'many' ? startBatch : showShops === 'set' ? setShop : pickShop} onClose={() => setShowShops(false)} />}
   </div>;
 }

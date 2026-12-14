@@ -119,6 +119,11 @@ export const parseMoney = value => {
   const number = Number(clean);
   return Number.isFinite(number) && number >= 0 ? Math.round(number * 100) / 100 : NaN;
 };
-export const formOf = bill => ({ doc_ref: bill?.doc_ref || '', doc_date: bill?.doc_date || '', total: bill?.total === null || bill?.total === undefined ? '' : Number(bill.total).toFixed(2) });
-export const canSave = form => validDay(form.doc_date) && Number.isFinite(parseMoney(form.total));
-export const formBody = (form, status) => ({ doc_ref: form.doc_ref.trim(), doc_date: form.doc_date, total: parseMoney(form.total) ?? '', status });
+// บิลที่ส่งทาง LINE OA (14 ธ.ค. 69) ยังไม่รู้ร้านจนกว่า AI จับคู่ได้หรือคนเลือก — บันทึกไม่ได้จนกว่าจะมีร้าน (ตรงกับ server)
+export const PENDING_SHOP_KEY = 'none';
+const SHOP_KEY = /^(sm|pg):[1-9]\d{0,9}$/;
+export const formOf = bill => ({ doc_ref: bill?.doc_ref || '', doc_date: bill?.doc_date || '', total: bill?.total === null || bill?.total === undefined ? '' : Number(bill.total).toFixed(2),
+  supplier_key: bill?.supplier_key || '', supplier_name: bill?.supplier_name || '' });
+export const canSave = form => validDay(form.doc_date) && Number.isFinite(parseMoney(form.total)) && form.supplier_key !== PENDING_SHOP_KEY;
+export const formBody = (form, status) => ({ doc_ref: form.doc_ref.trim(), doc_date: form.doc_date, total: parseMoney(form.total) ?? '', status,
+  ...(SHOP_KEY.test(form.supplier_key || '') ? { supplier_key: form.supplier_key } : {}) });

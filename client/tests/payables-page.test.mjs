@@ -187,3 +187,29 @@ test('payables pay-round page: own page from the home header, big total with pay
   assert.match(css, /\.solao \.pb-round-hero \{[^}]*background: var\(--sg-action\); color: var\(--sg-on-action\);/);
   assert.doesNotMatch(css, /pb-month|pb-round-total/);
 });
+
+// เจ้าของ 14 ธ.ค. 69: ส่งรูปบิลเข้า LINE OA "ตอบได้แหละ" เป็นอีก 1 ช่องทาง คู่กับหน้าวางบิล — บิลขึ้นการ์ดเดียวกัน
+test('payables LINE channel: bills with no shop cannot save until a shop is picked; the form sends the picked shop only', () => {
+  const form = { doc_ref: '87', doc_date: '2026-12-11', total: '845.00' };
+  assert.equal(canSave({ ...form, supplier_key: 'none' }), false, 'LINE bill before the shop is known');
+  assert.equal(canSave({ ...form, supplier_key: 'sm:29' }), true);
+  assert.equal(canSave(form), true, 'bills from the page are unchanged');
+  assert.deepEqual(formBody({ ...form, supplier_key: 'sm:29' }, 'saved'), { doc_ref: '87', doc_date: '2026-12-11', total: 845, status: 'saved', supplier_key: 'sm:29' });
+  assert.equal('supplier_key' in formBody({ ...form, supplier_key: 'none' }, 'draft'), false);
+});
+
+test('payables LINE channel: the review form picks a shop without the camera; cards say LINE; the link page asks the PIN then goes to LINE', async () => {
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /bill\.source === 'line' && <button type="button" className="pb-field pb-shop-pick"/);
+  assert.match(page, /onClick=\{\(\) => setShowShops\('set'\)\}/);
+  assert.match(page, /showShops === 'set' \? setShop : pickShop/, 'picking a shop for a LINE bill does not open the camera');
+  assert.match(page, /row\.source === 'line' \? ' · LINE' : ''/);
+  assert.match(page, /warning\.code !== 'NO_SHOP' \|\| form\.supplier_key === PENDING_SHOP_KEY/, 'the no-shop warning goes once a shop is picked');
+  const link = await read('../src/pages/payables/PayablesLineLink.jsx');
+  assert.match(link, /payablesAPI\.lineLinkStart\(linkToken, pin\.trim\(\)\)/); assert.match(link, /window\.location\.assign/);
+  assert.match(link, /type="password" inputMode="numeric"/);
+  const app = await read('../src/App.jsx');
+  assert.match(app, /<Route path="\/payables\/line-link" element=\{<PayablesLineLink \/>\} \/>/);
+  const css = await read('../src/pages/payables/payables.css');
+  assert.match(css, /\.pb-shop-pick\[data-empty\]/);
+});

@@ -5,6 +5,7 @@ import { signScopedToken, verifyToken } from '../utils/jwt.js';
 import { canReadReceivingLedger } from '../models/receiving-admin-access.js';
 import { handleReceivingError } from '../controllers/receiving-documents.controller.js';
 import * as model from '../models/payables.model.js';
+import { LINE_TEXT, lineConfig, lineWebhook, linkNonceCookie, linkStart } from '../services/payables-line.js';
 
 // วางบิลเจ้าหนี้ (เจ้าของสั่ง 11 ธ.ค. 2569): เข้าด้วย PIN บัญชี (แบบปุ่มสั่งซื้อทั่วไป) หรือ session แอดมิน/บัญชีของระบบสั่งของ
 // PIN ตั้งที่ env PAYABLES_PIN; Production ต้องตั้งเอง (ไม่มีค่าเริ่มต้น) ไม่งั้นตอบ 503
@@ -97,8 +98,27 @@ export function runnerAccess(req, res, next) {
   return next();
 }
 
+// ช่องทาง LINE OA (14 ธ.ค. 69): ผูกบัญชีครั้งแรก = PIN บัญชี (นับผิดรวมกับหน้า PIN) แล้วไป LINE Login ต่อ
+export function lineLinkStart(req, res) {
+  res.set('Cache-Control', 'private, no-store');
+  const config = lineConfig();
+  if (!config.linkEnabled) return res.status(503).json({ success: false, code: 'LINE_NOT_SET', message: LINE_TEXT.notReady });
+  const expected = payablesPin();
+  if (!expected) return res.status(503).json({ success: false, code: 'PIN_NOT_SET', message: 'ยังไม่ได้ตั้ง PIN บัญชี' });
+  const linkToken = String(req.body?.t ?? '').trim();
+  if (!/^[A-Za-z0-9_-]{10,100}$/.test(linkToken)) return res.status(400).json({ success: false, code: 'BAD_LINK', message: 'ลิงก์ไม่ถูกต้อง กดปุ่มยืนยันในแชท LINE ใหม่' });
+  const result = pinAttempt(clientKey(req), samePin(String(req.body?.pin ?? '').trim(), expected));
+  if (result === 'locked') return res.status(429).json({ success: false, code: 'RATE_LIMITED', message: 'ใส่ PIN ผิดหลายครั้ง รอ 10 นาที' });
+  if (result === 'wrong') return res.status(401).json({ success: false, code: 'PIN_WRONG', message: 'PIN ไม่ถูกต้อง' });
+  const { nonce, url } = linkStart(config, linkToken);
+  res.setHeader('Set-Cookie', linkNonceCookie(nonce, 600));
+  return res.json({ success: true, data: { url } });
+}
+
 const router = express.Router();
 router.post('/pin', express.json({ limit: '1kb' }), pinLogin);
+router.post('/line/webhook', express.raw({ type: '*/*', limit: '1mb' }), lineWebhook());
+router.post('/line/link/start', express.json({ limit: '1kb' }), lineLinkStart);
 const runner = express.Router();
 runner.use(runnerAccess);
 runner.get('/status', endpoint(() => model.runnerStatus(pool)));

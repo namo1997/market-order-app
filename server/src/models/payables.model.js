@@ -2,8 +2,8 @@ import { fetchSupplierConfirmedAliases } from './receiving-documents-alias.js';
 import crypto from 'node:crypto';
 import { BILL_OCR_JSON_SCHEMA, BILL_OCR_SYSTEM_PROMPT, checkOcrRateLimit, createReceivingError, extractBillWithVision, normalizeOcrPayload,
   parseImageDataUrl } from '../services/receiving-ocr.service.js';
-import { MAX_PAYABLE_PAGES, autoSaveAllowed, bangkokDate, billDateAfterRead, billDateInRange, billFromRead, editsFromBody, payableWarnings,
-  periodOfDate, sameRef, summarize, validDate, validPeriod, MAX_BACK_DAYS } from './payables-logic.js';
+import { MAX_PAYABLE_PAGES, PENDING_SHOP, autoSaveAllowed, payableRef, bangkokDate, billDateAfterRead, billDateInRange, billFromRead, editsFromBody, isPendingShop, matchShop,
+  payableWarnings, periodOfDate, sameRef, summarize, validDate, validPeriod, MAX_BACK_DAYS } from './payables-logic.js';
 
 // วางบิลเจ้าหนี้ (เจ้าของสั่ง 11 ธ.ค. 2569): ร้าน → ถ่ายบิลทีละใบ → AI อ่านยอด/เลขที่/วันที่ → ตรวจ → บันทึก
 // ยอดนับเข้าเดือนของวันที่บนบิล (period = เดือนของ doc_date เสมอ). ไม่แตะใบรับของ สต็อก หรือใบสั่ง.
@@ -24,6 +24,9 @@ const QUEUE_COLUMNS = {
   ocr_queued_at: 'DATETIME NULL',
   ocr_attempts: 'INT NOT NULL DEFAULT 0',
   ocr_error: 'VARCHAR(255) NULL',
+  // ช่องทาง LINE OA (14 ธ.ค. 69): source = app | line; line_message_id กันบิลซ้ำเมื่อ LINE ส่ง webhook ซ้ำ
+  source: "VARCHAR(10) NOT NULL DEFAULT 'app'",
+  line_message_id: 'VARCHAR(40) NULL UNIQUE',
 };
 async function createTables(db) {
   await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_bills (
@@ -73,6 +76,23 @@ ${Object.entries(QUEUE_COLUMNS).map(([name, type]) => `    ${name} ${type},`).jo
   for (const [name, type] of Object.entries(QUEUE_COLUMNS)) {
     if (!have.has(name)) await db.query(`ALTER TABLE receiving_payable_bills ADD COLUMN ${name} ${type}`);
   }
+  // คนที่ส่งบิลทาง LINE OA ได้: line_user_id = userId ของ OA, login_user_id = userId จาก LINE Login เดียวกับ HRMS (ผูกครั้งเดียวด้วย PIN บัญชี)
+  await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_line_users (
+    line_user_id VARCHAR(64) NOT NULL PRIMARY KEY,
+    login_user_id VARCHAR(64) NOT NULL,
+    display_name VARCHAR(255) NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'active',
+    linked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // nonce ของ account link (ใช้ครั้งเดียว อายุ 10 นาที)
+  await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_line_links (
+    nonce VARCHAR(64) NOT NULL PRIMARY KEY,
+    login_user_id VARCHAR(64) NOT NULL,
+    display_name VARCHAR(255) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    used_at DATETIME NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 }
 
 const fail = (message, code = 'VALIDATION_FAILED') => { throw createReceivingError(code, message); };
@@ -97,7 +117,7 @@ const view = (row, images = []) => ({
   doc_ref: row.doc_ref || null, doc_date: row.doc_date_iso || null, total: num(row.total),
   total_source: row.total_source || null, shop_name_read: row.shop_name_read || null, doc_kind: row.doc_kind || null,
   lines: json(row.lines_json, []), warnings: json(row.warnings_json, []), ocr_status: row.ocr_status, ocr_error: row.ocr_error || null, note: row.note || null,
-  created_by_name: row.created_by_name || null, created_at: row.created_at, updated_at: row.updated_at,
+  created_by_name: row.created_by_name || null, created_at: row.created_at, updated_at: row.updated_at, source: row.source || 'app',
   pages: images.map(image => ({ id: Number(image.id), page_no: Number(image.page_no) })),
 });
 
@@ -155,13 +175,13 @@ export async function uploadPage(db, { id, body = {} }) {
 }
 
 async function findDuplicates(db, row, docRef) {
-  if (!docRef) return [];
+  if (!docRef || isPendingShop(row.supplier_key)) return [];
   const [rows] = await db.query(`SELECT id, doc_ref, DATE_FORMAT(doc_date, '%Y-%m-%d') AS doc_date, total FROM receiving_payable_bills
     WHERE supplier_key = ? AND id <> ? AND status = 'saved' AND doc_ref IS NOT NULL`, [row.supplier_key, Number(row.id)]);
   return rows.filter(other => sameRef(other.doc_ref, docRef)).map(other => ({ id: Number(other.id), doc_date: other.doc_date || null, total: num(other.total) }));
 }
 async function findReceived(db, row, docRef) {
-  if (!docRef) return [];
+  if (!docRef || isPendingShop(row.supplier_key)) return [];
   const parsed = parseKey(row.supplier_key);
   try {
     const [rows] = await db.query(`SELECT id, doc_ref FROM receiving_documents
@@ -170,7 +190,18 @@ async function findReceived(db, row, docRef) {
   } catch { return []; }
 }
 const warningsFor = async (db, row, bill, dateSource, keptDate = null) =>
-  payableWarnings(bill, { dateSource, keptDate, duplicates: await findDuplicates(db, row, bill.doc_ref), received: await findReceived(db, row, bill.doc_ref) });
+  payableWarnings(bill, { dateSource, keptDate, noShop: isPendingShop(row.supplier_key), duplicates: await findDuplicates(db, row, bill.doc_ref), received: await findReceived(db, row, bill.doc_ref) });
+
+// บิลจาก LINE ที่ยังไม่รู้ร้าน: เทียบชื่อร้านที่ AI อ่านกับบิลที่บันทึกแล้ว (ระบบจำ) และทะเบียนร้าน (รวมร้านที่ปิดใช้)
+async function resolveShop(db, readName) {
+  if (!readName) return null;
+  const [learned] = await db.query(`SELECT supplier_key, supplier_name, shop_name_read FROM receiving_payable_bills
+    WHERE status = 'saved' AND supplier_key <> ? AND shop_name_read IS NOT NULL ORDER BY id DESC LIMIT 500`, [PENDING_SHOP.key]);
+  return matchShop(readName, { learned, catalog: await catalog(db, '', 1000) });
+}
+async function setShop(db, billId, shop) {
+  await db.query('UPDATE receiving_payable_bills SET supplier_key = ?, supplier_name = ? WHERE id = ?', [shop.supplier_key, shop.name, billId]);
+}
 
 // ผลอ่านบิล (จาก API หรือจากตัวอ่านบน iMac) → ช่องในบิล วันที่ เตือน และบันทึกเอง
 // keepDate = ใช้วันที่ที่คนระบุ (ถ่ายหลายบิล) บิลเขียนวันอื่น = เตือน; autoSave = มียอดและไม่มีเตือนให้บันทึกเลย
@@ -182,6 +213,10 @@ async function applyRead(db, row, result, { keepDate, autoSave, now }) {
   if (row.status === 'saved') {
     await db.query(`UPDATE receiving_payable_bills SET lines_json = ?, ocr_status = 'done', ocr_model = ?, ocr_claim = NULL WHERE id = ?`, [JSON.stringify(bill.lines), model, billId]);
     return getBill(db, { id: String(billId) });
+  }
+  if (isPendingShop(row.supplier_key)) {
+    const shop = await resolveShop(db, bill.shop_name_read);
+    if (shop) { await setShop(db, billId, shop); row = { ...row, supplier_key: shop.supplier_key, supplier_name: shop.name }; }
   }
   const today = bangkokDate(now);
   const kept = row.doc_date_iso || today;
@@ -262,7 +297,8 @@ export async function runnerClaim(db, { now = new Date() } = {}) {
   const [pages] = await db.query('SELECT page_no, mime_type FROM receiving_payable_bill_images WHERE bill_id = ? ORDER BY page_no', [row.id]);
   const today = bangkokDate(now);
   const prompt = `${BILL_OCR_SYSTEM_PROMPT.trim()}\n\n${PAYABLE_REF_HINT}\n\nอ่านบิลทั้งหมด ${pages.length} หน้า และส่งคืนเฉพาะ JSON ตามโครงสร้างที่กำหนด`
-    + `\ndelivery_date (ใช้อ้างอิงปีเท่านั้น): ${today}\nร้านตามที่ผู้ใช้เลือก: ${row.supplier_name}`;
+    + `\ndelivery_date (ใช้อ้างอิงปีเท่านั้น): ${today}\n`
+    + (isPendingShop(row.supplier_key) ? 'ร้าน: ผู้ใช้ไม่ได้เลือก (ส่งมาทาง LINE) ให้อ่านชื่อร้าน/ผู้ขายจากหัวบิลใส่ supplier_name ตามที่พิมพ์' : `ร้านตามที่ผู้ใช้เลือก: ${row.supplier_name}`);
   return { task: {
     bill_id: Number(row.id), claim, supplier_name: row.supplier_name, prompt, schema: BILL_OCR_JSON_SCHEMA.schema,
     pages: pages.map(page => ({ page_no: Number(page.page_no), path: `/api/payables/runner/bills/${Number(row.id)}/pages/${Number(page.page_no)}`,
@@ -280,6 +316,8 @@ export async function runnerResult(db, { id, body = {}, now = new Date() }) {
   if (!body?.analysis || typeof body.analysis !== 'object' || Array.isArray(body.analysis)) fail('ไม่มีผลอ่านบิล');
   const model = `imac:${String(body.model || 'claude').slice(0, 60)}`;
   const result = normalizeOcrPayload(body.analysis, model, { marketOrder: false, deliveryDate: bangkokDate(now) });
+  // เลขที่ตัวเลขล้วนที่ตัวกรองกลางตัดทิ้ง (เช่น 06052210) เอากลับมาจากผลอ่านเดิม ถ้าไม่ใช่รูปแบบเบอร์โทร/เลขภาษี
+  if (!result.doc_ref) result.doc_ref = payableRef(body.analysis.doc_ref);
   return applyRead(db, row, result, { keepDate: Number(row.read_keep_date) === 1, autoSave: Number(row.read_auto_save) === 1, now });
 }
 // อ่านไม่สำเร็จ: ลองใหม่ได้ 3 ครั้ง แล้วขึ้น "อ่านไม่ได้" ให้คนกรอกเอง
@@ -300,10 +338,18 @@ export async function runnerRelease(db, { id, body = {} }) {
 // แก้/บันทึกจากฟอร์มตรวจ: เปลี่ยนวันที่ = ย้ายเดือนที่นับยอดตามไปด้วย; บันทึกต้องมีวันที่และยอดรวม
 export async function updateBill(db, { id, body, now = new Date() }) {
   const billId = positiveId(id);
-  const row = await loadRow(db, billId);
+  let row = await loadRow(db, billId);
   if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
   const edits = validation(() => editsFromBody(body, { today: bangkokDate(now) }));
+  // เลือกร้าน (บิลจาก LINE ที่ AI จับคู่ร้านไม่ได้ หรือเปลี่ยนร้าน): ต้องเป็นร้านในทะเบียน
+  if (edits.supplier_key && edits.supplier_key !== row.supplier_key) {
+    const name = await supplierName(db, parseKey(edits.supplier_key));
+    await setShop(db, billId, { supplier_key: edits.supplier_key, name });
+    row = { ...row, supplier_key: edits.supplier_key, supplier_name: name };
+  }
+  delete edits.supplier_key;
   const next = { ...view(row), ...edits };
+  if (next.status === 'saved' && isPendingShop(row.supplier_key)) fail('เลือกร้านก่อนบันทึก');
   if (next.status === 'saved' && (!next.doc_date || next.total === null || next.total === undefined)) fail('ใส่วันที่และยอดรวมก่อนบันทึก');
   const lines = next.lines || [];
   const bill = { ...next, total_source: 'total' in edits ? 'bill' : next.total_source, vat: num(row.vat), discount: num(row.discount),
@@ -394,10 +440,67 @@ export async function searchSuppliers(db, { query = {} }) {
   if (q.length > 100) fail('คำค้นร้านยาวเกินกำหนด');
   if (q) return { recent: [], items: await catalog(db, q, 30) };
   const [recent] = await db.query(`SELECT supplier_key, supplier_name AS name, MAX(id) AS last_id FROM receiving_payable_bills
-    WHERE status <> 'void' GROUP BY supplier_key, supplier_name ORDER BY last_id DESC LIMIT 8`);
+    WHERE status <> 'void' AND supplier_key <> '${PENDING_SHOP.key}' GROUP BY supplier_key, supplier_name ORDER BY last_id DESC LIMIT 8`);
   const recentKeys = new Set(recent.map(row => row.supplier_key));
   return { recent: recent.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: null })),
     items: (await catalog(db, '', 200)).filter(row => !recentKeys.has(row.supplier_key)) };
+}
+
+// ---- ช่องทาง LINE OA (เจ้าของ 14 ธ.ค. 69 "อีก 1 ช่องทาง"): คนที่ผูกแล้วส่งรูปเข้า OA "ตอบได้แหละ" → 1 รูป = 1 บิล
+// ยังไม่รู้ร้าน → เข้าคิวตัวอ่าน iMac ทันที (วันที่ตามบิล, บันทึกเองเมื่อจับคู่ร้านได้และไม่มีเตือน) แล้วขึ้นการ์ดในหน้าวางบิลเหมือนบิลที่ถ่ายจากหน้า
+export const LINE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+const LINE_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
+export async function lineSender(db, lineUserId) {
+  const [rows] = await db.query(`SELECT line_user_id, login_user_id, display_name FROM receiving_payable_line_users WHERE line_user_id = ? AND status = 'active'`, [String(lineUserId || '')]);
+  return rows[0] || null;
+}
+export async function createLineBill(db, { sender, messageId, image, now = new Date() }) {
+  const mime = String(image?.mime || '').split(';')[0].trim().toLowerCase();
+  if (!LINE_IMAGE_MIMES.includes(mime)) fail('รองรับเฉพาะรูปภาพ');
+  const buffer = image?.buffer;
+  if (!buffer?.length) fail('รูปว่าง');
+  if (buffer.length > LINE_IMAGE_MAX_BYTES) fail('รูปใหญ่เกิน 10 MB');
+  const ref = String(messageId || '').slice(0, 40);
+  if (!/^\d{1,40}$/.test(ref)) fail('เลขข้อความ LINE ไม่ถูกต้อง');
+  const [existing] = await db.query('SELECT id FROM receiving_payable_bills WHERE line_message_id = ?', [ref]);
+  if (existing.length) return { id: Number(existing[0].id), duplicate: true };
+  const today = bangkokDate(now);
+  const by = `LINE · ${String(sender?.display_name || '').trim() || 'ไม่ทราบชื่อ'}`.slice(0, 255);
+  let billId;
+  try {
+    const [result] = await db.query(`INSERT INTO receiving_payable_bills (supplier_key, supplier_name, period, status, doc_date, created_by_name, source, line_message_id)
+      VALUES (?, ?, ?, 'draft', ?, ?, 'line', ?)`, [PENDING_SHOP.key, PENDING_SHOP.name, periodOfDate(today), today, by, ref]);
+    billId = Number(result.insertId);
+  } catch (error) {
+    if (error?.code !== 'ER_DUP_ENTRY') throw error;
+    const [again] = await db.query('SELECT id FROM receiving_payable_bills WHERE line_message_id = ?', [ref]);
+    return { id: Number(again[0]?.id), duplicate: true };
+  }
+  await db.query('INSERT INTO receiving_payable_bill_images (bill_id, page_no, mime_type, size_bytes, sha256, image_data) VALUES (?, ?, ?, ?, ?, ?)',
+    [billId, 1, mime, buffer.length, crypto.createHash('sha256').update(buffer).digest('hex'), buffer]);
+  // เข้าคิวหลังมีรูปแล้วเท่านั้น (ตัวอ่านจะไม่เจอบิลที่ยังไม่มีหน้า)
+  await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'queued', read_keep_date = ?, read_auto_save = ?, ocr_claim = NULL, ocr_claimed_at = NULL,
+      ocr_queued_at = NOW(), ocr_attempts = 0, ocr_error = NULL WHERE id = ?`, [0, 1, billId]);
+  return { id: billId, duplicate: false };
+}
+// account link: หน้า /payables/line-link (PIN บัญชี → LINE Login เดียวกับ HRMS) สร้าง nonce → LINE ส่ง accountLink กลับมาที่ webhook พร้อม nonce
+export async function createLineLinkNonce(db, { loginUserId, displayName }) {
+  const nonce = crypto.randomBytes(32).toString('base64url');
+  await db.query('INSERT INTO receiving_payable_line_links (nonce, login_user_id, display_name) VALUES (?, ?, ?)',
+    [nonce, String(loginUserId).slice(0, 64), String(displayName || '').slice(0, 255) || null]);
+  return nonce;
+}
+export async function finishLineLink(db, { lineUserId, nonce }) {
+  if (typeof nonce !== 'string' || !/^[A-Za-z0-9_-]{20,64}$/.test(nonce) || !lineUserId) return null;
+  const [rows] = await db.query(`SELECT login_user_id, display_name FROM receiving_payable_line_links
+    WHERE nonce = ? AND used_at IS NULL AND created_at > NOW() - INTERVAL 10 MINUTE`, [nonce]);
+  if (!rows.length) return null;
+  const [used] = await db.query('UPDATE receiving_payable_line_links SET used_at = NOW() WHERE nonce = ? AND used_at IS NULL', [nonce]);
+  if (!used.affectedRows) return null;
+  await db.query(`INSERT INTO receiving_payable_line_users (line_user_id, login_user_id, display_name, status) VALUES (?, ?, ?, 'active')
+    ON DUPLICATE KEY UPDATE login_user_id = VALUES(login_user_id), display_name = VALUES(display_name), status = 'active'`,
+  [String(lineUserId).slice(0, 64), rows[0].login_user_id, rows[0].display_name]);
+  return { display_name: rows[0].display_name || null };
 }
 
 export async function pageImage(db, { id, page }) {
