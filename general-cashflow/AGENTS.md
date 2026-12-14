@@ -1,3 +1,10 @@
+# KTC e-Tax Invoice import — 14 ธันวาคม 2026
+
+- Route `server/src/ktcEtaxInbox.js`, parser `server/src/domain/ktcEtax.js`, tests `server/test/ktcEtax.test.js`. ใบกำกับภาษี KTC เป็นหลักฐานค่าธรรมเนียมเท่านั้น ห้ามใช้แก้ยอดเงิน/fee/net หรือสถานะจับคู่; Krungthai settlement ยังเป็นตัวกำหนดเงิน
+- รหัส PDF = เลขผู้เสียภาษีบริษัท เก็บใน Railway `CASHFLOW_KTC_ETAX_PASSWORD` เท่านั้น ห้ามใส่ในโค้ด/รายงาน/raw_payload. ไฟล์ต้นฉบับ (signed) เก็บใน import, PDF ที่ปลดรหัสแล้วอยู่ใน attachment
+- อีเมลมาที่ Gmail ส่วนตัวของเจ้าของ ไม่ใช่ solao.acc; ต้องมี filter ส่งต่อก่อน runtime `ktc` จะเห็น. การตั้ง filter/ทริกเกอร์เป็น standing config ต้องได้อนุมัติแยก
+- KTC ตัดยอดราว 21:00: เงิน KTC ที่เข้าวันที่ไม่มียอดรูด ให้ดูบิลบัตรหลัง 21:00 ของวันก่อนและใบกำกับภาษีของวันนั้นก่อนสงสัยว่าเงินหาย. `repairGroupedKrungthaiKtcSettlements` ไม่รวมคู่ที่อีกวันยอดแคชเชียร์ KTC เป็น 0
+
 # Production audit release — 2026-11-04
 
 - ปล่อยfinalsource1b7e087e / deployment3e370775-305c-481b-a14f-ec007d01a754; sourcehash104ไฟล์ตรงhealthตามCHANGELOG. รุ่น899aมีDATE_PATTERN regressionและถูกแทนด้วยhotfixที่ผ่าน436/436
