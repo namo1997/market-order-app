@@ -170,7 +170,8 @@ manual category or bill-amount edits.
 | `LINE_BILL_CAPTURE_CHANNEL_SECRET` | LINE webhook signature verification (HMAC-SHA256). |
 | `LINE_BILL_CAPTURE_CHANNEL_ACCESS_TOKEN` | LINE Messaging API token (download image content, fetch sender profiles). |
 | `LINE_BILL_CAPTURE_ACCOUNTING_EXPORT_TOKEN` | Read-only token for the standalone management-accounting rounds/snapshot API. |
-| `LINE_BILL_CAPTURE_SILENT_MODE` | Set `1` to block every outbound LINE push while keeping webhook ingestion, image downloads, and chat capture active. This overrides validation-group replies and explicit admin transfer pushes. |
+| `LINE_BILL_CAPTURE_SILENT_MODE` | Set `1` to block every outbound LINE push while keeping webhook ingestion, image downloads, and chat capture active. This overrides validation-group replies and explicit admin transfer pushes. The one exception is the duplicate-bill reply below. |
+| `LINE_BILL_CAPTURE_DUPLICATE_ALERT_GROUPS` | Owner request 2026-12-14. JSON `["<groupId>"]` or `{ "<groupId>": { "mention_user_ids": ["U…"], "min_gap_minutes": 30 } }`. Empty/invalid = off. In listed groups, when an image is byte-identical to an older **bill** (`bill`/`bill_page`/`payment_voucher`) in the same group sent at least `min_gap_minutes` earlier, the bot **replies** (reply API + the image's `quoteToken`, never push) with when/who/what/amount and the original's payment status, tagging the listed users. Reply only within 50 s of the event (LINE reply-token limit is 1 minute); otherwise silent. Works even when `LINE_BILL_CAPTURE_SILENT_MODE=1`; to stop it, clear this variable. Code `src/duplicate-alert.js`, test `scripts/duplicate-alert-test.mjs`. |
 | `LINE_BILL_CAPTURE_DOWNLOAD_MAX_ATTEMPTS` | Maximum recovery cycles for a failed LINE image download (default 5, each cycle already retries the HTTP request three times). |
 | `LINE_BILL_CAPTURE_PUBLIC_BASE_URL` | Public HTTPS service origin used only to build a 15-minute HMAC-signed bill-image URL for explicit **แจ้งให้โอน** pushes. |
 | `LINE_BILL_CAPTURE_PUSH_MOCK` | `1` makes explicit admin push actions record a simulated send without contacting LINE. Forced on by `npm run preview`. |
@@ -456,6 +457,13 @@ Secrets are never committed. `.env` and `.env.*` are in `.gitignore` and `.docke
    the affected active transaction anchors and reopens their bill-owner rounds atomically; grouped
    transactions use the original earliest slip before mutation. Historical closing snapshots and
    closed/reopened audit fields remain available.
+   **Duplicate-bill reply (2026-12-14):** right after `markDownloaded` reports a byte-identical
+   duplicate, `processImageEvent` calls `maybeSendDuplicateAlert` (`src/duplicate-alert.js`). It only
+   acts for groups in `LINE_BILL_CAPTURE_DUPLICATE_ALERT_GROUPS`, never throws into the capture path,
+   writes nothing to the database, and logs `duplicate alert replied|skipped (<reason>)|failed`.
+   Reply API only: LINE does not count replies toward the message quota, while a group push counts
+   once per group member. Semantic duplicates (re-photographed bills) are found only after AI reads
+   the image, which is past the 1-minute reply window, so they are deliberately not announced.
    Before matching, semantic duplicate bills are checked using the same LINE group, normalized
    `doc_ref`, payable amount, and vendor tax ID/vendor name. A later matching bill is marked
    `status='duplicate'`, points to the first bill via `duplicate_of_item_id`, and cannot be
@@ -1050,6 +1058,7 @@ npm run eval -- --verbose --min 90
   view. Less-frequent AI actions live under the **เครื่องมือ AI** menu.
 - LINE Notify / Sheets export are not part of this service.
 - The read-only machine contract `/accounting-export/rounds` and `/accounting-export/rounds/:roundId/snapshot` is reserved for the standalone management-accounting service. It is protected by `LINE_BILL_CAPTURE_ACCOUNTING_EXPORT_TOKEN`; open rounds return status only and the snapshot route returns HTTP 409 without bill content until the day is closed. Each bank-transfer item includes `payer_account_name`, `payer_bank`, `payer_account_masked`, and `payer_accounts`; the same masked fields are present on each `raw_transaction.slip_members` entry.
+- Duplicate-bill replies (`LINE_BILL_CAPTURE_DUPLICATE_ALERT_GROUPS`, 2026-12-14) are the only message allowed while silent mode is on.
 - LINE remains silent by default. The only optional reply path is an explicit `ตรวจบิล` request in a group configured in `LINE_BILL_CAPTURE_VALIDATION_GROUPS`; the reply is sent to that same group. Production capture-only deployments set `LINE_BILL_CAPTURE_SILENT_MODE=1`, which hard-blocks that path and every explicit admin push without stopping webhook capture.
 
 ## 12. Glossary (Thai)

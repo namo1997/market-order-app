@@ -1687,6 +1687,29 @@ export const getItemById = async (id) =>
     return getItemByIdSync(database, id);
   });
 
+// ข้อมูลของบิลต้นฉบับ ใช้ตอนบอทตอบกลับในกลุ่มว่ารูปบิลนี้เคยส่งแล้ว (อ่านอย่างเดียว ไม่เขียนอะไร)
+export const getDuplicateAlertOriginal = async (id) =>
+  runRead((database) => {
+    const statement = database.prepare(
+      `SELECT ci.id, ci.source_type, ci.source_id, ci.sender_user_id, ci.category, ci.status,
+              ci.match_status, ci.supplier_name, ci.vendor_name, ci.bill_purpose,
+              ci.bill_total_value, ci.announced_amount, ci.event_timestamp_ms, ci.created_at,
+              (SELECT ls.display_name FROM line_senders ls
+                WHERE ls.source_type = ci.source_type AND ls.source_id = ci.source_id
+                  AND ls.user_id = ci.sender_user_id LIMIT 1) AS sender_display_name,
+              (SELECT COUNT(*) FROM capture_cash_payments cp
+                WHERE cp.bill_item_id = ci.id AND cp.status = 'confirmed') AS cash_payment_count
+       FROM capture_items ci
+       WHERE ci.id = ? LIMIT 1`,
+      [Number(id || 0)]
+    );
+    try {
+      return getFirstRow(statement) || null;
+    } finally {
+      statement.free();
+    }
+  });
+
 export const bindRecentBillAnnouncement = async ({
   sourceType,
   sourceId,

@@ -71,7 +71,8 @@ import {
   updateItemMetadata,
   updateExpenseProfile,
   upsertReceivedImage,
-  voidCashPayment
+  voidCashPayment,
+  getDuplicateAlertOriginal
 } from './db.js';
 import { renderDayReport } from './day-report.js';
 import {
@@ -100,6 +101,7 @@ import {
   startAiWorker
 } from './ai-worker.js';
 import { getConfiguredGroupSettings, pushLineGroupMessage, runConfiguredGroupChecks } from './group-check.js';
+import { maybeSendDuplicateAlert } from './duplicate-alert.js';
 import {
   ExternalRunnerError,
   READER_AGENTS,
@@ -467,6 +469,13 @@ const processImageEvent = async (event, source) => {
     });
     if (saved?.duplicate) {
       console.log(`[LINE CAPTURE] duplicate image marked: ${lineMessageId} -> item ${saved.duplicateOfItemId}`);
+      // ตอบกลับในกลุ่มว่ารูปบิลนี้เคยส่งแล้ว (เฉพาะกลุ่มที่เปิดไว้) ฟังก์ชันนี้ไม่โยน error
+      await maybeSendDuplicateAlert({
+        event,
+        source,
+        duplicateOfItemId: saved.duplicateOfItemId,
+        loadOriginal: getDuplicateAlertOriginal
+      });
     }
   } catch (error) {
     await markDownloadFailed({
