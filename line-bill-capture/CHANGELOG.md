@@ -23,6 +23,13 @@
     - #8816/#8798 คือบิลที่เจ้าของลอง
     - #7144/#6766 พี่ม่อน 4,900 ห่างกัน 7 วัน
 - ผลเทสต์บนไดรฟ์ข้อมูล (รอบพัฒนา): duplicate-chat-alert-test ผ่าน 90 ข้อ (เพิ่มเรื่องอาจซ้ำและอ่านแล้ว) และ duplicate-alert-test ผ่าน 57 ข้อ
+- ผลเทสต์ commit eac3b60 บน iMac (สำเนาจาก `git archive` ที่ `/Volumes/ข้อมูล/ทดสอบระบบ/line-bill-capture/eac3b60/`)
+  - `npm run check` ผ่านทุกขั้น
+    - duplicate-chat-alert-test 90 ข้อ
+    - duplicate-alert-test 57 ข้อ
+    - mobile3 25 ข้อ และ build ได้
+  - `npm run smoke` ผ่าน
+  - ปรับเงื่อนไขที่อยู่เทสต์แบบเดียวกับรอบก่อน ดู guard-adjusted.txt
 
 ## 2026-12-14 — แจ้งบิลซ้ำชั้น 2: AI เจอบิลเดิมที่เป็นไฟล์ใหม่ → เครื่องร้านพิมพ์เตือนในกลุ่ม
 
