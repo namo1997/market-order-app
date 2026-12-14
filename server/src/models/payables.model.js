@@ -243,6 +243,12 @@ export async function runnerStatus(db) {
   const count = name => Number(rows.find(row => row.ocr_status === name)?.n || 0);
   return { queued: count('queued'), reading: count('reading') };
 }
+// เลขที่บิล (ลองบิลจริง 14 ธ.ค. 69: ใบเสร็จ POS ของแพปลาภูเก็ตพิมพ์เลขชิดขวาบรรทัดบนป้าย "เลขที่:" → AI ตอบ null ทั้ง 2 ใบ)
+// เพิ่มเฉพาะคำสั่งของวางบิลเจ้าหนี้ ไม่แตะคำสั่งกลางของหน้ารับสินค้า
+export const PAYABLE_REF_HINT = `กติกาเพิ่มสำหรับ doc_ref (เลขที่บิล):
+- ใบเสร็จจากเครื่อง POS / ใบเสร็จม้วน มักพิมพ์ป้ายชิดซ้าย (เช่น "เลขที่:", "เลขที่ใบเสร็จ", "No.", "Receipt No.", "Bill No.", "INV") แต่ตัวเลขชิดขวา และตัวเลขอาจอยู่บรรทัดเดียวกัน บรรทัดบน หรือบรรทัดล่างของป้ายก็ได้ ให้จับคู่ป้ายกับตัวเลขชิดขวาที่อยู่ใกล้ที่สุดในหัวบิล แล้วใส่ตัวเลขนั้นเป็น doc_ref ตามที่พิมพ์ (รวมเลข 0 นำหน้า)
+- ห้ามใช้ เบอร์โทร เลขผู้เสียภาษี รหัสไปรษณีย์ วันที่ เวลา เลขโต๊ะ หรือจำนวนเงิน เป็น doc_ref
+- ถ้าหัวบิลไม่มีป้ายเลขที่และไม่มีเลขเอกสารจริง ให้ doc_ref = null`;
 // จองบิลที่รอนานสุด 1 ใบ (จองค้างเกิน 15 นาที = ตัวอ่านหลุด จองใหม่ได้) แล้วส่งคำสั่ง+schema+หน้าบิลให้ตัวอ่าน
 export async function runnerClaim(db, { now = new Date() } = {}) {
   const claim = crypto.randomUUID();
@@ -255,7 +261,7 @@ export async function runnerClaim(db, { now = new Date() } = {}) {
   const row = rows[0];
   const [pages] = await db.query('SELECT page_no, mime_type FROM receiving_payable_bill_images WHERE bill_id = ? ORDER BY page_no', [row.id]);
   const today = bangkokDate(now);
-  const prompt = `${BILL_OCR_SYSTEM_PROMPT.trim()}\n\nอ่านบิลทั้งหมด ${pages.length} หน้า และส่งคืนเฉพาะ JSON ตามโครงสร้างที่กำหนด`
+  const prompt = `${BILL_OCR_SYSTEM_PROMPT.trim()}\n\n${PAYABLE_REF_HINT}\n\nอ่านบิลทั้งหมด ${pages.length} หน้า และส่งคืนเฉพาะ JSON ตามโครงสร้างที่กำหนด`
     + `\ndelivery_date (ใช้อ้างอิงปีเท่านั้น): ${today}\nร้านตามที่ผู้ใช้เลือก: ${row.supplier_name}`;
   return { task: {
     bill_id: Number(row.id), claim, supplier_name: row.supplier_name, prompt, schema: BILL_OCR_JSON_SCHEMA.schema,

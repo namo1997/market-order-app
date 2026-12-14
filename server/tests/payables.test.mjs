@@ -244,6 +244,8 @@ test('payables iMac reader: a read request queues; the runner claims, returns th
 
   const { task } = await model.runnerClaim(db, { now: NOW });
   assert.equal(task.bill_id, batchBill.id); assert.match(task.prompt, /delivery_date \(ใช้อ้างอิงปีเท่านั้น\): 2026-12-11/); assert.match(task.prompt, /ร้านตามที่ผู้ใช้เลือก: พิสมัยปลาสด/);
+  // ลองบิลจริง 14 ธ.ค. 69: เลขที่บิลที่พิมพ์ชิดขวาคนละบรรทัดกับป้าย "เลขที่:" ต้องอ่านได้
+  assert.ok(task.prompt.includes(model.PAYABLE_REF_HINT)); assert.match(model.PAYABLE_REF_HINT, /บรรทัดบน หรือบรรทัดล่างของป้าย/); assert.match(model.PAYABLE_REF_HINT, /ห้ามใช้ เบอร์โทร/);
   assert.equal(task.schema.type, 'object'); assert.deepEqual(task.pages, [{ page_no: 1, path: `/api/payables/runner/bills/${batchBill.id}/pages/1`, file_extension: '.jpg' }]);
   assert.deepEqual(await model.runnerClaim(db, { now: NOW }), { task: null }, 'one claim per bill');
   await assert.rejects(model.runnerResult(db, { id: String(batchBill.id), body: { claim: 'wrong', analysis: {} }, now: NOW }), error => error.code === 'CLAIM_EXPIRED' && error.statusCode === 409);
