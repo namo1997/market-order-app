@@ -76,6 +76,13 @@ export function roundOf(date) {
   return { from, to, pay, label: `รอบ ${first ? 1 : 16}–${first ? 15 : lastDay(y, m)} ${MONTH[m - 1]} ${y + 543}` };
 }
 export const shiftRound = (round, step) => roundOf(step < 0 ? addDays(round.from, -1) : addDays(round.to, 1));
+// หน้ารอบจ่าย: นับวันถึงกำหนดจ่าย — รอบที่เลยกำหนดแล้วไม่บอก (ระบบไม่รู้ว่าจ่ายไปแล้วหรือยัง)
+export function payDue(pay, today) {
+  const days = Math.round((Date.parse(`${pay}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY);
+  return days === 0 ? 'จ่ายวันนี้' : days > 0 ? `อีก ${days} วัน` : '';
+}
+// สัดส่วนยอดร้านในรอบ (แถบยาวตามยอด) 0–100
+export const sharePercent = (part, whole) => (Number(whole) > 0 ? Math.max(0, Math.min(100, Math.round((Number(part) / Number(whole)) * 1000) / 10)) : 0);
 // บิลของรอบแยกตามร้าน (เรียงยอดมากก่อน): บิลที่บันทึกแล้วนับยอด ร่างนับแยก
 export function groupByShop(items = []) {
   const shops = new Map();

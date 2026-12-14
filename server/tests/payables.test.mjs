@@ -343,6 +343,11 @@ test('payables round summary: totals and bills by bill date between from and to;
   assert.match(calls[0][0], /doc_date BETWEEN \? AND \?/); assert.deepEqual(calls[0][1], ['2026-12-01', '2026-12-15']);
   await model.listBills(db, { query: { from: '2026-12-16', to: '2026-12-31' } });
   assert.match(calls[1][0], /b\.doc_date BETWEEN \? AND \? ORDER BY b\.doc_date DESC, b\.id DESC LIMIT 2000/);
+  // เจ้าของ 14 ธ.ค. 69 "ต้องขึ้นเป็นการ์ดแบบประวัติเลย": หน้าแรก = บิลที่เพิ่งถ่าย ใหม่สุดก่อน ไม่กรองวันที่บนบิล
+  await model.listBills(db, { query: { recent: '1' } });
+  assert.match(calls[2][0], /WHERE b\.status <> 'void' ORDER BY b\.id DESC LIMIT 30$/);
+  assert.equal(calls[2][1], undefined, 'no date filter');
+  await assert.rejects(model.listBills(db, { query: { recent: 'all' } }), /รายการไม่ถูกต้อง/);
   for (const bad of [{ from: '2026-12-15', to: '2026-12-01' }, { from: '2026-10-01', to: '2026-12-31' }, { from: '2026-12-01' }, { from: 'x', to: '2026-12-01' }]) {
     await assert.rejects(model.summary(db, { query: bad }), /ช่วงวันที่/, JSON.stringify(bad));
   }

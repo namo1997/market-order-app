@@ -342,7 +342,14 @@ export async function summary(db, { query = {}, now = new Date() }) {
 }
 
 // บิลของวันที่เลือก / ช่วงวัน (หน้ารวม) ตามวันที่บนบิล หรือของร้านในเดือน
+export const RECENT_LIMIT = 30;
 export async function listBills(db, { query = {} }) {
+  // ล่าสุด (เจ้าของ 14 ธ.ค. 69 "ต้องขึ้นเป็นการ์ดแบบประวัติเลย"): บิลที่เพิ่งถ่าย ใหม่สุดก่อน ไม่ว่าวันที่บนบิลเป็นวันไหน
+  if (query.recent !== undefined) {
+    if (String(query.recent) !== '1') fail('รายการไม่ถูกต้อง');
+    const [rows] = await db.query(`${SELECT_BILL} WHERE b.status <> 'void' ORDER BY b.id DESC LIMIT ${RECENT_LIMIT}`);
+    return { items: rows.map(row => view(row)) };
+  }
   const params = [];
   let where = `b.status <> 'void'`;
   const range = rangeOf(query);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { addDays, bangkokToday, batchBusy, groupByShop, roundOf, shiftRound, billState, inQueue, batchDayChips, batchState, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
+import { addDays, bangkokToday, batchBusy, groupByShop, payDue, roundOf, sharePercent, shiftRound, billState, inQueue, batchDayChips, batchState, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
 
 // เจ้าของ 11 ธ.ค. 2569: "วางบิลอยากให้ทำคล้ายๆ /receiving แต่สามารถเลือกวันที่ย้อนหลังง่ายๆ"
 // เลือก: บิลทีละใบ · วันที่บนบิล (AI เติม แก้ด้วยปุ่มลัด) · PIN บัญชี · หน้าแรก = บิลตามวัน + ยอดเดือน
@@ -51,8 +51,7 @@ test('payables page: looks like receiving, opens the camera on the tap, saves th
   assert.match(page, /<PrimaryAction icon="scan"[^\n]*\}>สแกนบิล<\/PrimaryAction>/);
   assert.match(page, /dayStrip\(today, date\)/, 'the day strip on the home page');
   assert.match(page, /className="pb-date-pick"[\s\S]*?type="date"[\s\S]*?min=\{minDate\} max=\{today\}/, 'tap the date for the calendar, today at most');
-  assert.match(page, /payablesAPI\.bills\(\{ date \}\)/, 'bills of the picked day');
-  assert.match(page, /payablesAPI\.summary\(\{ from: current\.from, to: current\.to \}\)/, 'and the pay round of that day');
+  assert.match(page, /payablesAPI\.bills\(\{ recent: 1 \}\)/, 'latest bills (owner 14 Dec 69: history cards, not the picked day)');
   assert.match(page, /payablesAPI\.create\(supplierKey, date\)/, 'a new bill starts on the picked day');
   assert.match(page, /const pickShop = shop => \{\s*const filePromise = capture\(\);/, 'camera opens within the tap');
   assert.match(page, /const save = next => \{\s*const filePromise = next \? capture\(\) : null;/);
@@ -133,10 +132,10 @@ test('payables round summary: shops by amount, saved bills counted, drafts apart
   ]);
   assert.deepEqual(shops.map(shop => [shop.supplier_key, shop.total, shop.saved.map(b => b.id), shop.drafts.map(b => b.id)]), [['sm:2', 500, [2], []], ['sm:1', 150.5, [1, 3], [4]]]);
   const page = await read('../src/pages/payables/Payables.jsx');
-  assert.match(page, /className="pb-month" onClick=\{\(\) => \{ setDone\(''\); setRound\(roundOf\(date\)\); \}\}/, 'the home round card opens the summary');
+  assert.match(page, /className="pb-round-link" onClick=\{\(\) => \{ setDone\(''\); setRound\(roundOf\(date\)\); \}\}><Icon name="calendar" \/>รอบจ่าย<\/button>/, 'home header opens the pay-round page');
   assert.match(page, /payablesAPI\.bills\(\{ from: round\.from, to: round\.to \}\)/);
   assert.match(page, /onClick=\{\(\) => window\.print\(\)\}>พิมพ์</);
-  assert.match(page, /<IconButton icon="back" label="ย้อนกลับ" onClick=\{onBack\} \/>\s*<h1 id="pb-summary-title">หน้ารวม<\/h1>/, 'back on the summary too');
+  assert.match(page, /<IconButton icon="back" label="ย้อนกลับ" onClick=\{onBack\} \/>\s*<h1 id="pb-summary-title">รอบจ่าย<\/h1>/, 'back on the pay-round page too');
   assert.match(page, /round \? \(\) => setRound\(null\)/, 'phone Back closes it');
   const css = await read('../src/pages/payables/payables.css');
   assert.match(css, /@media print \{[\s\S]*\.pb-print \{ display: block;/);
@@ -154,4 +153,37 @@ test('payables UX pass: keyboard keeps the field above the bar, batch says what 
   assert.match(page, /const readDate = differs \? differs\.bill_date/);
   const css = await read('../src/pages/payables/payables.css');
   assert.match(css, /bottom: calc\(var\(--sg-space-3\) \+ var\(--sg-safe-bottom\) \+ var\(--pb-keyboard, 0px\)\)/);
+});
+
+// เจ้าของ 14 ธ.ค. 69 (ลองบิลจริง): "ux ก็ทำได้ งง อยู่ครับ ต้องขึ้นเป็นการ์ดแบบประวัติเลย"
+// → หน้าแรก = การ์ดบิลที่เพิ่งถ่าย (ไม่กรองตามวันที่บนบิล) · ถ่ายหลายบิลใช้การ์ดเดียวกัน · "เสร็จ" กลับหน้าแรกเลย
+test('payables history cards: home lists the latest bills, batch shows the same card per photo, done goes home', async () => {
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /payablesAPI\.bills\(\{ recent: 1 \}\)/);
+  assert.doesNotMatch(page, /payablesAPI\.bills\(\{ date \}\)/, 'a back-dated bill must not vanish from home');
+  assert.match(page, /<h2 className="pb-recent-title">ล่าสุด<\/h2>/);
+  assert.equal((page.match(/<BillCard /g) || []).length, 2, 'home and batch share one card');
+  assert.match(page, /className="rc-document-card pb-card"/, 'the receiving history card');
+  assert.match(page, /setTimeout\(\(\) => setTick\(value => value \+ 1\), 5000\)/, 'cards still reading refresh until the total shows');
+  assert.match(page, /setBatch\(null\); setDone\(sent \? `ส่งแล้ว \$\{sent\} บิล` : ''\);/);
+  assert.doesNotMatch(page, />กลับหน้าแรก<|finished/);
+  const css = await read('../src/pages/payables/payables.css');
+  assert.doesNotMatch(css, /pb-batch-list/);
+});
+
+// เจ้าของ 14 ธ.ค. 69: "การแสดงผลของรอบการจ่ายแยกออกมาเป็นอีกหน้าสวยๆเลย" → หน้าแรกไม่มียอดรอบ มีปุ่ม "รอบจ่าย" เปิดหน้าแยก
+test('payables pay-round page: own page from the home header, big total with pay day countdown, shops with a share bar', async () => {
+  assert.equal(payDue('2026-12-20', '2026-12-14'), 'อีก 6 วัน');
+  assert.equal(payDue('2026-12-20', '2026-12-20'), 'จ่ายวันนี้');
+  assert.equal(payDue('2026-12-05', '2026-12-14'), '', 'a past pay day says nothing (paid or not is unknown)');
+  assert.equal(sharePercent(250, 1000), 25); assert.equal(sharePercent(1, 3), 33.3); assert.equal(sharePercent(5, 0), 0); assert.equal(sharePercent(2000, 1000), 100);
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.doesNotMatch(page, /pb-month|setSummary/, 'no round total on the home page any more');
+  assert.match(page, /<strong className="pb-round-amount">/);
+  assert.match(page, /จ่าย \{thaiDay\(round\.pay\)\}\{due && <b>\{due\}<\/b>\}/);
+  assert.match(page, /className="pb-share" aria-hidden="true"><i style=\{\{ width: `\$\{sharePercent\(shop\.total, state\?\.totals\?\.total\)\}%` \}\} \/>/);
+  assert.match(page, /round \? <RoundSummary round=\{round\} today=\{today\}/);
+  const css = await read('../src/pages/payables/payables.css');
+  assert.match(css, /\.solao \.pb-round-hero \{[^}]*background: var\(--sg-action\); color: var\(--sg-on-action\);/);
+  assert.doesNotMatch(css, /pb-month|pb-round-total/);
 });
