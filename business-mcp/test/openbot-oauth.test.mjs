@@ -55,7 +55,7 @@ test('OpenBot connects through the owner consent page, PKCE, refresh and read-on
 
     const call = await fetch(`${base}/mcp`, {method: 'POST', headers: {authorization: `Bearer ${tokens.access_token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream'}, body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list', params: {}})});
     assert.equal(call.status, 200);
-    assert.equal(rpcResult(await call.text()).result.tools.length, 17);
+    assert.equal(rpcResult(await call.text()).result.tools.length, 18);
 
     const refreshed = await fetch(`${base}/oauth/token`, {method: 'POST', body: new URLSearchParams({grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: client.client_id})});
     assert.equal(refreshed.status, 200);

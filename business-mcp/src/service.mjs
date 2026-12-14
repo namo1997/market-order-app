@@ -2,6 +2,7 @@ import {requireScope} from './config.mjs';
 import {readMarket, readCashflow, callHrms, readLineRounds, readLineSnapshot} from './readers.mjs';
 import {createHrOperations} from './hr-operations.mjs';
 import {createSalesItems, readMarketItems} from './sales-items.mjs';
+import {createCashVariance} from './cash-variance.mjs';
 
 export function date(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) throw new Error('Invalid calendar date');
@@ -31,12 +32,13 @@ export function createService(config, client, readers = {readMarket, readMarketI
   };
   const hrOperations = createHrOperations(config, client, readers, scopedRange, scoped);
   const salesItems = createSalesItems(config, client, readers, scopedRange, scoped);
+  const cashVariance = createCashVariance(config, client, readers, scopedRange, scoped, previousDay);
   const describe = () => ({
     schema_version: '1.0', read_only: true, branches: client.branches,
     sources: [
       {name: 'MARKET_ORDER_CLICKHOUSE', date_kind: 'SALE_DATE', dimensions: ['branch', 'date', 'daily', 'product_group', 'top_item', 'item_search_by_name_or_barcode', 'exact_barcode_period_sales'], limits: ['AS_REPORTED', 'possible duplicates or lag', 'item search source cap 1000; narrow search if incomplete', 'not a full product master, inventory or cost ledger']},
       {name: 'HRMS', date_kind: 'CALENDAR_YEAR_AND_LAST_7_DAYS', dimensions: ['branch', 'active_headcount', 'leave_status', 'attendance_review', ...(client.allow_hr_operations === true ? ['employee_names_and_ids', 'leave_requests_by_date', 'saved_attendance_by_date', 'effective_roster_and_shifts', 'annual_leave_balance_components',...(client.allow_hr_leave_reasons===true ? ['leave_reasons_if_source_authorized'] : [])] : []), 'person_if_authorized'], limits: ['overview is not full requested range', 'operational details separately authorized and paginated', 'salary and contact fields excluded; leave reasons separately authorized', 'unknown roster or missing scans do not prove absence']},
-      {name: 'GENERAL_CASHFLOW', date_kind: 'RECEIPT_DATE_AND_PRIOR_RESIDUALS', dimensions: ['branch', 'receipt', 'variance', 'channel', 'issues'], limits: ['stored POS snapshot', 'refunds unavailable', 'paginated residual candidates']},
+      {name: 'GENERAL_CASHFLOW', date_kind: 'RECEIPT_DATE_AND_PRIOR_RESIDUALS', dimensions: ['branch', 'receipt', 'variance', 'channel', 'issues', 'daily_actual_money_vs_pos_variance'], limits: ['stored POS snapshot', 'refunds unavailable', 'business_read_receipts history lists only the requested day plus residuals over 100 THB', 'for daily/monthly over-short use business_read_cash_variance (actual money vs POS); cashier_variance is cashier-written, not money']},
       {name: 'LINE_BILL', date_kind: 'ROUND_DATE', dimensions: ['branch', 'round_status', 'closed_round_snapshot_if_authorized'], limits: ['open rounds status only', 'not actual expense or paid total']}
     ],
     rules: ['Null means unknown, never zero', 'Join only by verified IDs in BUSINESS_BRANCH_MAP_JSON', 'No write tool or arbitrary SQL', 'A missing source gives PARTIAL and missing_coverage']
@@ -169,14 +171,21 @@ export function createService(config, client, readers = {readMarket, readMarketI
     const seen = new Set(cursor.seen);
     const rows = raw.rows.filter(row => row.branch_code === branch.cashflow_code && row.business_date >= period.from && row.business_date <= period.to);
     const page = rows.slice(cursor.index, cursor.index + input.limit);
+    // Cash Flow pins the requested day's receipt on page one and returns it again on the
+    // history page that holds its id. Skip that known repeat; any other repeat is still an error.
+    const fresh = [];
     for (const row of page) {
-      if (row.receipt_id == null) continue;
+      if (row.receipt_id == null) {fresh.push(row); continue;}
       const id = String(row.receipt_id);
-      if (seen.has(id)) throw new Error('Duplicate receipt across pages');
+      if (seen.has(id)) {
+        if (row.business_date === day) continue;
+        throw new Error('Duplicate receipt across pages');
+      }
       seen.add(id);
+      fresh.push(row);
     }
     const next = cursor.index + page.length < rows.length ? {source: cursor.source, index: cursor.index + page.length, seen: [...seen]} : raw.pagination.next_cursor ? {source: raw.pagination.next_cursor, index: 0, seen: [...seen]} : null;
-    return {source: 'GENERAL_CASHFLOW', branch: branch.code, day, period, status: next ? 'PARTIAL' : 'OK', rows: input.receipt_id ? page.filter(row => String(row.receipt_id) === input.receipt_id) : page, coverage: raw.coverage, next_cursor: next ? Buffer.from(JSON.stringify(next)).toString('base64url') : null};
+    return {source: 'GENERAL_CASHFLOW', branch: branch.code, day, period, status: next ? 'PARTIAL' : 'OK', rows: input.receipt_id ? fresh.filter(row => String(row.receipt_id) === input.receipt_id) : fresh, coverage: raw.coverage, next_cursor: next ? Buffer.from(JSON.stringify(next)).toString('base64url') : null};
   }
 
   async function findings(input = {}) {
@@ -222,5 +231,5 @@ export function createService(config, client, readers = {readMarket, readMarketI
     return {schema_version: '1.0', read_only: true, id: input.finding_id, status: 'PARTIAL', evidence: null, next_source_cursor: cursor, interpretation: 'Stopped after 10 pages; not enough evidence to determine current state'};
   }
 
-  return {describe, overview, analyze, sales, lineRounds, lineSnapshot, person, receipts, findings, finding, hrRead:hrOperations.read, searchSalesItems:salesItems.search, readSalesItem:salesItems.read};
+  return {describe, overview, analyze, sales, lineRounds, lineSnapshot, person, receipts, findings, finding, hrRead:hrOperations.read, cashVariance:cashVariance.read, searchSalesItems:salesItems.search, readSalesItem:salesItems.read};
 }

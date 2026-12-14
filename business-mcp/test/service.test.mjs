@@ -59,12 +59,18 @@ test('closed LINE snapshot removes raw transaction fields and paginates', async 
   assert.equal(result.summary.confirmed_count, 1);
 });
 
-test('receipt pages reject duplicates and only return authorized branch', async () => {
+test('receipt pages skip the pinned day repeat, reject other duplicates and only return authorized branch', async () => {
   const service = createService(config, client, readers);
   const first = await service.receipts({branch: 'KK', from: '2026-10-05', to: '2026-10-05', limit: 1});
   assert.deepEqual(first.rows.map(row => row.receipt_id), [1]);
   assert.ok(first.next_cursor);
-  await assert.rejects(service.receipts({branch: 'KK', from: '2026-10-05', to: '2026-10-05', limit: 1, cursor: first.next_cursor}), /Duplicate/);
+  // Cash Flow returns the requested day's receipt again on the history page that holds its id.
+  const second = await service.receipts({branch: 'KK', from: '2026-10-05', to: '2026-10-05', limit: 1, cursor: first.next_cursor});
+  assert.deepEqual(second.rows, []);
+  const history = {...readers, readCashflow: async () => ({source: 'GENERAL_CASHFLOW', day: '2026-10-05', rows: [{receipt_id: 7, branch_code: 'KK', business_date: '2026-10-01', exceeds_100_thb: true}], pagination: {complete: false, next_cursor: '9'}, coverage: {}})};
+  const other = createService(config, client, history);
+  const page = await other.receipts({branch: 'KK', from: '2026-10-01', to: '2026-10-05', limit: 1});
+  await assert.rejects(other.receipts({branch: 'KK', from: '2026-10-01', to: '2026-10-05', limit: 1, cursor: page.next_cursor}), /Duplicate/);
 });
 
 test('findings have stable IDs and reread evidence without claiming resolution', async () => {

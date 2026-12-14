@@ -144,8 +144,8 @@ test('new tools are read-only and return structured item data through the MCP tr
   };
   await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'item-test',version:'1'}},1);
   const list = await rpc('tools/list',{},2);
-  assert.equal(list.tools.length,17);
-  for (const name of ['business_search_sales_items','business_read_sales_item']) {
+  assert.equal(list.tools.length,18);
+  for (const name of ['business_search_sales_items','business_read_sales_item','business_read_cash_variance']) {
     assert.equal(list.tools.find(tool=>tool.name===name).annotations.readOnlyHint,true);
   }
   const result = await rpc('tools/call',{name:'business_read_sales_item',arguments:{...scope,barcode:'A01'}},3);

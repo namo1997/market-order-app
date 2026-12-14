@@ -78,7 +78,7 @@ test('Claude connects with the bare Gateway URL through discovery, PKCE, refresh
     for (const path of ['/', '/mcp']) {
       const call = await listTools(`${base}${path}`, tokens.access_token);
       assert.equal(call.status, 200, path);
-      assert.equal(rpcResult(await call.text()).result.tools.length, 17, path);
+      assert.equal(rpcResult(await call.text()).result.tools.length, 18, path);
     }
 
     const refreshed = await fetch(`${base}/oauth/token`, {method: 'POST', body: new URLSearchParams({grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: client.client_id, resource: `${env.BUSINESS_PUBLIC_URL}/mcp`})});

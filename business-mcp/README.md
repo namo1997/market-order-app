@@ -11,7 +11,11 @@ Gateway แบบอ่านอย่างเดียวสำหรับภ
 | General Cashflow | จำนวนใบรับเงิน/รายการผลต่างบนหน้าที่อ่าน | รายการ, ช่องทาง, ประเด็น, cursor | วันปลายทางและผลต่างย้อนหลัง; POS เป็น snapshot, คืนเงิน/สถานะปิดจริงไม่ครบ |
 | LINE Bill | สถานะรอบบิล | snapshot รอบปิด, รายการแบบแบ่งหน้า | รอบเปิดอ่านได้แค่สถานะ; ไม่ใช่ยอดจ่ายจริงโดยอัตโนมัติ |
 
-เครื่องมือ: `business_describe_sources`, `business_get_overview`, `business_analyze`, `business_read_sales`, `business_read_receipts`, `business_read_line_rounds`, `business_read_line_snapshot`, `business_read_person`, `business_list_findings`, `business_get_finding`. Findings เป็นข้อสังเกตจาก Cash Flow ที่อ่านใหม่แต่ละครั้ง มี ID คงที่สำหรับกลับไปตรวจหลักฐาน แต่ยังไม่มีประวัติสถานะถาวรหรือการยืนยันว่าแก้แล้ว. ไม่มี SQL อิสระหรือเครื่องมือเขียนข้อมูล.
+เครื่องมือ: `business_describe_sources`, `business_get_overview`, `business_analyze`, `business_read_sales`, `business_read_receipts`, `business_read_cash_variance`, `business_read_line_rounds`, `business_read_line_snapshot`, `business_read_person`, `business_list_findings`, `business_get_finding`. Findings เป็นข้อสังเกตจาก Cash Flow ที่อ่านใหม่แต่ละครั้ง มี ID คงที่สำหรับกลับไปตรวจหลักฐาน แต่ยังไม่มีประวัติสถานะถาวรหรือการยืนยันว่าแก้แล้ว. ไม่มี SQL อิสระหรือเครื่องมือเขียนข้อมูล.
+
+`business_read_cash_variance` ให้เงินขาด/เกินรายวันสูงสุด 31 วันในครั้งเดียว โดยยึด **เงินเข้าจริงเทียบ POS** (เงินเข้าธนาคาร + ค่าธรรมเนียมบัตร/Grab + เงินสดที่ตรวจนับแล้วรวมเงินทอนเช้า + จ่ายหน้าร้านตามที่บันทึก + ปรับยอด) ลบ (POS + เงินทอนเช้า + มัดจำรับ - มัดจำใช้) สูตรเดียวกับ `actual_reconciled_variance` ของ Cash Flow แต่ช่องทางที่ไม่มีรายการนับ 0. วันที่ยังขาดหลักฐานเงินเข้า (เช่นเงินสดยังไม่ตรวจใน Cash Flow, Grab ยังไม่เข้า) ได้ `WAITING_MONEY_EVIDENCE` ค่า null พร้อมรายการที่รอ ไม่รวมในยอดยืนยัน. `cashier_variance` คือยอดที่แคชเชียร์เขียน แสดงเพื่ออ้างอิงเท่านั้น. Cash Flow อ่านได้ทีละคำขอ (429 ถ้ามีคำขออื่นค้าง, 60 ครั้ง/นาที) จึงอ่านทีละวันและลองซ้ำเมื่อเจอ 429; ทั้งเดือนใช้ราว 25–30 วินาที.
+
+`business_read_receipts`: Cash Flow ใส่ใบส่งเงินของวันที่ถามไว้หน้าแรกเสมอ และส่งซ้ำในหน้าประวัติที่มี id นั้น Gateway ข้ามแถวซ้ำของวันนั้น (ก่อนหน้านี้หยุดด้วย Duplicate receipt across pages) แถวซ้ำแบบอื่นยัง error. หน้าประวัติแสดงเฉพาะวันที่ผลต่างเกิน 100 บาท จึงไม่ใช่รายการครบทุกวัน.
 
 ## สินค้า/เมนูรายตัว — Production 9 ตุลาคม 2026
 
