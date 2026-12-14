@@ -6,6 +6,7 @@ import { canReadReceivingLedger } from '../models/receiving-admin-access.js';
 import { handleReceivingError } from '../controllers/receiving-documents.controller.js';
 import * as model from '../models/payables.model.js';
 import { lineLinkStart, lineWebhook } from '../services/payables-line.js';
+import * as notices from '../models/payables-line-notice.js';
 
 // วางบิลเจ้าหนี้ (เจ้าของสั่ง 11 ธ.ค. 2569): เข้าด้วย PIN บัญชี (แบบปุ่มสั่งซื้อทั่วไป) หรือ session แอดมิน/บัญชีของระบบสั่งของ
 // PIN ตั้งที่ env PAYABLES_PIN; Production ต้องตั้งเอง (ไม่มีค่าเริ่มต้น) ไม่งั้นตอบ 503
@@ -118,6 +119,10 @@ runner.get('/bills/:id/pages/:page', async (req, res, next) => {
     return res.send(data);
   } catch (error) { return handleReceivingError(error, res, next, req); }
 });
+// ผลอ่านบิลที่มาทาง LINE → iMac พิมพ์ตอบในแชท 1:1 ของ OA (token เดียวกับตัวอ่าน)
+runner.get('/line-notices/status', endpoint(() => notices.lineNoticeStatus(pool)));
+runner.post('/line-notices/claim', express.json({ limit: '8kb' }), endpoint(req => notices.claimLineNotices(pool, { limit: req.body?.limit })));
+runner.post('/line-notices/:id/result', express.json({ limit: '8kb' }), endpoint(req => notices.lineNoticeResult(pool, { id: req.params.id, body: req.body })));
 router.use('/runner', runner);
 router.use(payablesAccess);
 router.get('/suppliers', endpoint(req => model.searchSuppliers(pool, { query: req.query })));

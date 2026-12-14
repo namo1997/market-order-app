@@ -7,6 +7,7 @@ import { autoSaveAllowed, editsFromBody, matchShop, payableWarnings, shopKey } f
 import * as model from '../src/models/payables.model.js';
 import { LINE_TEXT, handleLineEvents, isPayablesLineState, lineConfig, lineWebhook, linkStart, payablesLineCallback, payablesLineCallbackGate, verifySignature } from '../src/services/payables-line.js';
 import payablesRoutes from '../src/routes/payables.routes.js';
+import { claimLineNotices, lineNoticeResult, lineNoticeStatus, lineNoticeText, shortShopName, NOTICE_MAX_ATTEMPTS } from '../src/models/payables-line-notice.js';
 
 // เจ้าของ 14 ธ.ค. 69: "หาช่องไลน์ที่ว่างสำหรับส่งรูปบิลเข้า line oa เพื่อทำเป็นระบบเลย" · "เป็นระบบที่ควบคู่กันไปกับที่เรามี (อีก 1 ช่องทาง)"
 // เลือกแล้ว: OA "ตอบได้แหละ" · แชทตรง ยืนยันตัวด้วย LINE Login เดียวกับ HRMS · AI อ่านชื่อร้านเอง · 1 รูป = 1 บิล
@@ -51,9 +52,9 @@ test('LINE bills: no shop = warning that blocks saving by itself; the form can p
 
 // ฐานข้อมูลจำลองเฉพาะคำสั่งของช่องทาง LINE + การอ่าน/บันทึกบิล
 function fakeDb() {
-  const bills = new Map(); const images = []; const users = new Map(); const links = new Map(); let nextId = 1;
+  const bills = new Map(); const images = []; const users = new Map(); const links = new Map(); const notices = new Map(); let nextId = 1;
   const view = b => ({ ...b, doc_date_iso: b.doc_date });
-  const db = { bills, images, users, links, async query(sql, params = []) {
+  const db = { bills, images, users, links, notices, async query(sql, params = []) {
     const s = sql.replace(/\s+/g, ' ').trim();
     if (s.startsWith('CREATE TABLE') || s.startsWith('SELECT COLUMN_NAME') || s.startsWith('ALTER TABLE')) return [[]];
     if (s.startsWith('SELECT line_user_id, login_user_id, display_name FROM receiving_payable_line_users')) return [[users.get(params[0])].filter(u => u?.status === 'active')];
@@ -90,6 +91,25 @@ function fakeDb() {
       Object.assign(bills.get(params.at(-1)), { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[3], status: params[6], warnings_json: params[7] }); return [{}];
     }
     if (s.startsWith('SELECT id, doc_ref,') || s.includes('FROM receiving_documents')) return [[]];
+    if (s.startsWith('UPDATE receiving_payable_bills SET ocr_status = ?, ocr_claim = NULL, ocr_error = ?')) { Object.assign(bills.get(params[2]), { ocr_status: params[0], ocr_claim: null, ocr_error: params[1] }); return [{}]; }
+    // คิวแจ้งผลทาง LINE (iMac พิมพ์ตอบ)
+    if (s.startsWith('INSERT IGNORE INTO receiving_payable_line_notices')) {
+      if ([...notices.values()].some(n => n.bill_id === params[0])) return [{ affectedRows: 0 }];
+      const id = notices.size + 1; notices.set(id, { id, bill_id: params[0], line_message_id: params[1], text: params[2], status: 'pending', claim: null, attempts: 0, error: null }); return [{ affectedRows: 1 }];
+    }
+    if (s.startsWith("UPDATE receiving_payable_line_notices SET status = 'claimed'")) {
+      const take = Number(/LIMIT (\d+)/.exec(s)[1]);
+      const list = [...notices.values()].filter(n => n.status === 'pending' || (n.status === 'claimed' && n.stale)).slice(0, take);
+      for (const n of list) Object.assign(n, { status: 'claimed', claim: params[0], stale: false, attempts: n.attempts + 1 });
+      return [{ affectedRows: list.length }];
+    }
+    if (s.startsWith('SELECT id, bill_id, line_message_id, text, attempts FROM receiving_payable_line_notices WHERE claim = ?')) return [[...notices.values()].filter(n => n.claim === params[0])];
+    if (s.startsWith('SELECT id, attempts FROM receiving_payable_line_notices')) { const n = notices.get(params[0]); return [n && n.claim === params[1] && n.status === params[2] ? [n] : []]; }
+    if (s.startsWith('UPDATE receiving_payable_line_notices SET status = ?, claim = NULL')) { Object.assign(notices.get(params[2]), { status: params[0], claim: null, error: params[1] }); return [{}]; }
+    if (s.startsWith('SELECT status, COUNT(*) AS n FROM receiving_payable_line_notices')) {
+      const counts = {}; for (const n of notices.values()) counts[n.status] = (counts[n.status] || 0) + 1;
+      return [Object.entries(counts).map(([status, n]) => ({ status, n }))];
+    }
     throw new Error(`fake db: unexpected SQL ${s.slice(0, 90)}`);
   } };
   return db;
@@ -242,4 +262,83 @@ test('payables bill numbers: all-digit numbers stay; phone / tax-id shapes do no
   const done = await model.runnerResult(db, { id: String(task.bill_id), body: { claim: task.claim, model: 'claude',
     analysis: { doc_kind: 'bill', supplier_name: 'แพปลาภูเก็ต', doc_ref: '06052210', doc_date: '2026-12-12', total: 3060, lines: [{ bill_text: 'กุ้งขาว', amount: 3060 }] } }, now: NOW });
   assert.equal(done.doc_ref, '06052210'); assert.deepEqual(done.warnings, []); assert.equal(done.status, 'saved');
+});
+
+// เจ้าของ 14 ธ.ค. 69: "ผมอยากให้ออกแบบการส่งข้อความกลับมาเลยแบบสั้น" · "ใส่ชื่อซัพพลายเออร์สั้นๆ และวันที่รับสินค้ากำกับ" · "การตอบไลน์ใช้ imac ตอบเอา"
+test('LINE notice text: one short line — short shop · bill date · total; ✓ saved, ⚠ needs a look', () => {
+  assert.equal(shortShopName('บจก.จันทิราฟู้ดแอนด์ซัพพลาย จำกัด (แพปลาภูเก็ต)'), 'แพปลาภูเก็ต');
+  assert.equal(shortShopName('บริษัท ไทยน้ำทิพย์ คอมเมอร์เชียล จำกัด'), 'ไทยน้ำทิพย์ คอมเมอร์เชียล');
+  assert.equal(shortShopName('บจก.ไทยน้ำทิพย์ คอร์เปอเรชั่น จำกัด (มหาชัน)'), 'ไทยน้ำทิพย์ คอร์เปอเรชั่น');
+  assert.equal(shortShopName('Asiamart | เอเซียเกษตรรุ่งวิไล ขายส่งสินค้าอุปโภค '), 'Asiamart');
+  assert.equal(shortShopName('เจ๊แวววาไก่สด'), 'เจ๊แวววาไก่สด');
+  assert.equal(shortShopName('ก'.repeat(40)).length, 30);
+  const base = { supplier_key: 'sm:8', supplier_name: 'บจก.จันทิราฟู้ดแอนด์ซัพพลาย จำกัด (แพปลาภูเก็ต)', doc_date: '2026-12-14', total: 4329.6 };
+  assert.equal(lineNoticeText({ ...base, status: 'saved', warnings: [] }), '✓ แพปลาภูเก็ต · 14 ธ.ค. · 4,329.60');
+  assert.equal(lineNoticeText({ ...base, status: 'draft', total: 1157.8, warnings: [{ code: 'DUPLICATE' }] }), '⚠ แพปลาภูเก็ต · 14 ธ.ค. · 1,157.80 · ซ้ำ');
+  assert.equal(lineNoticeText({ ...base, supplier_key: 'none', supplier_name: 'รอระบุร้าน', status: 'draft', total: 1000, warnings: [{ code: 'NO_SHOP' }] }), '⚠ ไม่รู้ร้าน · 14 ธ.ค. · 1,000.00');
+  assert.equal(lineNoticeText({ ...base, status: 'draft', total: null, warnings: [{ code: 'NO_TOTAL' }] }), '⚠ แพปลาภูเก็ต · 14 ธ.ค. · ไม่เห็นยอด');
+  assert.equal(lineNoticeText({ ...base, status: 'draft', warnings: [{ code: 'NO_REF' }, { code: 'SUM_MISMATCH' }] }), '⚠ แพปลาภูเก็ต · 14 ธ.ค. · 4,329.60 · ยอดไม่ตรง');
+  assert.equal(lineNoticeText({ ocr_status: 'failed' }), '✕ อ่านไม่ได้ · ตรวจในหน้าวางบิล');
+});
+
+test('LINE notice queue: LINE bills read by the iMac queue one line each for the iMac to type; app bills never; sent once; iMac down = stays queued', async () => {
+  const db = fakeDb(); const api = fakeApi();
+  db.users.set('Uaccount', { line_user_id: 'Uaccount', login_user_id: 'Ulogin', display_name: 'Namo', status: 'active' });
+  await handleLineEvents(db, [message(500), message(501), message(502)], { api, config: CONFIG, now: NOW });
+  assert.ok(api.replies.every(r => r.messages.every(m => m.text === 'รับบิลแล้ว ✓')), 'the free reply only says "received"');
+  const read = async analysis => {
+    const { task } = await model.runnerClaim(db, { now: NOW });
+    return model.runnerResult(db, { id: String(task.bill_id), body: { claim: task.claim, analysis, model: 'claude' }, now: NOW });
+  };
+  await read({ doc_kind: 'bill', supplier_name: 'แพปลาภูเก็ต', doc_ref: '06052210', doc_date: '2026-12-12', total: 3060, lines: [{ bill_text: 'กุ้งขาว', amount: 3060 }] });
+  await read({ doc_kind: 'bill', supplier_name: 'ป้าศรี ผักสด', doc_ref: '87', doc_date: '2026-12-14', total: 845, lines: [{ bill_text: 'หอมแดง', amount: 845 }] });
+  // อ่านไม่ได้ครบ 3 ครั้ง = แจ้ง "อ่านไม่ได้"
+  for (let i = 0; i < 3; i++) {
+    const { task } = await model.runnerClaim(db, { now: NOW });
+    await model.runnerFail(db, { id: String(task.bill_id), body: { claim: task.claim, error: 'claude exit 1' } });
+  }
+  assert.deepEqual([...db.notices.values()].map(n => [n.line_message_id, n.text]), [
+    ['500', '✓ แพปลาภูเก็ต · 12 ธ.ค. · 3,060.00'],
+    ['501', '⚠ ไม่รู้ร้าน · 14 ธ.ค. · 845.00'],
+    ['502', '✕ อ่านไม่ได้ · ตรวจในหน้าวางบิล'],
+  ]);
+  assert.equal(api.replies.length, 3, 'only the 3 instant "received" replies; results never go out by LINE API (no push, no late reply)');
+
+  // บิลจากหน้าวางบิลเดิมไม่แจ้งทาง LINE
+  db.bills.set(99, { id: 99, supplier_key: 'sm:8', supplier_name: 'แพปลาภูเก็ต', period: '2026-12', status: 'draft', doc_date: '2026-12-14', source: 'app', line_message_id: null, ocr_status: 'queued', read_keep_date: 0, read_auto_save: 1 });
+  db.images.push({ id: 99, bill_id: 99, page_no: 1, mime_type: 'image/jpeg', image_data: Buffer.from('x') });
+  await read({ doc_kind: 'bill', supplier_name: 'แพปลาภูเก็ต', doc_ref: '9', doc_date: '2026-12-14', total: 10, lines: [{ bill_text: 'x', amount: 10 }] });
+  assert.equal(db.notices.size, 3);
+
+  // iMac รับคิว → ส่งได้ 1 / LINE ให้รอ 1 (กลับเข้าคิว) / ส่งไม่ได้ 1 (ค้างไว้ให้เห็น)
+  const first = await claimLineNotices(db, { limit: 5 });
+  assert.equal(first.notices.length, 3); assert.equal(first.notices[0].text, '✓ แพปลาภูเก็ต · 12 ธ.ค. · 3,060.00');
+  assert.deepEqual((await claimLineNotices(db)).notices, [], 'claimed items are not handed out twice');
+  await assert.rejects(lineNoticeResult(db, { id: first.notices[0].id, body: { claim: 'wrong', sent: true } }), /ไม่พบงานที่รับไว้/);
+  assert.equal((await lineNoticeResult(db, { id: first.notices[0].id, body: { claim: first.claim, sent: true } })).status, 'sent');
+  assert.equal((await lineNoticeResult(db, { id: first.notices[1].id, body: { claim: first.claim, sent: false, retry: true, error: 'รอก่อน' } })).status, 'pending');
+  assert.equal((await lineNoticeResult(db, { id: first.notices[2].id, body: { claim: first.claim, sent: false, error: 'ไม่พบห้องแชท' } })).status, 'failed');
+  assert.deepEqual(await lineNoticeStatus(db), { sent: 1, pending: 1, failed: 1 });
+  // iMac ค้างหลังรับคิว: เกิน 10 นาทีแจกใหม่
+  const again = await claimLineNotices(db);
+  assert.deepEqual(again.notices.map(n => n.line_message_id), ['501']);
+  db.notices.get(again.notices[0].id).stale = true;
+  assert.deepEqual((await claimLineNotices(db)).notices.map(n => n.line_message_id), ['501'], 'a stuck claim is handed out again, not lost');
+  // ลองใหม่ได้จำกัดครั้ง แล้วค้างเป็น "ส่งไม่ได้"
+  const stuck = db.notices.get(again.notices[0].id);
+  Object.assign(stuck, { status: 'pending', claim: null, attempts: NOTICE_MAX_ATTEMPTS - 1 });
+  const last = await claimLineNotices(db);
+  assert.equal((await lineNoticeResult(db, { id: stuck.id, body: { claim: last.claim, retry: true, error: 'รอก่อน' } })).status, 'failed');
+});
+
+test('LINE notice routes: only the iMac runner token; claim and result over HTTP', async () => {
+  const app = express(); app.use('/api/payables', payablesRoutes);
+  const before = process.env.PAYABLES_RUNNER_TOKEN;
+  delete process.env.PAYABLES_RUNNER_TOKEN;
+  const off = await expressRequest(app, '/api/payables/runner/line-notices/claim', { method: 'POST', headers: { authorization: 'Bearer x'.padEnd(40, 'x') } });
+  assert.equal(off.status, 503);
+  process.env.PAYABLES_RUNNER_TOKEN = 'r'.repeat(32);
+  const wrong = await expressRequest(app, '/api/payables/runner/line-notices/claim', { method: 'POST', headers: { authorization: `Bearer ${'w'.repeat(32)}` } });
+  assert.equal(wrong.status, 401);
+  if (before === undefined) delete process.env.PAYABLES_RUNNER_TOKEN; else process.env.PAYABLES_RUNNER_TOKEN = before;
 });

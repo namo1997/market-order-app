@@ -2,6 +2,17 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
+## 2026-12-14 — วางบิลเจ้าหนี้ LINE: ผลอ่านบิลใส่คิวให้ iMac พิมพ์ตอบในแชท (ไม่ใช้ push) — สถานะ: **Local (branch `market/payables-line-notice-20261214`) รอ deploy**
+
+- เจ้าของ: "ผมอยากให้ออกแบบการส่งข้อความกลับมาเลยแบบสั้นครับ" · "ใส่ชื่อซัพพลายเออร์สั้นๆ และวันที่รับสินค้ากำกับ" · "การตอบไลน์ใช้ imac ตอบเอา" (กติกากลางข้อ 6: ห้าม push/broadcast เพราะ OA ฟรี 300 ข้อความ/เดือน)
+- reply ฟรีของ LINE ยังตอบ "รับบิลแล้ว ✓" ทันทีเหมือนเดิม; พออ่านเสร็จ (ตัวอ่าน iMac หรือ API) บิลที่ `source='line'` ใส่คิวตารางใหม่ `receiving_payable_line_notices` (สร้างเองตอนใช้ครั้งแรก; unique `bill_id` = ใบละครั้งเดียว) ข้อความบรรทัดเดียว:
+  - `✓ แพปลาภูเก็ต · 12 ธ.ค. · 3,060.00` (บันทึกเองแล้ว) / `⚠ ไม่รู้ร้าน · 14 ธ.ค. · 845.00` / `⚠ แพปลาภูเก็ต · 14 ธ.ค. · 1,157.80 · ซ้ำ` / `✕ อ่านไม่ได้ · ตรวจในหน้าวางบิล` (อ่านไม่สำเร็จครบ 3 ครั้ง)
+  - ชื่อร้านสั้น = ชื่อในวงเล็บท้ายชื่อ ไม่มีก็ตัดคำนิติบุคคล ยาวสุด 30 ตัว; วันที่ = วันที่บนบิล
+- iMac (`~/line-booking-watch` งาน payablesLineRelay) ใช้ token ตัวอ่านบิลเดิม: `POST /api/payables/runner/line-notices/claim`, `POST /api/payables/runner/line-notices/:id/result` ({claim, sent, retry, error}), `GET /api/payables/runner/line-notices/status` — ไม่ต้องตั้งตัวแปร Railway ใหม่
+  - รับคิวแล้วเงียบเกิน 10 นาที = แจกใหม่ (iMac ค้าง/ปิด ข้อความไม่หาย); ลองใหม่ได้ 5 ครั้งแล้วค้างเป็น `failed` (เห็นในตาราง ไม่ลบ)
+- ใส่คิวพังไม่ทำให้การอ่านบิลพัง (log `[payables LINE] ใส่คิวแจ้งผลไม่สำเร็จ`); บิลจากหน้า /payables เดิมไม่แจ้งทาง LINE
+- ไฟล์: `server/src/models/payables-line-notice.js` (ใหม่), จุดต่อใน `payables.model.js` (applyRead, runnerFail) และ `payables.routes.js` (runner)
+
 ## 2026-12-14 — วางบิลเจ้าหนี้: ช่องทาง LINE OA (อีก 1 ช่องทาง) + เลขที่บิลตัวเลขล้วนไม่หาย — สถานะ: **Production 14 ธ.ค. 2569 17:43 (deployment `891ed97d-2c50-4625-8094-b03dd90b1cb4` จาก 98726add แล้ว redeploy ภาพเดิม `b42a5090-2ac7-448a-bbc6-31f37f338a79` หลังแก้ secret; hash server/src+client/src 541 ไฟล์ตรง `70efd2e9ef106804`; สำรอง `backups/pre-release-market-20261214T1029Z` 643 MB 148 ตาราง; ตั้ง PAYABLES_LINE_* แบบ --skip-deploys; ย้าย webhook OA @874dlayx จาก Apps Script มาที่ `/api/payables/line/webhook` (ค่าเดิมจดไว้ `reports/payables-line-oa-20261214/webhook-before.json`) LINE ทดสอบ webhook 200; กุญแจ market-order/production)**
 
 - เจ้าของ: "หาช่องไลน์ที่ว่างสำหรับส่งรูปบิลเข้า line oa เพื่อทำเป็นระบบเลย" · "เป็นระบบที่ควบคู่กันไปกับที่เรามี หรือก็คืออีก 1 ช่องทาง"

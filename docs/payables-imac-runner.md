@@ -61,3 +61,8 @@
 ## ถอดออก / ย้อนกลับ
 
 `node ~/payables-ai-runner/payables-ai-runner.mjs uninstall-launchd` ส่วนฝั่ง server จะกลับไปใช้ API ได้ด้วย `PAYABLES_AI_READER=api` (ต้องให้เจ้าของสั่งก่อน)
+
+## แจ้งผลอ่านบิลทาง LINE (14 ธ.ค. 2569)
+
+บิลที่ส่งมาทาง LINE OA "การบัญชี" พออ่านเสร็จ ระบบใส่คิว `receiving_payable_line_notices` ให้ iMac พิมพ์ผลตอบในแชท 1:1 ผ่านหน้าแชท chat.line.biz (ห้าม push ตามกติกากลางข้อ 6)
+ตัวพิมพ์อยู่ใน `~/line-booking-watch` (config `payablesLineRelay`) ใช้ token ไฟล์เดียวกับตัวอ่านนี้: `POST /api/payables/runner/line-notices/claim`, `POST /api/payables/runner/line-notices/:id/result`, `GET /api/payables/runner/line-notices/status`

@@ -4,6 +4,7 @@ import { BILL_OCR_JSON_SCHEMA, BILL_OCR_SYSTEM_PROMPT, checkOcrRateLimit, create
   parseImageDataUrl } from '../services/receiving-ocr.service.js';
 import { MAX_PAYABLE_PAGES, PENDING_SHOP, autoSaveAllowed, payableRef, bangkokDate, billDateAfterRead, billDateInRange, billFromRead, editsFromBody, isPendingShop, matchShop,
   payableWarnings, periodOfDate, sameRef, summarize, validDate, validPeriod, MAX_BACK_DAYS } from './payables-logic.js';
+import { queueLineNotice } from './payables-line-notice.js';
 
 // วางบิลเจ้าหนี้ (เจ้าของสั่ง 11 ธ.ค. 2569): ร้าน → ถ่ายบิลทีละใบ → AI อ่านยอด/เลขที่/วันที่ → ตรวจ → บันทึก
 // ยอดนับเข้าเดือนของวันที่บนบิล (period = เดือนของ doc_date เสมอ). ไม่แตะใบรับของ สต็อก หรือใบสั่ง.
@@ -227,7 +228,10 @@ async function applyRead(db, row, result, { keepDate, autoSave, now }) {
     shop_name_read = ?, doc_kind = ?, lines_json = ?, warnings_json = ?, ocr_status = 'done', ocr_model = ?, status = ?, ocr_claim = NULL, ocr_error = NULL WHERE id = ?`,
   [bill.doc_ref, picked.date, periodOfDate(picked.date), bill.subtotal, bill.discount, bill.vat, bill.total, bill.total_source, bill.shop_name_read, bill.doc_kind,
     JSON.stringify(bill.lines), JSON.stringify(warnings), model, status, billId]);
-  return getBill(db, { id: String(billId) });
+  const saved = await getBill(db, { id: String(billId) });
+  // บิลที่มาทาง LINE: ใส่คิวให้ iMac พิมพ์ผลตอบในแชท (ไม่ใช้ push)
+  if (row.source === 'line') await queueLineNotice(db, saved, { lineMessageId: row.line_message_id });
+  return saved;
 }
 const readFlags = options => ({ keepDate: options?.keep_date === true, autoSave: options?.auto_save === true });
 async function readableRow(db, billId) {
@@ -326,6 +330,7 @@ export async function runnerFail(db, { id, body = {} }) {
   const giveUp = Number(row.ocr_attempts) >= MAX_ATTEMPTS;
   await db.query(`UPDATE receiving_payable_bills SET ocr_status = ?, ocr_claim = NULL, ocr_error = ? WHERE id = ?`,
     [giveUp ? 'failed' : 'queued', String(body?.error || '').slice(0, 255) || null, Number(row.id)]);
+  if (giveUp && row.source === 'line') await queueLineNotice(db, { id: Number(row.id), source: 'line', ocr_status: 'failed' }, { lineMessageId: row.line_message_id });
   return { id: Number(row.id), ocr_status: giveUp ? 'failed' : 'queued' };
 }
 // ตัวอ่านใช้ไม่ได้ทั้งรอบ (โควตาหมด/ไม่ได้ล็อกอิน): คืนเข้าคิวโดยไม่นับครั้ง
