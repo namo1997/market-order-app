@@ -2,7 +2,7 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
-## 2026-12-14 — วางบิลเจ้าหนี้ LINE: ผลอ่านบิลใส่คิวให้ iMac พิมพ์ตอบในแชท (ไม่ใช้ push) — สถานะ: **Local (branch `market/payables-line-notice-20261214`) รอ deploy**
+## 2026-12-14 — วางบิลเจ้าหนี้ LINE: ผลอ่านบิลใส่คิวให้ iMac พิมพ์ตอบในแชท (ไม่ใช้ push) — สถานะ: **Production 14 ธ.ค. 2569 ~23:05 (deployment `0134628c-6de6-429d-9e53-fdef94647689` จาก `26cd0f3` ด้วย `railway up` จาก git archive สะอาด `~/market-order-releases/26cd0f3`; ฐานก่อนหน้า `b42a5090` = e79b481; sha256 ไฟล์ runtime 3 ไฟล์ตรง commit; `/health/db` 200, `GET /api/payables/runner/line-notices/status` 200 ตารางว่าง, webhook ไม่มีลายเซ็น 401; กุญแจ market-order/production โดย claude iMac; ไม่ได้แก้ตัวแปร Railway)**
 
 - เจ้าของ: "ผมอยากให้ออกแบบการส่งข้อความกลับมาเลยแบบสั้นครับ" · "ใส่ชื่อซัพพลายเออร์สั้นๆ และวันที่รับสินค้ากำกับ" · "การตอบไลน์ใช้ imac ตอบเอา" (กติกากลางข้อ 6: ห้าม push/broadcast เพราะ OA ฟรี 300 ข้อความ/เดือน)
 - reply ฟรีของ LINE ยังตอบ "รับบิลแล้ว ✓" ทันทีเหมือนเดิม; พออ่านเสร็จ (ตัวอ่าน iMac หรือ API) บิลที่ `source='line'` ใส่คิวตารางใหม่ `receiving_payable_line_notices` (สร้างเองตอนใช้ครั้งแรก; unique `bill_id` = ใบละครั้งเดียว) ข้อความบรรทัดเดียว:
