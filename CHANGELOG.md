@@ -12,6 +12,7 @@
   - รับคิวแล้วเงียบเกิน 10 นาที = แจกใหม่ (iMac ค้าง/ปิด ข้อความไม่หาย); ลองใหม่ได้ 5 ครั้งแล้วค้างเป็น `failed` (เห็นในตาราง ไม่ลบ)
 - ใส่คิวพังไม่ทำให้การอ่านบิลพัง (log `[payables LINE] ใส่คิวแจ้งผลไม่สำเร็จ`); บิลจากหน้า /payables เดิมไม่แจ้งทาง LINE
 - ไฟล์: `server/src/models/payables-line-notice.js` (ใหม่), จุดต่อใน `payables.model.js` (applyRead, runnerFail) และ `payables.routes.js` (runner)
+- เทสต์บนสำเนา commit `086244d` ที่ `/Volumes/ข้อมูล/ทดสอบระบบ/market-order-app/086244d/` (log `086244d-logs/`): server 874 เทสต์ ผ่าน 873; ที่ตกคือ `tests/payables.test.mjs` ตอนรันทั้งชุด (`Unable to deserialize cloned data` ของตัวรันเทสต์) ตกเหมือนกันบนฐาน Production `e79b481` (870/871) รันไฟล์เดียวผ่าน 16/16; payables-line 11/11 ผ่าน; client ไม่ได้แก้
 
 ## 2026-12-14 — วางบิลเจ้าหนี้: ช่องทาง LINE OA (อีก 1 ช่องทาง) + เลขที่บิลตัวเลขล้วนไม่หาย — สถานะ: **Production 14 ธ.ค. 2569 17:43 (deployment `891ed97d-2c50-4625-8094-b03dd90b1cb4` จาก 98726add แล้ว redeploy ภาพเดิม `b42a5090-2ac7-448a-bbc6-31f37f338a79` หลังแก้ secret; hash server/src+client/src 541 ไฟล์ตรง `70efd2e9ef106804`; สำรอง `backups/pre-release-market-20261214T1029Z` 643 MB 148 ตาราง; ตั้ง PAYABLES_LINE_* แบบ --skip-deploys; ย้าย webhook OA @874dlayx จาก Apps Script มาที่ `/api/payables/line/webhook` (ค่าเดิมจดไว้ `reports/payables-line-oa-20261214/webhook-before.json`) LINE ทดสอบ webhook 200; กุญแจ market-order/production)**
 
