@@ -2,17 +2,21 @@ import { roundMoney } from './money.js';
 import { branchSupportsPaymentChannel } from './paymentChannels.js';
 
 // Daily LINE note for each branch's cashiers, sent at 10:30 when staff start.
-// It answers "where should we look for missing money?":
-//  1. yesterday's cashier total against the POS total (the total decides; the
-//     POS payment channel may be keyed wrongly, so the per-group lines are only
-//     hints shown when the total is off), and
-//  2. money that has actually arrived (bank or platform report) against what
-//     should have arrived. Card SCB and Grab evidence lands a day later, so
-//     those are reported for the day before yesterday.
-//  3. card/Grab money from older days that still has no evidence.
-export const LATE_EVIDENCE_CHANNELS = new Set(['CREDIT_CARD_SCB', 'GRAB']);
+// Owner's rule (15 Dec 2026): over/short is judged on money that really came
+// in, and the TOTAL decides (the POS payment channel may be keyed wrongly, so
+// per-group lines are only hints). For yesterday and for the day before
+// (card SCB / Grab evidence lands a day late) the note shows:
+//  1. the real money total against the POS total, with the cashier's own
+//     figure beside it when the two differ,
+//  2. each channel whose real money differs from what the cashier typed,
+//  3. the per-group hints when the real total is off, and
+//  4. channels that still have no evidence (the cashier's figure is used).
+// Then card/Grab money from older days that still has no evidence.
+//
+// Real money per channel: money in + fee when the money has arrived (counted
+// cash included), else the bank/platform daily report, else the cashier's figure.
 // KTC sometimes pays one day's cards in two transfers: a short arrival on the
-// sale day is followed up on the late day, and only if it is still off.
+// sale day is still waiting; on the late day it counts.
 const SPLIT_PAYMENT_CHANNELS = new Set(['CREDIT_CARD_KTC']);
 // Money with a daily bank record or daily platform report. QR/transfer, cash
 // and KBank cards are only verifiable monthly or by a manual count.
@@ -81,8 +85,10 @@ export const posAmountsOf = (receipt, rawLines) => {
  * items. Booking deposits received today were added to their channel's cashier
  * amount, so they are taken back out of that channel's group.
  * `deposits` are this receipt's non-void reservation_deposits with channel_code/channel_kind.
+ * `realAdjust` is Map(group key -> cents) of real money minus the cashier's
+ * figure, so the groups compare real money against the POS.
  */
-export const cashierPosByGroup = (receipt, rawLines, { deposits = [] } = {}) => {
+export const cashierPosByGroup = (receipt, rawLines, { deposits = [], realAdjust = new Map() } = {}) => {
   if (!receipt.clickhouse_synced_at) return null;
   const totals = new Map(GROUPS.map((g) => [g.key, { cashier: 0, pos: 0, deposit: 0 }]));
   const realPos = posAmountsOf(receipt, rawLines);
@@ -92,6 +98,7 @@ export const cashierPosByGroup = (receipt, rawLines, { deposits = [] } = {}) => 
     bucket.cashier += cents(line.cashier_amount);
     bucket.pos += realPos.get(line) ?? cents(line.expected_amount);
   }
+  for (const [key, delta] of realAdjust) totals.get(key).cashier += delta;
   for (const deposit of deposits) {
     if (deposit.status === 'VOID') continue;
     totals.get(groupOf(deposit)).deposit += cents(deposit.amount);
@@ -119,36 +126,111 @@ export const cashierPosByGroup = (receipt, rawLines, { deposits = [] } = {}) => 
   }).filter((g) => significant(g.difference));
 };
 
-const evidenceLine = (line) => {
-  if (line.money_status === 'NO_ACTIVITY') return null;
-  if (MONTHLY_ONLY_CHANNELS.has(line.channel_code)) return null;
-  if (line.money_status === 'VARIANCE' && significant(line.variance)) {
-    return { label: line.channel_label, text: `เงินเข้า${shortOver(line.variance)}`, ok: false };
-  }
-  const hasReport = line.source && !['NONE', 'MANUAL'].includes(line.source);
-  if (hasReport && present(line.before) && present(line.cashier) && significant(line.cashier - line.before)) {
-    return { label: line.channel_label, text: `ต่างจากรายงาน ${shortOver(roundMoney(line.cashier - line.before))}`, ok: false };
-  }
-  if (line.money_status === 'RECEIVED') return { label: line.channel_label, text: '✓', ok: true };
+const hasReport = (line) => Boolean(line.source) && !['NONE', 'MANUAL'].includes(line.source);
+
+/**
+ * Whether a waiting line has no daily evidence at all (for the overdue list):
+ * not a Grab line with its daily report, not a line whose report differs from
+ * the cashier, not a monthly-only card.
+ */
+const withoutDailyEvidence = (line) => {
+  if (line.money_status === 'NO_ACTIVITY' || MONTHLY_ONLY_CHANNELS.has(line.channel_code)) return false;
+  if (line.money_status === 'VARIANCE' && significant(line.variance)) return false;
+  if (hasReport(line) && present(line.before) && present(line.cashier) && significant(line.cashier - line.before)) return false;
+  if (line.money_status === 'RECEIVED') return false;
   // Grab money is only on the monthly bank statement; its daily report is the daily check.
-  if (line.source === 'GRAB_REPORT' && present(line.before)) return { label: line.channel_label, text: '✓ ตรงรายงาน', ok: true };
-  return { label: line.channel_label, text: 'ยังไม่มีหลักฐาน', ok: null };
+  if (line.source === 'GRAB_REPORT' && present(line.before)) return false;
+  return true;
 };
 
-// KTC money that arrived short on the sale day may still have a second lump coming.
-const saleDayEvidenceLine = (line) => {
-  const item = evidenceLine(line);
-  if (item && SPLIT_PAYMENT_CHANNELS.has(line.channel_code) && line.money_status === 'VARIANCE' && Number(line.variance) < 0 && item.text.startsWith('เงินเข้า')) {
-    return { ...item, text: `เงินเข้าแล้วบางส่วน ยังขาด ${money(line.variance)} (รอดูอีกก้อน)` };
+/**
+ * Real money of one overview line, in cents, against the cashier's figure.
+ * basis: 'money' (arrived or counted), 'report' (bank/platform daily report),
+ * 'partial' (KTC short on the sale day, a second transfer may follow),
+ * 'waiting' (no evidence yet) or 'none' (nothing to wait for).
+ */
+const realMoneyOf = (line, { saleDay }) => {
+  const cashier = cents(line.cashier);
+  if (present(line.received) && present(line.expected)) {
+    if (saleDay && SPLIT_PAYMENT_CHANNELS.has(line.channel_code) && line.money_status === 'VARIANCE' && Number(line.variance) < 0 && significant(line.variance)) {
+      return { line, cashier, real: cashier, basis: 'partial' };
+    }
+    // Money in + fee = the gross that really came in.
+    return { line, cashier, real: cents(present(line.before) ? line.before : line.cashier) + cents(line.variance), basis: 'money' };
   }
-  return item;
+  if (hasReport(line) && present(line.before)) return { line, cashier, real: cents(line.before), basis: 'report' };
+  // Counted cash is real money; cash not yet counted is taken as typed.
+  const nothingToWait = line.channel_code === 'CASH' || line.money_status === 'NO_ACTIVITY' || Math.abs(cashier) < 100;
+  return { line, cashier, real: cashier, basis: nothingToWait ? 'none' : 'waiting' };
 };
 
-// On the late day KTC is only mentioned if its money is still off.
-const lateKtcLine = (line) => {
-  if (!SPLIT_PAYMENT_CHANNELS.has(line.channel_code)) return null;
-  if (line.money_status !== 'VARIANCE' || !significant(line.variance)) return null;
-  return { label: line.channel_label, text: `เงินเข้า${shortOver(line.variance)}`, ok: false };
+/**
+ * Lines of one day's section (yesterday, or the day before with late
+ * evidence) for a submitted receipt. Returns { lines, attention }.
+ */
+const daySection = ({ data, row, receipt, saleDay }) => {
+  if (!receipt) return { lines: ['• ยังเทียบ POS ไม่ได้'], attention: true };
+  const rawLines = (data.lines || []).filter((l) => l.receipt_id === receipt.id);
+  const deposits = (data.deposits || []).filter((d) => d.receipt_id === receipt.id && d.status !== 'VOID');
+  const items = (row.lines || []).map((l) => realMoneyOf(l, { saleDay }));
+  const realAdjust = new Map();
+  for (const item of items) {
+    const delta = item.real - item.cashier;
+    if (delta === 0) continue;
+    // The overview line has no channel_kind; take it from the receipt line.
+    const rawLine = rawLines.find((l) => l.id !== undefined && l.id === item.line.id) || rawLines.find((l) => l.channel_code === item.line.channel_code);
+    const key = groupOf({ ...item.line, channel_kind: rawLine?.channel_kind });
+    realAdjust.set(key, (realAdjust.get(key) || 0) + delta);
+  }
+  const byGroup = cashierPosByGroup(receipt, rawLines, { deposits, realAdjust });
+  // The overview leaves store payouts out of its variance; the receipt
+  // screen (the number staff know) counts them.
+  const cashierTotal = present(row.cashier_variance_latest)
+    ? cents(row.cashier_variance_latest) + cents(storePayoutTotal(rawLines)) : null;
+  if (byGroup === null || cashierTotal === null) return { lines: ['• ยังเทียบ POS ไม่ได้'], attention: true };
+
+  const lines = [];
+  let attention = false;
+  const realTotal = cashierTotal + items.reduce((sum, i) => sum + i.real - i.cashier, 0);
+  let headline = Math.abs(realTotal) < 100 ? '• เงินเข้าจริงเทียบ POS ตรง ✓' : `• เงินเข้าจริงเทียบ POS ${shortOver(realTotal / 100)}`;
+  if (Math.abs(cashierTotal - realTotal) >= 100) {
+    headline += Math.abs(cashierTotal) < 100 ? ' (แคชเชียร์ลงไว้ตรง)' : ` (แคชเชียร์ลงไว้ ${shortOver(cashierTotal / 100)})`;
+  }
+  lines.push(headline);
+  if (Math.abs(realTotal) >= 100) attention = true;
+
+  for (const item of items) {
+    const delta = item.real - item.cashier;
+    if (Math.abs(delta) < 100) continue;
+    // Cash never goes through the bank day to day: its real money is the count.
+    const word = item.basis === 'report' ? 'ตามรายงาน' : item.line.channel_code === 'CASH' ? 'นับได้' : 'เงินเข้า';
+    lines.push(`  - ${item.line.channel_label} ${word}${delta < 0 ? 'น้อยกว่า' : 'มากกว่า'}ที่ลง ${money(delta / 100)}`);
+    attention = true;
+  }
+
+  if (Math.abs(realTotal) >= 100) {
+    const hints = byGroup.map((group) => `  - ${group.label} ${shortOver(group.difference)}`);
+    // Deposits whose channel is unknown here, and deposits used today
+    // (no channel is recorded for a use), are shown on their own.
+    const itemized = deposits.reduce((sum, d) => sum + cents(d.amount), 0);
+    const unplaced = (cents(row.reservation_deposit_received || 0) - itemized) / 100;
+    if (significant(unplaced)) hints.push(`  - หักมัดจำโต๊ะที่รับวันนี้ ${money(unplaced)}`);
+    if (significant(row.reservation_deposit_applied)) hints.push(`  - บวกมัดจำโต๊ะที่ใช้วันนี้ ${money(row.reservation_deposit_applied)}`);
+    if (hints.length) lines.push(CHANNEL_HINT_HEADER, ...hints);
+  }
+
+  // Two days later a monthly-only card is still not expected; the rest should be in.
+  const waiting = items.filter((i) => i.basis === 'waiting' && (saleDay || !MONTHLY_ONLY_CHANNELS.has(i.line.channel_code)));
+  if (waiting.length) {
+    const listed = waiting.map((i) => `${i.line.channel_label} ${money(i.cashier / 100)}${MONTHLY_ONLY_CHANNELS.has(i.line.channel_code) ? ' (ธนาคารส่งรายเดือน)' : ''}`);
+    lines.push(`• ยังรอเงินเข้า (ใช้ยอดที่ลงไว้ก่อน): ${listed.join(', ')}`);
+    // At 10:30 yesterday's money is often not in yet; two days later it should be.
+    if (!saleDay) attention = true;
+  }
+  for (const item of items.filter((i) => i.basis === 'partial')) {
+    lines.push(`• ${item.line.channel_label} เงินเข้าแล้วบางส่วน ยังขาด ${money(item.line.variance)} (รอดูอีกก้อน)`);
+  }
+  return { lines, attention };
 };
 
 /**
@@ -167,7 +249,7 @@ const overdueItems = ({ rows, branchCode, today, lateDate }) => {
       if (!['WAITING_RECEIPT', 'WAITING_EVIDENCE'].includes(line.money_status)) continue;
       const waited = present(line.waiting_days) ? Number(line.waiting_days) : Math.floor((Date.parse(today) - Date.parse(row.date)) / 86400000);
       if (waited < OVERDUE_MIN_DAYS) continue;
-      if (evidenceLine(line)?.ok !== null) continue; // e.g. Grab with its daily report
+      if (!withoutDailyEvidence(line)) continue; // e.g. Grab with its daily report
       const amount = present(line.cashier) ? line.cashier : line.expected;
       if (!significant(amount)) continue;
       items.push({ date: row.date, label: line.channel_label, amount: roundMoney(amount) });
@@ -198,49 +280,18 @@ export const buildCashierDailySummaries = ({ data, report, today }) => {
       lines.push('• ยังไม่ส่งยอด');
       attention = true;
     } else {
-      const rawLines = (data.lines || []).filter((l) => l.receipt_id === saleReceipt.id);
-      const deposits = (data.deposits || []).filter((d) => d.receipt_id === saleReceipt.id && d.status !== 'VOID');
-      const byGroup = cashierPosByGroup(saleReceipt, rawLines, { deposits });
-      // The overview leaves store payouts out of its variance; the receipt
-      // screen (the number staff know) counts them.
-      const total = present(saleRow.cashier_variance_latest)
-        ? roundMoney(Number(saleRow.cashier_variance_latest) + storePayoutTotal(rawLines)) : null;
-      if (byGroup === null || total === null) {
-        lines.push('• ยังเทียบ POS ไม่ได้');
-        attention = true;
-      } else if (!significant(total)) {
-        // Owner's rule (15 Dec): the total decides. Staff may key the payment
-        // channel wrongly in the POS, so channel differences alone are not
-        // money short/over.
-        lines.push('• แคชเชียร์ตรง POS ✓');
-      } else {
-        lines.push(`• รวมเทียบ POS ${shortOver(total)}`);
-        const hints = byGroup.map((group) => `  - ${group.label} ${shortOver(group.difference)}`);
-        // Deposits whose channel is unknown here, and deposits used today
-        // (no channel is recorded for a use), are shown on their own.
-        const itemized = deposits.reduce((sum, d) => sum + cents(d.amount), 0);
-        const unplaced = (cents(saleRow.reservation_deposit_received || 0) - itemized) / 100;
-        if (significant(unplaced)) hints.push(`  - หักมัดจำโต๊ะที่รับวันนี้ ${money(unplaced)}`);
-        if (significant(saleRow.reservation_deposit_applied)) hints.push(`  - บวกมัดจำโต๊ะที่ใช้วันนี้ ${money(saleRow.reservation_deposit_applied)}`);
-        if (hints.length) lines.push(CHANNEL_HINT_HEADER, ...hints);
-        attention = true;
-      }
-      const evidence = (saleRow.lines || [])
-        .filter((l) => !LATE_EVIDENCE_CHANNELS.has(l.channel_code))
-        .map(saleDayEvidenceLine).filter(Boolean);
-      const problems = evidence.filter((e) => e.ok === false);
-      for (const item of problems) lines.push(`• ${item.label} ${item.text}`);
-      if (problems.length) attention = true;
+      const section = daySection({ data, row: saleRow, receipt: saleReceipt, saleDay: true });
+      lines.push(...section.lines);
+      if (section.attention) attention = true;
     }
 
     const lateRow = rows.find((r) => r.branch_code === branch.code && r.date === lateDate && r.receipt_id);
-    const late = (lateRow?.lines || []).map((l) => LATE_EVIDENCE_CHANNELS.has(l.channel_code) ? evidenceLine(l) : lateKtcLine(l)).filter(Boolean);
-    if (late.length) {
-      const ktc = (lateRow.lines || []).some((l) => SPLIT_PAYMENT_CHANNELS.has(l.channel_code) && lateKtcLine(l));
-      lines.push(`📅 ${thaiDate(lateDate)} (บัตร SCB/${ktc ? 'KTC/' : ''}Grab ที่เงินเข้าช้า)`);
-      for (const item of late) lines.push(`• ${item.label} ${item.text}`);
-      // "ยังไม่มีหลักฐาน" two days later needs looking at too.
-      if (late.some((item) => item.ok !== true)) attention = true;
+    if (lateRow && lateRow.status !== 'DRAFT') {
+      const lateReceipt = (data.receipts || []).find((r) => r.id === lateRow.receipt_id);
+      lines.push(`📅 ${thaiDate(lateDate)} (หลังเงินบัตร SCB/Grab เข้า)`);
+      const section = daySection({ data, row: lateRow, receipt: lateReceipt, saleDay: false });
+      lines.push(...section.lines);
+      if (section.attention) attention = true;
     }
 
     const overdue = overdueItems({ rows, branchCode: branch.code, today, lateDate });
