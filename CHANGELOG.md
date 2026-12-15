@@ -207,6 +207,12 @@
 - ค่าเริ่มต้น (เจ้าของขอ "หาข้อมูลในการตั้งค่าเริ่มต้น" 9 ธ.ค.): `scripts/data/beverage-defaults.json` ขนาดลัง+ต้นทุนต่อหน่วยจากประวัติในระบบสั่งของ (จำนวนสั่ง/รับเป็นทวีคูณ, ราคารับล่าสุด) ok 20 / ask 15 + `scripts/beverage-defaults.mjs` (dry-run อ่านอย่างเดียวจริง ไม่สร้างตาราง; ราคาเติมเฉพาะที่เป็น 0 ลังไม่ทับที่ตั้งเอง); dry-run staging: ลัง 15 ราคา 10 (`reports/beverage-stock-20261209/defaults-dryrun-staging.json`); อ่านบิลในระบบถ่ายบิล LINE ไม่ได้ (สิทธิ์ถูกปฏิเสธ) และรัน dry-run ตรงกับ Production ถูกปฏิเสธเพราะรุ่นแรกสร้างตาราง — แก้แล้ว รอเจ้าของยืนยันค่า
 - เจ้าของเลือก 9 ธ.ค.: คงหน้า "ขนาดลังตอนรับของ" (`product_purchase_packs`) แยกจากหน่วยซื้อของ PO คลังใน `product_supplier_master_links` (หน้า `/admin/settings/product-units`) ไม่รวมกัน
 - เทสต์ใหม่ `server/tests/beverage-stock-source.test.mjs`, `server/tests/beverage-close-count.test.mjs`, `client/tests/close-count-variance.test.mjs`, `client/tests/receiving-pack-count.test.mjs`; ปรับเทสต์ที่ตรวจลำดับพารามิเตอร์ SQL เดิม (fix-m, fix-n, round-p-ocr, supplier-products harness, receiving-fake-db)
+## 2026-12-01 — ใส่กติกา "เทสต์ก่อน → ขึ้น GitHub → deploy" (เจ้าของสั่ง 30 พ.ย. 2569) ลง `AGENTS.md` — สถานะ: **Local รอรวมเข้า `market/production-base` พร้อม deploy รอบถัดไป**
+
+- กติกานี้เดิมอยู่แค่ใน `main` (commit `e210ec8`, `6621eff`) branch ฐานที่ใช้ทำงานและ deploy จึงไม่เห็น คัดลอกหัวข้อเดิมมาไว้บนสุดของ `AGENTS.md` ไม่แก้ถ้อยคำเดิม
+- เพิ่มหนึ่งบรรทัดสำหรับ Mac ร้าน: ใช้ไดรฟ์ข้อมูล `/Volumes/ข้อมูล/ทดสอบระบบ/` แทน SSD และเทียบผลกับ Production ว่าข้อมูลไม่เพี้ยน (เจ้าของสั่ง 1 ธ.ค. 2569)
+- เจ้าของเลือกให้รวมพร้อม deploy รอบถัดไป ไม่แก้ branch ฐานตรง (branch งาน `market/agents-rules-20261201`) ไม่มีโค้ดเปลี่ยน
+- ลองเทสต์บนไดรฟ์ข้อมูลแล้ว: สำเนา commit `6aebd6c` ที่ `/Volumes/ข้อมูล/ทดสอบระบบ/market-order-app/6aebd6c/` เทสต์ฝั่ง server ผ่าน 770/770 (log `test-server.log` ในโฟลเดอร์เดียวกัน)
 
 ## 2026-11-28 — ปิดยอดค้างไก่บ้านสด 2 ใบ (ก.ย. 69) ออกจากคิวรับของ — สถานะ: **Production DB (ข้อมูล ไม่แก้โค้ด)**
 
