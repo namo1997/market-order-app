@@ -1,3 +1,4 @@
+import './helpers/console-to-stderr.mjs'; // first: code under test logs to stdout, see helper
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';

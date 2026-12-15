@@ -2,6 +2,17 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
+## 2026-12-15 — เทสต์หลังบ้านล้มสุ่ม "Unable to deserialize cloned data" (แก้เฉพาะเทสต์)
+
+สถานะ: **Local รอปล่อยพร้อมงานวางบิลชุดถัดไป** · branch `market/test-flake-20261215` แตกจาก `87bcbfb` · Opus หาสาเหตุและแก้ Fable ตรวจ
+
+- อาการ: ราว 1 ใน 5 รอบ ไฟล์เทสต์ทั้งไฟล์ถูกนับว่าล้ม (เช่น 862/881) ทั้งในเครื่องและใน build Railway
+- สาเหตุ: `src/config/database.js` พิมพ์ "✅ Database connected successfully" ออก stdout ตอนต่อฐานได้ ระหว่างเทสต์ stdout ของแต่ละไฟล์เป็นช่องส่งผลเทสต์ (ข้อมูลแบบ V8) ให้ตัวคุม Node 22/24 อ่านข้อความที่ต่อท้ายผลเทสต์ในก้อนเดียวกันผิดเป็นความยาวข้อมูล ถ้าตัวอักษรตัวแรกเป็น emoji หรือภาษาไทยจะล้มทั้งไฟล์ ขึ้นกับจังหวะว่ามาก้อนเดียวกันไหม เลยเป็นแบบสุ่ม
+  - `tests/backend-safety.test.mjs` โหลด `database.js` กับฐานจำลอง ข้อความนี้ออกทุกครั้ง (รวมใน build Railway)
+  - `tests/payables.test.mjs` โหลด `database.js` ตัวจริง ข้อความออกเฉพาะเครื่องที่ต่อ MySQL ได้ (เครื่องนี้)
+- แก้: เพิ่ม `server/tests/helpers/console-to-stderr.mjs` (ส่ง `console.log`/info/debug ไป stderr ซึ่งตัวคุมไม่อ่านเป็นผลเทสต์ ยังเห็นข้อความใน log) และ import เป็นบรรทัดแรกของ 2 ไฟล์นั้น ไม่แก้โค้ดระบบ ไม่ลด/ข้ามเทสต์ ไม่เปลี่ยนคำสั่งรันเทสต์ (`npm test` และ Dockerfile เหมือนเดิม)
+- เทสต์ในเครื่อง เก็บที่ `/Volumes/ข้อมูล/ทดสอบระบบ/market-order-app/wip-flake-20261215/` (log ใน `logs/`, สรุปใน `logs/summary.txt`): ก่อนแก้ Node 24 ล้ม 6/31 รอบ, Node 22 ล้ม 2/30 รอบ · หลังแก้ Node 24 ผ่าน 30/30, Node 22 ผ่าน 30/30 (881/881 ทุกรอบ) · ยังไม่ได้ลองบน Linux/Docker
+
 ## 2026-12-15 — วางบิลเจ้าหนี้แบบคอม: เพิ่ม 5 อย่าง (คำเตือนในตาราง, ยอดรวมที่เลือก, แก้หลายใบ, ผู้ส่ง/เวลา, จำมุมมอง)
 
 สถานะ: **Production 15 ธ.ค. 2569 ~21:00 (deployment `4c16ae40-eebe-40ef-950f-b24d156c772a` จาก `b532d02` = โค้ดที่เทสต์ `50ef093` + CHANGELOG, `railway up` จาก git archive สะอาด `~/market-order-releases/b532d02`, log `b532d02-deploy1.log`; เจ้าของสั่ง "ปล่อยขึ้นจริงเลย"; build ผ่านรอบแรก เทสต์หลังบ้านใน build 881/881; ฐานก่อนหน้า `a6f142cc` = 62d3ea8 ตรวจหลังถือกุญแจแล้วไม่มีใคร deploy ทับ; `/health/db` 200, `/payables` 200, `/payables/desk` 200, `GET /api/payables/bills` ไม่มี PIN 401; chunk `PayablesDesk-Wnh-ouix.js` + `PayablesDesk-DPc7ktRe.css` ให้บริการจริง มีแก้ที่เลือก/บิลซ้ำ/ส่งเมื่อ/`payables_desk_view_v1`; เปิดหน้าจริงขึ้นช่อง PIN ไม่มี error ใน console; log หลังขึ้นไม่มี error; กุญแจ market-order/production โดย claude iMac; ไม่ได้แก้ตัวแปร Railway; ยังไม่ได้ลองหลังใส่ PIN กับบิลจริง)** · branch `market/payables-desk-extras-20261215` (`c5b714b`, `50ef093`) แตกจาก `market/production-base` `606a2f6`
