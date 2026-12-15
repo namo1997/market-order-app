@@ -1,8 +1,9 @@
 # ส่งสรุปขาด/เกินให้แคชเชียร์ทาง LINE จาก iMac
 
 เจ้าของสั่ง 14 ธ.ค. 2569: ส่งทุกวัน 10:30 (พนักงานเริ่มงาน 11:00) เข้ากลุ่ม LINE แคชเชียร์ของแต่ละสาขา
-โดยให้ iMac พิมพ์ส่งด้วยแอป LINE เหมือนคนส่ง (ไม่ใช้บอท LINE OA เพราะโควตาฟรี 300 ข้อความ/เดือนนับตามจำนวนคนในกลุ่ม)
-กลุ่มเป็นกลุ่มใหม่ที่เจ้าของตั้งเอง ไม่ใช่กลุ่ม "บัญชี/การเงิน" เดิม
+เจ้าของสั่ง 15 ธ.ค. 2569 (แทนแผนพิมพ์ด้วยแอป LINE ของ 14 ธ.ค.): ให้ iMac พิมพ์ผ่านหน้าแชท chat.line.biz
+ในนาม OA "การบัญชี" (@874dlayx) เพราะพิมพ์ผ่านหน้าแชทไม่นับโควตาฟรี 300 ข้อความ/เดือน ห้ามใช้ push หรือ broadcast
+กลุ่มปลายทางคือกลุ่มแคชเชียร์ของแต่ละสาขา (OA การบัญชีอยู่ในกลุ่มแล้ว) ไม่ใช่กลุ่ม "บัญชี/การเงิน" เดิม
 
 ## ข้อความ
 
@@ -18,26 +19,23 @@
 เวลาหลักฐานเข้า (ข้อมูลจริง 10 พ.ย.–12 ธ.ค. 69): ส่งยอด ~21:00, K SHOP ภายใน 05:13, กรุงไทย KTC ภายใน 05:16,
 SCB ภายใน D+2 07:12, Grab KK D+1 12:06 / SK D+2 00:03 — ดู `cashflow/reports/evidence-timing-20261214/` บน SSD
 
-## ติดตั้งบน iMac (ทำผ่านแอป Claude บน iMac สภาพแวดล้อม "ข้อมูล")
+## ตัวส่งบน iMac
 
-1. คัดลอก `general-cashflow/scripts/cashier-line-sender.mjs` จาก GitHub ไปที่ `~/cashier-line-sender/cashier-line-sender.mjs`
-2. `mkdir -p ~/.config/cashier-line-sender && chmod 700 ~/.config/cashier-line-sender`
-3. token: `railway variables -p a7a9dbdd-f560-476f-98f4-119330c90e57 -s general-cashflow -e production --json`
-   แล้วเขียนค่า `CASHFLOW_CASHIER_SUMMARY_TOKEN` ลง `~/.config/cashier-line-sender/token` (chmod 600) ห้ามพิมพ์ค่าออกจอ
-4. `~/.config/cashier-line-sender/config.json`:
-   ```json
-   { "groups": { "KK": "<ชื่อกลุ่ม LINE แคชเชียร์คันคลอง>", "SK": "<ชื่อกลุ่ม LINE แคชเชียร์สันกำแพง>" } }
-   ```
-   (ตัวเลือก: `api`, `sendAfter` "10:30", `sendBefore` "18:00", `steps` ลำดับปุ่มของแอป LINE)
-5. เจ้าของเปิดสิทธิ์ System Settings › Privacy & Security › Accessibility ให้ `osascript` และ `node` (Claude ห้ามกดแทน)
-6. ดูอย่างเดียว: `node ~/cashier-line-sender/cashier-line-sender.mjs` (ไม่ส่ง แค่พิมพ์ข้อความออกจอ)
-7. ปรับปุ่มแอป LINE (ได้รับอนุญาตจากเจ้าของก่อน เพราะส่งจริงเข้ากลุ่ม):
-   `node ~/cashier-line-sender/cashier-line-sender.mjs --only KK --test-text "ทดสอบระบบ" --send`
-   ถ้าไม่เข้ากลุ่มที่ถูก ให้แก้ `steps` ใน config.json แล้วลองใหม่
-8. launchd `~/Library/LaunchAgents/com.solao.cashier-line-sender.plist` ให้รัน
-   `node ~/cashier-line-sender/cashier-line-sender.mjs --send` ที่ 10:30, 11:00, 12:00, 14:00, 16:00
-   (ครั้งแรกที่สำเร็จจะบันทึกใน `state.json` ครั้งหลังข้าม — ช่วยกรณี iMac หลับตอน 10:30)
-   log `~/Library/Logs/cashier-line-sender.log`; `launchctl load -w` ไฟล์นั้น
+ตัวส่งคือขั้น `cashierSummaryRelay` ของตัวเฝ้า `~/line-booking-watch` (launchd `com.solao.line-booking-watch`)
+ซึ่งใช้ Chrome โปรไฟล์แยกที่ล็อกอิน chat.line.biz ค้างไว้ ตัวเดียวกับที่แจ้งบิลซ้ำและตอบผลอ่านบิลเจ้าหนี้ โค้ดอยู่นอก repo นี้
+(`~/line-booking-watch/lib/cashier-summary.mjs`, บันทึกใน `~/line-booking-watch/CHANGELOG.md`)
 
-ข้อควรรู้: ขณะส่ง สคริปต์จะสลับไปแอป LINE ไม่กี่วินาทีและใช้คลิปบอร์ด (คืนค่าเดิมหลังส่ง)
-iMac ต้องเปิดอยู่ ล็อกอิน LINE ค้างไว้ และไม่อยู่หน้าล็อกจอ
+- ตั้งค่าที่ `~/line-booking-watch/config.json > cashierSummaryRelay`:
+  `enabled`, `baseUrl` (ระบบนี้), `tokenFile`, `botId` (OA การบัญชี), `groups` { "KK": id ห้อง, "SK": id ห้อง }, `sendAfter` "10:30", `sendBefore` "18:00", `retryMinutes` 10
+- id ห้องกลุ่มเป็น id ของหน้าแชท (คนละชุดกับ Messaging API) ดูด้วย `booking-watch cashier-groups`
+  กลุ่มจะขึ้นในรายชื่อเมื่อมีข้อความใหม่ในกลุ่มหลัง OA เข้าไปเท่านั้น
+- token: ค่า `CASHFLOW_CASHIER_SUMMARY_TOKEN` ของ service general-cashflow เขียนลง `~/.config/cashier-line-sender/token` (chmod 600) ห้ามพิมพ์ค่าออกจอ
+- OA การบัญชีต้องตั้งวิธีตอบเป็น "แชทแบบแมนนวล" ไม่งั้น LINE ตอบ `not_manual_chat_mode`
+- ดูข้อความที่จะส่ง (ไม่ส่ง): `booking-watch cashier-summary [YYYY-MM-DD]`
+- ส่งทดสอบ (ต้องได้รับอนุญาตจากเจ้าของก่อน): `booking-watch cashier-test-send KK "ทดสอบระบบ"`
+- ส่งวันละครั้งต่อสาขา จำใน `state/state.json`; Cash Flow ล่ม, iMac ปิด หรือหลุดล็อกอิน = ลองใหม่ทุก 10 นาทีจนถึง 18:00
+  ส่งแล้วแต่ยืนยันไม่ได้ว่าขึ้นในกลุ่ม = ไม่ส่งซ้ำ และจดใน `~/Library/Logs/line-booking-watch.log`
+
+## แผนเดิม 14 ธ.ค. (ไม่ใช้แล้ว)
+
+`scripts/cashier-line-sender.mjs` พิมพ์ด้วยแอป LINE บน Mac ผ่าน osascript ไม่ได้ติดตั้งบน iMac เก็บไว้อ้างอิงเท่านั้น

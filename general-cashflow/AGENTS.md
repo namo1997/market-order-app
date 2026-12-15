@@ -1,7 +1,9 @@
-# สรุปขาด/เกินแคชเชียร์ทาง LINE ของ iMac — 14 ธันวาคม 2026
+# สรุปขาด/เกินแคชเชียร์ทาง LINE ของ iMac — 14 ธันวาคม 2026 (แก้วิธีส่ง 15 ธันวาคม 2026)
 
-- Route `server/src/cashierDailySummaryRoute.js`, ข้อความ `server/src/domain/cashierDailySummary.js`, ตัวส่ง iMac `scripts/cashier-line-sender.mjs`, วิธีติดตั้ง `docs/cashier-line-imac.md`. Server ไม่ส่ง LINE เอง; iMac เป็นผู้พิมพ์ส่ง
-- เจ้าของเลือกไม่ใช้บอท LINE OA (โควตา) และใช้กลุ่มใหม่ ไม่ใช่กลุ่ม "บัญชี/การเงิน" ที่บอทผู้ช่วยอ่านบิลอยู่. ห้ามส่งทดสอบเข้ากลุ่มจริงโดยไม่ได้รับอนุญาต
+- Route `server/src/cashierDailySummaryRoute.js`, ข้อความ `server/src/domain/cashierDailySummary.js`, วิธีติดตั้ง `docs/cashier-line-imac.md`. Server ไม่ส่ง LINE เอง; iMac เป็นผู้พิมพ์ส่ง
+- เจ้าของสั่ง 15 ธ.ค. 2569: ให้ iMac พิมพ์ผ่านหน้าแชท chat.line.biz ในนาม OA "การบัญชี" (@874dlayx) เข้ากลุ่มแคชเชียร์ของแต่ละสาขา (พิมพ์ผ่านหน้าแชทไม่นับโควตา ห้าม push/broadcast). ตัวส่งคือขั้น `cashierSummaryRelay` ของตัวเฝ้า `~/line-booking-watch` บน iMac (อยู่นอก repo นี้)
+- `scripts/cashier-line-sender.mjs` (พิมพ์ด้วยแอป LINE ผ่าน osascript) เป็นแผนเดิมของ 14 ธ.ค. ไม่ได้ติดตั้งและไม่ใช้แล้ว เก็บไว้อ้างอิง
+- กลุ่มปลายทางคือกลุ่มแคชเชียร์ ไม่ใช่กลุ่ม "บัญชี/การเงิน" ที่บอทผู้ช่วยอ่านบิลอยู่. ห้ามส่งทดสอบเข้ากลุ่มจริงโดยไม่ได้รับอนุญาต
 - ยอดรวมเทียบ POS ใช้ cashier_variance_latest ของหน้าภาพรวม (ไม่รวมช่อง อื่นๆ) แต่ข้อความแสดงช่อง อื่นๆ แยกให้แคชเชียร์เห็น
 
 # KTC e-Tax Invoice import — 14 ธันวาคม 2026
