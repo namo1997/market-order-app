@@ -60,6 +60,17 @@ export function dayStrip(today, selected) {
 export const batchState = item => ({ sending: 'กำลังส่ง', queued: 'รอ iMac อ่าน', reading: 'กำลังอ่าน', waiting: 'รอคิวอ่าน', saved: 'บันทึกแล้ว',
   check: 'ต้องตรวจ', failed: 'ส่งไม่สำเร็จ', deleted: 'ลบแล้ว' })[item.state] || '';
 export const batchBusy = items => items.some(item => ['sending', 'queued', 'reading', 'waiting'].includes(item.state));
+// ยอดรวมในหน้าถ่ายหลายบิล (เจ้าของ 15 ธ.ค. 69): รวมทุกใบที่มียอดแล้ว ไม่นับใบที่ลบ/ส่งไม่สำเร็จ · missing = ใบที่ยังไม่มียอด (ยังไม่รวม)
+export function batchTotal(items = []) {
+  let total = 0, counted = 0, missing = 0;
+  for (const item of items) {
+    if (['deleted', 'failed'].includes(item.state)) continue;
+    const value = item.bill?.total;
+    if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) { missing += 1; continue; }
+    total += Number(value); counted += 1;
+  }
+  return { total: counted ? Math.round(total * 100) / 100 : null, counted, missing };
+}
 export const rateLimited = error => error?.response?.status === 429;
 // หน้ารวม (เจ้าของ 11 ธ.ค. 69 แบ่งรอบ 1–15 / 16–สิ้นเดือน): รอบของวันที่ + วันจ่าย (1–15 จ่ายวันที่ 20, 16–สิ้นเดือน จ่ายวันที่ 5 เดือนถัดไป)
 const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();

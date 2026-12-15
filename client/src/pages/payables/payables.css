@@ -187,3 +187,9 @@
 .solao .pb-shop-pick[data-empty] { border-color: var(--sg-warning, #b45309); border-width: 2px; }
 .solao .pb-shop-pick[data-empty] strong { color: var(--sg-warning, #b45309); }
 .solao .pb-shop-pick:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
+/* ยอดรวมหน้าถ่ายหลายบิล (15 Dec 2026) */
+.solao .pb-batch-sum { display: grid; gap: 2px; padding: var(--sg-space-3) var(--sg-space-4); border-radius: var(--sg-radius-lg); background: var(--sg-action); color: var(--sg-on-action); }
+.solao .pb-batch-sum-label { font-size: var(--sg-type-label); opacity: .85; }
+.solao .pb-batch-sum-amount { display: flex; align-items: baseline; gap: var(--sg-space-2); font-size: clamp(28px, 9vw, 36px); line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums; }
+.solao .pb-batch-sum-amount small { font-size: var(--sg-type-body); font-weight: 500; opacity: .8; }
+.solao .pb-batch-sum > small { font-size: var(--sg-type-caption); opacity: .85; }

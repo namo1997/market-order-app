@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { dayTag, stepDay } from '../src/pages/payables/payables-logic.js';
-import { addDays, bangkokToday, batchBusy, groupByShop, payDue, roundOf, sharePercent, shiftRound, billState, inQueue, batchState, canSave, dayLabel, dayStrip, formBody, formOf, toggleNote, hasNote, NOTE_SHORTCUTS, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
+import { addDays, bangkokToday, batchBusy, batchTotal, groupByShop, payDue, roundOf, sharePercent, shiftRound, billState, inQueue, batchState, canSave, dayLabel, dayStrip, formBody, formOf, toggleNote, hasNote, NOTE_SHORTCUTS, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
 
 // เจ้าของ 11 ธ.ค. 2569: "วางบิลอยากให้ทำคล้ายๆ /receiving แต่สามารถเลือกวันที่ย้อนหลังง่ายๆ"
 // เลือก: บิลทีละใบ · วันที่บนบิล (AI เติม แก้ด้วยปุ่มลัด) · PIN บัญชี · หน้าแรก = บิลตามวัน + ยอดเดือน
@@ -171,7 +171,7 @@ test('payables UX pass: keyboard keeps the field above the bar, batch says what 
   assert.match(page, /if \(box\.bottom > visibleBottom\) window\.scrollBy/);
   assert.match(page, /--pb-keyboard/);
   assert.match(page, /กด "ถ่ายบิล" แล้วเลือกวันที่ของใบนั้น · หมดแล้วกด "เสร็จ"/, 'the batch screen says what to press next');
-  assert.match(page, /ส่งแล้ว \{sent\} บิล/);
+  assert.match(page, /ยอดรวม \{sent\} บิล/);
   assert.match(page, /const readDate = differs \? differs\.bill_date/);
   const css = await read('../src/pages/payables/payables.css');
   assert.match(css, /bottom: calc\(var\(--sg-space-3\) \+ var\(--sg-safe-bottom\) \+ var\(--pb-keyboard, 0px\)\)/);
@@ -301,4 +301,25 @@ test('payables note: a note field with shortcut chips, saved with the bill and s
   assert.match(page, /NOTE_SHORTCUTS\.map\(phrase => <button key=\{phrase\} type="button" className="pb-chip pb-note-chip" aria-pressed=\{hasNote\(form\.note, phrase\)\}/);
   assert.match(page, /onClick=\{\(\) => setForm\(\{ \.\.\.form, note: toggleNote\(form\.note, phrase\) \}\)\}/);
   assert.match(page, /\$\{row\.note \? ` · หมายเหตุ: \$\{row\.note\}` : ''\}`\}/, 'the home card shows the note');
+});
+
+test('payables batch total and dates after an edit (owner 15 Dec 2026)', async () => {
+  assert.deepEqual(batchTotal([]), { total: null, counted: 0, missing: 0 });
+  assert.deepEqual(batchTotal([
+    { state: 'saved', bill: { total: '120.50' } },
+    { state: 'check', bill: { total: 79.5 } },
+    { state: 'queued' },
+    { state: 'deleted', bill: { total: 999 } },
+    { state: 'failed' },
+  ]), { total: 200, counted: 2, missing: 1 }, 'deleted and failed bills are left out; bills without a total are counted as missing');
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /const sum = batchTotal\(batch\.items\);/);
+  assert.match(page, /className="pb-batch-sum-amount">\{baht\(sum\.total\)\}/);
+  assert.match(page, /ยังไม่มียอด \$\{sum\.missing\} ใบ \(ยังไม่รวม\)/);
+  assert.match(page, /thaiDay\(item\.bill\?\.doc_date \|\| item\.date\)/, 'a batch card shows the date the bill was saved with');
+  assert.match(page, /setBills\(current => current && current\.map\(row => row\.id === saved\.id \? \{ \.\.\.row, \.\.\.saved \} : row\)\);/);
+  assert.match(page, /if \(pickable\(saved\.doc_date, today\)\) setDate\(saved\.doc_date\);/, 'the home date follows the bill just saved');
+  assert.match(page, /if \(sent && pickable\(batch\.date, today\)\) setDate\(batch\.date\);/, 'the home date follows the last batch date');
+  const css = await read('../src/pages/payables/payables.css');
+  assert.match(css, /\.pb-batch-sum \{/);
 });

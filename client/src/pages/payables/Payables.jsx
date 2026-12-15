@@ -5,7 +5,7 @@ import { createWebBack } from '../receiving/web-back-guard';
 import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast, Segmented } from '../../design';
-import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchState, billState, canSave, dayStrip, formBody, formOf, NOTE_SHORTCUTS, NOTE_MAX, hasNote, toggleNote,
+import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchState, batchTotal, billState, canSave, dayStrip, formBody, formOf, NOTE_SHORTCUTS, NOTE_MAX, hasNote, toggleNote,
   inQueue, message, needsPin, pickable, rateLimited, thaiDay, dayTag, stepDay, PENDING_SHOP_KEY } from './payables-logic';
 import '../receiving/receiving.css';
 import './payables.css';
@@ -170,17 +170,23 @@ function BatchView({ batch, onNext, onFinish, onClose, onOpen, onDelete, busy, e
   const saved = batch.items.filter(item => item.state === 'saved').length;
   const sent = batch.items.filter(item => item.state !== 'deleted').length;
   const working = batchBusy(batch.items);
+  const sum = batchTotal(batch.items);
   return <section className="rc-stack" aria-labelledby="pb-batch-title">
     <div className="pb-bill-head">
       <IconButton icon="back" label="ย้อนกลับ (ยกเลิก)" onClick={onClose} />
       <h1 id="pb-batch-title">{batch.shop.name}</h1>
     </div>
-    <p className="rc-muted">ส่งแล้ว {sent} บิล · บันทึกแล้ว {saved}{working ? ' · AI กำลังอ่าน' : ''}</p>
+    {/* ยอดรวมของชุดนี้ (เจ้าของ 15 ธ.ค. 69) — ใบที่ AI ยังอ่านไม่เสร็จยังไม่รวม บอกจำนวนไว้ */}
+    <div className="pb-batch-sum" role="status" aria-live="polite">
+      <span className="pb-batch-sum-label">ยอดรวม {sent} บิล</span>
+      <strong className="pb-batch-sum-amount">{baht(sum.total)}<small>บาท</small></strong>
+      <small>บันทึกแล้ว {saved}{sum.missing ? ` · ยังไม่มียอด ${sum.missing} ใบ (ยังไม่รวม)` : ''}{working ? ' · AI กำลังอ่าน' : ''}</small>
+    </div>
     {error && <Toast status="error">{error}</Toast>}
     {/* กด "ถ่ายบิล" = ถามวันที่ของใบนั้นก่อนทุกครั้ง แล้วกล้องค่อยเปิด (เจ้าของ 15 ธ.ค. 69 "เด้งขึ้นเลยให้เลือกวันก่อนเพื่อกันพลาด") */}
     <p className="pb-next-step"><Icon name="camera" />กด "ถ่ายบิล" แล้วเลือกวันที่ของใบนั้น · หมดแล้วกด "เสร็จ"</p>
     {[...batch.items].reverse().map((item, index) => <BillCard key={item.key} title={batch.shop.name}
-      detail={`บิลที่ ${batch.items.length - index} · ${thaiDay(item.date)}${item.bill?.doc_ref ? ` · ${item.bill.doc_ref}` : ''}${item.bill?.note ? ` · หมายเหตุ: ${item.bill.note}` : ''}`}
+      detail={`บิลที่ ${batch.items.length - index} · ${thaiDay(item.bill?.doc_date || item.date)}${item.bill?.doc_ref ? ` · ${item.bill.doc_ref}` : ''}${item.bill?.note ? ` · หมายเหตุ: ${item.bill.note}` : ''}`}
       state={batchState(item)} tone={itemTone(item)} total={item.bill?.total}
       disabled={!item.id || ['sending', 'deleted'].includes(item.state)} onOpen={() => onOpen(item.id)}
       onDelete={item.id && !busy && !['sending', 'deleted'].includes(item.state) ? () => onDelete(item.id) : undefined} />)}
@@ -387,6 +393,9 @@ export function Payables() {
     freshBill.current = null;
     setDone(`บันทึกแล้ว · ${saved.supplier_name} ${baht(saved.total)} · ${thaiDay(saved.doc_date)}`);
     patchById(saved.id, { state: 'saved', bill: saved });
+    // แก้วันที่แล้วกลับหน้าแรก (เจ้าของ 15 ธ.ค. 69 "หน้าแรกยังขึ้นวันที่เก่า"): การ์ดใบนี้เปลี่ยนทันทีไม่ต้องรอโหลด และวันที่บนหน้าแรกตามบิลที่เพิ่งบันทึก
+    setBills(current => current && current.map(row => row.id === saved.id ? { ...row, ...saved } : row));
+    if (pickable(saved.doc_date, today)) setDate(saved.doc_date);
     setBill(null);
   });
   const withPhoto = (from, fn) => { const target = bill; capture(from).then(file => { if (file) run(() => fn(target, file)); }); };
@@ -475,6 +484,7 @@ export function Payables() {
   // "เสร็จ" / ย้อนกลับ = กลับหน้าแรก: บิลทุกใบส่งไปแล้ว ขึ้นเป็นการ์ดใน "ล่าสุด" และยอดขึ้นเองเมื่อ AI อ่านเสร็จ (ลบได้จากรายการ)
   const finishBatch = () => {
     const sent = (batch?.items || []).filter(item => !['deleted', 'failed'].includes(item.state)).length;
+    if (sent && pickable(batch.date, today)) setDate(batch.date); // หน้าแรกขึ้นวันที่ล่าสุดที่ใช้ในชุดนี้ ไม่ค้างวันเก่า
     setAskDay(false); setBatch(null); setDone(sent ? `ส่งแล้ว ${sent} บิล` : '');
   };
   const closeBatch = finishBatch;
