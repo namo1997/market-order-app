@@ -216,14 +216,14 @@ test('payables desk extras: bulk edit sends only what was chosen, appends notes,
   const summary = bulkEditSummary(edit, warned);
   assert.equal(summary.send, 4);
   assert.equal(summary.reading, 1);
-  assert.match(summary.text, /^จะเปลี่ยนวันที่บนบิลเป็น 3 ธ.ค. 2569 · ร้านเป็น ผัก · เพิ่มหมายเหตุ "ของไม่ครบ · โทรถามแล้ว" ใน 4 ใบ/);
+  assert.match(summary.text, /^จะเปลี่ยนวันที่บนบิลเป็น 3 ธ.ค. 2569 · เปลี่ยนร้านเป็น ผัก · เพิ่มหมายเหตุ "ของไม่ครบ · โทรถามแล้ว" ใน 4 ใบ/);
   assert.match(summary.text, /ข้าม 1 ใบที่ AI กำลังอ่าน/);
   assert.match(summary.text, /บิลที่บันทึกแล้ว 1 ใบจะย้ายไปนับยอดตามวันที่ใหม่/);
   const noteOnly = bulkEditOf({ phrases: ['ของไม่ครบ'] });
   const already = bulkEditSummary(noteOnly, [{ ...warned[1], note: 'ของไม่ครบ' }, warned[0]]);
   assert.equal(already.send, 1, 'the confirm step counts only bills that will really change');
   assert.equal(already.same, 1);
-  assert.match(already.text, /ใน 1 ใบ \(1 ใบเป็นแบบนั้นอยู่แล้ว\)/);
+  assert.match(already.text, /^จะเพิ่มหมายเหตุ "ของไม่ครบ" ใน 1 ใบ \(1 ใบเป็นแบบนั้นอยู่แล้ว\)/);
   assert.match(bulkEditSummary(noteOnly, [{ ...warned[1], note: 'ของไม่ครบ' }]).idle, /ไม่มีใบไหนต้องแก้/);
   assert.match(bulkEditSummary(noteOnly, [warned[3]]).idle, /AI กำลังอ่าน/);
   assert.equal(bulkEditReport({ ok: 3 }), 'แก้แล้ว 3 ใบ');

@@ -218,14 +218,14 @@ export function bulkEditSummary(edit, rows = []) {
   const reading = skipped('reading'), same = skipped('same'), full = skipped('full');
   const send = steps.filter(item => item.step.body).length;
   const changes = [];
-  if (edit.doc_date) changes.push(`วันที่บนบิลเป็น ${thaiDay(edit.doc_date)}`);
-  if (edit.shop) changes.push(`ร้านเป็น ${edit.shop.name}`);
+  if (edit.doc_date) changes.push(`เปลี่ยนวันที่บนบิลเป็น ${thaiDay(edit.doc_date)}`);
+  if (edit.shop) changes.push(`เปลี่ยนร้านเป็น ${edit.shop.name}`);
   if (edit.notes.length) changes.push(`เพิ่มหมายเหตุ "${edit.notes.join(' · ')}"`);
   const saved = steps.filter(item => item.step.body?.doc_date && item.row.status === 'saved').length;
   const notes = [same ? `${same} ใบเป็นแบบนั้นอยู่แล้ว` : '', reading ? `ข้าม ${reading} ใบที่ AI กำลังอ่าน` : '', full ? `ข้าม ${full} ใบที่หมายเหตุเต็ม` : '',
     saved ? `บิลที่บันทึกแล้ว ${saved} ใบจะย้ายไปนับยอดตามวันที่ใหม่` : ''].filter(Boolean);
   const idle = send ? '' : reading === steps.length ? 'บิลที่เลือกทุกใบ AI กำลังอ่าน รออ่านเสร็จก่อน' : 'บิลที่เลือกไม่มีใบไหนต้องแก้ (เป็นแบบนั้นอยู่แล้ว หรือแก้ไม่ได้ตอนนี้)';
-  return { send, reading, same, full, idle, text: `จะเปลี่ยน${changes.join(' · ')} ใน ${send} ใบ${notes.length ? ` (${notes.join(' · ')})` : ''}` };
+  return { send, reading, same, full, idle, text: `จะ${changes.join(' · ')} ใน ${send} ใบ${notes.length ? ` (${notes.join(' · ')})` : ''}` };
 }
 // สรุปหลังแก้หลายใบ (ใบที่ไม่สำเร็จแจ้งแยกพร้อมเหตุผล)
 export function bulkEditReport({ ok = 0, reading = 0, same = 0, full = 0, gone = 0, failed = 0, left = 0 } = {}) {
