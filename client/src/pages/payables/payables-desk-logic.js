@@ -1,4 +1,4 @@
-import { addDays, baht, daysBefore, inQueue, PENDING_SHOP_KEY, parseMoney, roundOf, shiftRound, thaiDay, validDay } from './payables-logic.js';
+import { addDays, baht, daysBefore, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY, parseMoney, pickable, roundOf, shiftRound, thaiDay, validDay } from './payables-logic.js';
 
 // วางบิลเจ้าหนี้แบบคอม (เจ้าของ 15 ธ.ค. 69 "สร้างหน้าเวอร์ชั่นคอมสำหรับจัดการได้หลากหลาย แยกจากแบบมือถือ")
 // ใช้ API เดิมของหน้ามือถือทั้งหมด: รายการตามช่วงวันที่บนบิล (ไม่เกิน 62 วัน ตรงกับ server), แก้/บันทึก/ลบทีละใบหรือหลายใบ
@@ -46,12 +46,35 @@ export const SOURCE_FILTERS = [
 const sourceOf = row => (row.source === 'line' ? 'line' : 'app');
 const fold = value => String(value ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-export function filterRows(rows = [], { status = 'all', source = 'all', shop = '', q = '' } = {}) {
+// คำเตือนที่ขึ้นเครื่องหมายในตาราง (15 ธ.ค. 69): ใช้เกณฑ์เดียวกับ server (autoSaveAllowed) — "ไม่พบเลขที่บิล" กับ "รับของแล้วในใบรับ"
+// เป็นแค่ข้อมูล ไม่ใช่ปัญหายอดเงิน จึงไม่ขึ้นเครื่องหมาย (ยังเห็นในแผงขวา) · "ยังไม่รู้ร้าน" ขึ้นเฉพาะบิลที่ยังไม่มีร้านจริง (เหมือนแผงขวา)
+// · บิลที่ AI กำลังอ่านไม่ขึ้น เพราะคำเตือนเดิมจะถูกแทนเมื่ออ่านเสร็จ · รหัสที่ไม่รู้จักขึ้นไว้ก่อน (ปลอดภัยกว่าซ่อน)
+export const INFO_WARNINGS = ['NO_REF', 'RECEIVED'];
+export function rowWarnings(row) {
+  if (!row || deskStatus(row) === 'reading' || !Array.isArray(row.warnings)) return [];
+  return row.warnings.filter(warning => warning && typeof warning === 'object' && !INFO_WARNINGS.includes(warning.code)
+    && (warning.code !== 'NO_SHOP' || row.supplier_key === PENDING_SHOP_KEY));
+}
+export const isDuplicate = row => rowWarnings(row).some(warning => warning.code === 'DUPLICATE');
+export const warningText = row => rowWarnings(row).map(warning => String(warning.message || warning.code || '').trim()).filter(Boolean).join(' · ');
+export const WARN_FILTERS = [
+  { value: 'all', label: 'คำเตือน: ทั้งหมด' },
+  { value: 'any', label: 'มีคำเตือน' },
+  { value: 'dup', label: 'บิลซ้ำ' },
+];
+export const warnCounts = (rows = []) => ({ any: rows.filter(row => rowWarnings(row).length > 0).length, dup: rows.filter(isDuplicate).length });
+
+export const EMPTY_FILTERS = Object.freeze({ status: 'all', source: 'all', shop: '', q: '', warn: 'all' });
+export const filtersActive = ({ status = 'all', source = 'all', shop = '', q = '', warn = 'all' } = {}) => Boolean(q || shop || status !== 'all' || source !== 'all' || warn !== 'all');
+
+export function filterRows(rows = [], { status = 'all', source = 'all', shop = '', q = '', warn = 'all' } = {}) {
   const words = fold(q).split(' ').filter(Boolean);
   return rows.filter(row => {
     if (row.status === 'void') return false;
     if (status !== 'all' && deskStatus(row) !== status) return false;
     if (source !== 'all' && sourceOf(row) !== source) return false;
+    if (warn === 'any' && !rowWarnings(row).length) return false;
+    if (warn === 'dup' && !isDuplicate(row)) return false;
     if (shop && row.supplier_key !== shop) return false;
     if (!words.length) return true;
     const hay = fold([row.supplier_name, row.doc_ref, row.note, row.total == null ? '' : Number(row.total).toFixed(2), row.id].join(' '));
@@ -59,10 +82,35 @@ export function filterRows(rows = [], { status = 'all', source = 'all', shop = '
   });
 }
 
-export const SORT_KEYS = ['doc_date', 'supplier_name', 'doc_ref', 'total', 'status'];
+// เวลาที่ส่งบิล (created_at): server ส่ง TIMESTAMP เป็น ISO มี Z (mysql2 แปลงเป็น Date) — ถ้ามาเป็น "YYYY-MM-DD HH:MM:SS" ไม่มีเขตเวลา ถือเป็น UTC
+// ตามแบบที่ระบบนี้เก็บ (receiving-issues-policy) แล้วแสดงเป็นเวลากรุงเทพ (UTC+7)
+export function sentMs(value) {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : null;
+  if (typeof value !== 'string') return null;
+  const text = value.trim().replace(' ', 'T');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return null;
+  const ms = Date.parse(/[Zz]$|[+-]\d{2}:?\d{2}$/.test(text) ? text : `${text}Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+const bangkokClock = ms => { const iso = new Date(ms + 7 * 3600 * 1000).toISOString(); return { day: iso.slice(0, 10), time: iso.slice(11, 16) }; };
+// "วันนี้ 14:05" / "3 ธ.ค. 09:12" (ปีนี้) / "28 ธ.ค. 2568 17:40" (ปีอื่น)
+export function sentLabel(value, today) {
+  const ms = sentMs(value);
+  if (ms === null) return '';
+  const { day, time } = bangkokClock(ms);
+  const date = day === today ? 'วันนี้' : day.slice(0, 4) === String(today || '').slice(0, 4) ? thaiDay(day).replace(/ \d{4}$/, '') : thaiDay(day);
+  return `${date} ${time}`;
+}
+export const sentFull = value => { const ms = sentMs(value); if (ms === null) return ''; const { day, time } = bangkokClock(ms); return `${thaiDay(day)} ${time} น.`; };
+export const sentCsv = value => { const ms = sentMs(value); if (ms === null) return ''; const { day, time } = bangkokClock(ms); return `${day} ${time}`; };
+
+export const SORT_KEYS = ['doc_date', 'supplier_name', 'doc_ref', 'total', 'status', 'created_by_name', 'created_at'];
+// คลิกหัวคอลัมน์ครั้งแรก: ตัวหนังสือเรียง ก→ฮ ส่วนวันที่/ยอด/เวลา ใหม่หรือมากก่อน
+export const firstDir = field => (['supplier_name', 'doc_ref', 'created_by_name'].includes(field) ? 'asc' : 'desc');
 export function sortRows(rows = [], { key = 'doc_date', dir = 'desc' } = {}) {
   const sign = dir === 'asc' ? 1 : -1;
-  const value = row => key === 'total' ? (row.total == null ? null : Number(row.total)) : key === 'status' ? deskStatus(row) : row[key] || '';
+  const value = row => key === 'total' ? (row.total == null ? null : Number(row.total)) : key === 'status' ? deskStatus(row)
+    : key === 'created_at' ? sentMs(row.created_at) : key === 'created_by_name' ? (String(row.created_by_name || '').trim() || null) : row[key] || '';
   return [...rows].sort((a, b) => {
     const x = value(a), y = value(b);
     if (x === null && y !== null) return 1; // ไม่มียอดไว้ท้ายเสมอ
@@ -113,16 +161,95 @@ export const shopOptions = rows => [...new Map(rows.filter(row => row.status !==
 export const bulkSavable = row => row.status !== 'saved' && row.status !== 'void' && deskStatus(row) !== 'reading'
   && row.supplier_key !== PENDING_SHOP_KEY && validDay(row.doc_date) && row.total != null && row.total !== '' && Number.isFinite(Number(row.total));
 
+// ยอดรวมของบิลที่เลือก (ทั้งบันทึกแล้วและร่าง) · missing = ใบที่ยังไม่มียอด (ไม่ได้รวม)
+export function pickedTotal(rows = []) {
+  let total = 0, counted = 0, missing = 0;
+  for (const row of rows) {
+    if (row.status === 'void') continue;
+    const value = row.total == null || row.total === '' ? NaN : Number(row.total);
+    if (!Number.isFinite(value)) { missing += 1; continue; }
+    total += value; counted += 1;
+  }
+  return { total: Math.round(total * 100) / 100, counted, missing };
+}
+
+// แก้หลายใบพร้อมกัน: วันที่บนบิล / ร้าน / เพิ่มหมายเหตุ — ส่งเฉพาะช่องที่เลือก ห้ามส่ง total (server ล้างยอดถ้าส่งค่าว่าง)
+export const SHOP_KEY_RE = /^(sm|pg):[1-9]\d{0,9}$/; // ตรงกับ server (editsFromBody)
+const notePhrases = values => [...new Set(values.flatMap(value => String(value ?? '').split('·')).map(part => part.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+// ต่อท้ายหมายเหตุเดิม (ไม่ลบของเดิม ไม่ใส่คำซ้ำ) · ยาวเกิน NOTE_MAX = null (ไม่ตัดของเดิมทิ้ง)
+export function appendNotes(note, phrases = []) {
+  let next = String(note ?? '').trim();
+  for (const phrase of notePhrases(phrases)) {
+    if (hasNote(next, phrase)) continue;
+    next = next ? `${next} · ${phrase}` : phrase;
+  }
+  return next.length > NOTE_MAX ? null : next;
+}
+// สิ่งที่จะแก้ จากช่องในกล่อง: ช่องที่เว้นว่าง = ไม่แตะ
+export const bulkEditOf = ({ date = '', shop = null, phrases = [], text = '' } = {}) => ({
+  doc_date: date || '', shop: shop && SHOP_KEY_RE.test(shop.supplier_key || '') ? { supplier_key: shop.supplier_key, name: shop.name } : null,
+  notes: notePhrases([...phrases, text]),
+});
+// ยังส่งไม่ได้เพราะอะไร ('' = พร้อม)
+export function bulkEditProblem(edit, today) {
+  if (!edit.doc_date && !edit.shop && !edit.notes.length) return 'เลือกอย่างน้อย 1 อย่างที่จะแก้';
+  if (edit.doc_date && !pickable(edit.doc_date, today)) return 'วันที่ต้องไม่เกินวันนี้ และย้อนได้ไม่เกิน 400 วัน';
+  if (edit.notes.join(' · ').length > NOTE_MAX) return `หมายเหตุยาวเกิน ${NOTE_MAX} ตัวอักษร`;
+  return '';
+}
+// บิลหนึ่งใบ: ส่งอะไร หรือข้ามเพราะอะไร (reading = AI กำลังอ่าน จะทับที่แก้ · gone = ถูกลบแล้ว · full = หมายเหตุเต็ม · same = เป็นแบบนั้นอยู่แล้ว)
+export function bulkEditStep(row, edit) {
+  if (row.status === 'void') return { skip: 'gone' };
+  if (deskStatus(row) === 'reading') return { skip: 'reading' };
+  const body = {};
+  if (edit.doc_date && edit.doc_date !== row.doc_date) body.doc_date = edit.doc_date;
+  if (edit.shop && edit.shop.supplier_key !== row.supplier_key) body.supplier_key = edit.shop.supplier_key;
+  if (edit.notes.length) {
+    const note = appendNotes(row.note, edit.notes);
+    if (note === null) return { skip: 'full' };
+    if (note !== String(row.note ?? '').trim()) body.note = note;
+  }
+  return Object.keys(body).length ? { body } : { skip: 'same' };
+}
+// ข้อความยืนยันก่อนส่ง: แก้อะไร กี่ใบ ข้ามกี่ใบ — นับจากข้อมูลในตาราง (ตอนส่งจริงอ่านบิลล่าสุดอีกครั้ง ตัวเลขสุดท้ายดูที่สรุปหลังแก้)
+export function bulkEditSummary(edit, rows = []) {
+  const steps = rows.filter(row => row.status !== 'void').map(row => ({ row, step: bulkEditStep(row, edit) }));
+  const skipped = reason => steps.filter(item => item.step.skip === reason).length;
+  const reading = skipped('reading'), same = skipped('same'), full = skipped('full');
+  const send = steps.filter(item => item.step.body).length;
+  const changes = [];
+  if (edit.doc_date) changes.push(`วันที่บนบิลเป็น ${thaiDay(edit.doc_date)}`);
+  if (edit.shop) changes.push(`ร้านเป็น ${edit.shop.name}`);
+  if (edit.notes.length) changes.push(`เพิ่มหมายเหตุ "${edit.notes.join(' · ')}"`);
+  const saved = steps.filter(item => item.step.body?.doc_date && item.row.status === 'saved').length;
+  const notes = [same ? `${same} ใบเป็นแบบนั้นอยู่แล้ว` : '', reading ? `ข้าม ${reading} ใบที่ AI กำลังอ่าน` : '', full ? `ข้าม ${full} ใบที่หมายเหตุเต็ม` : '',
+    saved ? `บิลที่บันทึกแล้ว ${saved} ใบจะย้ายไปนับยอดตามวันที่ใหม่` : ''].filter(Boolean);
+  const idle = send ? '' : reading === steps.length ? 'บิลที่เลือกทุกใบ AI กำลังอ่าน รออ่านเสร็จก่อน' : 'บิลที่เลือกไม่มีใบไหนต้องแก้ (เป็นแบบนั้นอยู่แล้ว หรือแก้ไม่ได้ตอนนี้)';
+  return { send, reading, same, full, idle, text: `จะเปลี่ยน${changes.join(' · ')} ใน ${send} ใบ${notes.length ? ` (${notes.join(' · ')})` : ''}` };
+}
+// สรุปหลังแก้หลายใบ (ใบที่ไม่สำเร็จแจ้งแยกพร้อมเหตุผล)
+export function bulkEditReport({ ok = 0, reading = 0, same = 0, full = 0, gone = 0, failed = 0, left = 0 } = {}) {
+  const parts = [`แก้แล้ว ${ok} ใบ`];
+  if (same) parts.push(`${same} ใบเป็นแบบนั้นอยู่แล้ว`);
+  if (reading) parts.push(`ข้าม ${reading} ใบที่ AI กำลังอ่าน`);
+  if (full) parts.push(`ข้าม ${full} ใบที่หมายเหตุเต็ม (${NOTE_MAX} ตัวอักษร)`);
+  if (gone) parts.push(`ข้าม ${gone} ใบที่ถูกลบไปแล้ว`);
+  if (failed) parts.push(`ไม่สำเร็จ ${failed} ใบ`);
+  if (left) parts.push(`ยังไม่ได้ทำ ${left} ใบ (ต้องใส่ PIN ใหม่)`);
+  return parts.join(' · ');
+}
+
 // ส่งออก CSV (เปิดใน Excel ได้ภาษาไทยไม่เพี้ยน: ใส่ BOM)
 const STATUS_TEXT = { saved: 'บันทึกแล้ว', reading: 'AI กำลังอ่าน', check: 'ต้องตรวจ' };
 const cell = value => {
   const text = String(value ?? '');
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
+// คอลัมน์ใหม่ (คำเตือน ส่งโดย ส่งเมื่อ) ต่อท้าย เพื่อไม่ให้ลำดับคอลัมน์เดิมเลื่อน
 export function toCsv(rows = []) {
-  const head = ['วันที่บนบิล', 'ร้าน', 'เลขที่บิล', 'ยอดรวม', 'สถานะ', 'ช่องทาง', 'หมายเหตุ', 'รหัสบิล'];
+  const head = ['วันที่บนบิล', 'ร้าน', 'เลขที่บิล', 'ยอดรวม', 'สถานะ', 'ช่องทาง', 'หมายเหตุ', 'รหัสบิล', 'คำเตือน', 'ส่งโดย', 'ส่งเมื่อ'];
   const body = rows.map(row => [row.doc_date || '', row.supplier_name, row.doc_ref || '', row.total == null ? '' : Number(row.total).toFixed(2),
-    STATUS_TEXT[deskStatus(row)], sourceOf(row) === 'line' ? 'LINE' : 'แอป', row.note || '', row.id]);
+    STATUS_TEXT[deskStatus(row)], sourceOf(row) === 'line' ? 'LINE' : 'แอป', row.note || '', row.id, warningText(row), row.created_by_name || '', sentCsv(row.created_at)]);
   return `\uFEFF${[head, ...body].map(line => line.map(cell).join(',')).join('\r\n')}\r\n`;
 }
 export const csvName = (from, to) => `วางบิลเจ้าหนี้_${from}_${to}.csv`;
@@ -138,13 +265,49 @@ export const uploadNote = (sent, unread = 0) => (unread
   ? `ส่งแล้ว ${sent} บิล · ${unread} ใบยังไม่ได้เข้าคิวอ่าน เปิดบิลแล้วกด "ให้ AI อ่านใหม่"`
   : `ส่งแล้ว ${sent} บิล · AI กำลังอ่าน`);
 // ตัวกรองที่ใช้อยู่ เป็นข้อความสั้นๆ สำหรับหัวกระดาษตอนพิมพ์
-export function filterSummary({ status = 'all', source = 'all', shop = '', q = '' } = {}, shops = []) {
+export function filterSummary({ status = 'all', source = 'all', shop = '', q = '', warn = 'all' } = {}, shops = []) {
   const parts = [];
   if (shop) parts.push(`ร้าน ${shops.find(item => item.key === shop)?.name || shop}`);
   if (status !== 'all') parts.push(STATUS_FILTERS.find(item => item.value === status)?.label || status);
   if (source !== 'all') parts.push(SOURCE_FILTERS.find(item => item.value === source)?.label || source);
+  if (warn !== 'all') parts.push(WARN_FILTERS.find(item => item.value === warn)?.label || warn);
   if (String(q).trim()) parts.push(`ค้น "${String(q).trim()}"`);
   return parts.join(' · ');
 }
 export const rangeLabel = (from, to) => (from === to ? thaiDay(from) : `${thaiDay(from)} – ${thaiDay(to)}`);
+
+// จำมุมมองไว้ในเครื่อง (localStorage): ช่วงวันที่ ตัวกรอง การเรียง รายบิล/รวมตามร้าน
+// ช่วงสำเร็จรูปเก็บแค่ชื่อ ("รอบนี้" = รอบปัจจุบันเสมอ) เก็บวันที่เฉพาะช่วงที่เลือกเอง · ไม่เก็บคำค้น ข้อมูลบิล หรือ PIN
+// อ่านกลับแล้วตรวจทุกค่า ค่าแปลก = ค่าเริ่มต้น
+export const VIEW_KEY = 'payables_desk_view_v1';
+const oneOf = (list, value, fallback) => (list.some(item => item.value === value) ? value : fallback);
+const shopFilterOk = value => typeof value === 'string' && (value === PENDING_SHOP_KEY || SHOP_KEY_RE.test(value));
+export function readView(text, today) {
+  let saved = {};
+  try { const parsed = text ? JSON.parse(text) : {}; saved = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch { saved = {}; }
+  const custom = saved.preset === 'custom' && saved.range && typeof saved.range === 'object' && !rangeError(saved.range.from, saved.range.to);
+  const preset = custom ? 'custom' : oneOf(RANGE_PRESETS, saved.preset, 'round');
+  const filters = saved.filters && typeof saved.filters === 'object' ? saved.filters : {};
+  const sort = saved.sort && typeof saved.sort === 'object' ? saved.sort : {};
+  const sortKey = SORT_KEYS.includes(sort.key) ? sort.key : 'doc_date';
+  return {
+    preset,
+    range: custom ? { from: saved.range.from, to: saved.range.to } : presetRange(preset, today),
+    filters: { ...EMPTY_FILTERS, status: oneOf(STATUS_FILTERS, filters.status, 'all'), source: oneOf(SOURCE_FILTERS, filters.source, 'all'),
+      shop: shopFilterOk(filters.shop) ? filters.shop : '', warn: oneOf(WARN_FILTERS, filters.warn, 'all') },
+    sort: SORT_KEYS.includes(sort.key) && ['asc', 'desc'].includes(sort.dir) ? { key: sortKey, dir: sort.dir } : { key: 'doc_date', dir: 'desc' },
+    view: saved.view === 'shops' ? 'shops' : 'bills',
+  };
+}
+// ข้อความที่จะเก็บ · ช่วงที่เลือกเองแต่ยังไม่ถูกต้อง (กำลังพิมพ์) = null ไม่เก็บทับของเดิม
+export function viewToStore({ preset, range, filters = {}, sort, view }) {
+  const custom = preset === 'custom';
+  if (custom && rangeError(range?.from, range?.to)) return null;
+  return JSON.stringify({
+    preset: custom ? 'custom' : oneOf(RANGE_PRESETS, preset, 'round'),
+    ...(custom ? { range: { from: range.from, to: range.to } } : {}),
+    filters: { status: filters.status, source: filters.source, shop: filters.shop, warn: filters.warn },
+    sort: { key: sort?.key, dir: sort?.dir }, view,
+  });
+}
 export { baht };

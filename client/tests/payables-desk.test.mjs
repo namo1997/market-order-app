@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { LIST_LIMIT, MAX_RANGE_DAYS, draftOk, filterSummary, uploadNote, bulkSavable, csvName, deskStatus, deskTotals, filterRows, presetRange, rangeError, shopOptions, shopSummary, sortRows, toCsv } from '../src/pages/payables/payables-desk-logic.js';
+import { LIST_LIMIT, MAX_RANGE_DAYS, draftOk, filterSummary, uploadNote, bulkSavable, csvName, deskStatus, deskTotals, filterRows, presetRange, rangeError, shopOptions, shopSummary, sortRows, toCsv,
+  EMPTY_FILTERS, VIEW_KEY, appendNotes, bulkEditOf, bulkEditProblem, bulkEditReport, bulkEditStep, bulkEditSummary, filtersActive, firstDir, isDuplicate, pickedTotal, readView,
+  rowWarnings, sentCsv, sentFull, sentLabel, sentMs, viewToStore, warnCounts, warningText } from '../src/pages/payables/payables-desk-logic.js';
+import { NOTE_MAX } from '../src/pages/payables/payables-logic.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const rows = [
@@ -50,8 +53,8 @@ test('payables desk: filter, search, sort, totals and per-shop summary', () => {
 test('payables desk: bulk save only takes bills that are complete; CSV opens in Excel with Thai', () => {
   assert.deepEqual(rows.filter(bulkSavable).map(row => row.id), [3], 'saved, reading, no-shop (LINE) and deleted bills are skipped');
   const csv = toCsv(filterRows(rows));
-  assert.ok(csv.startsWith('\uFEFFวันที่บนบิล,ร้าน,เลขที่บิล,ยอดรวม,สถานะ,ช่องทาง,หมายเหตุ,รหัสบิล\r\n'));
-  assert.match(csv, /2026-12-03,ผัก,V-9,1500\.50,ต้องตรวจ,LINE,ยอดไม่ตรงบิล,3\r\n/);
+  assert.ok(csv.startsWith('\uFEFFวันที่บนบิล,ร้าน,เลขที่บิล,ยอดรวม,สถานะ,ช่องทาง,หมายเหตุ,รหัสบิล,คำเตือน,ส่งโดย,ส่งเมื่อ\r\n'), 'new columns go at the end so old column positions stay');
+  assert.match(csv, /2026-12-03,ผัก,V-9,1500\.50,ต้องตรวจ,LINE,ยอดไม่ตรงบิล,3,,,\r\n/);
   assert.match(toCsv([{ ...rows[0], note: 'ขาด "2" ลัง, ทอน' }]), /"ขาด ""2"" ลัง, ทอน"/, 'quotes and commas are escaped');
   assert.equal(csvName('2026-12-01', '2026-12-15'), 'วางบิลเจ้าหนี้_2026-12-01_2026-12-15.csv');
 });
@@ -116,4 +119,170 @@ test('payables desk review (15 Dec 2026): typed edits are never lost silently, a
   const css = await read('../src/pages/payables/payables-desk.css');
   assert.match(css, /\.solao \.pbd-print-head \{ display: none; \}/);
   assert.match(css, /\.solao \.pbd-print-head \{ display: block;/);
+});
+
+const warned = [
+  { id: 11, supplier_key: 'sm:1', supplier_name: 'น้ำแข็ง', doc_date: '2026-12-02', total: 100, status: 'saved', ocr_status: 'done', note: null,
+    warnings: [{ code: 'DUPLICATE', bill_id: 9, message: 'บิลซ้ำ? เลขที่เดียวกันวางแล้ว' }, { code: 'NO_REF', message: 'ไม่พบเลขที่บิล' }],
+    created_by_name: 'แอน', created_at: '2026-12-15T07:05:00.000Z' },
+  { id: 12, supplier_key: 'sm:2', supplier_name: 'ผัก', doc_date: '2026-12-03', total: null, status: 'draft', ocr_status: 'done', note: 'ของไม่ครบ',
+    warnings: [{ code: 'NO_TOTAL', message: 'อ่านยอดรวมไม่ได้ กรอกยอดเอง' }, { code: 'RECEIVED', message: 'บิลนี้รับของแล้วในใบรับ #5' }, { code: 'NO_SHOP', message: 'ยังไม่รู้ร้าน' }],
+    created_by_name: 'LINE · บี', created_at: '2026-12-02 01:00:00' },
+  { id: 13, supplier_key: 'none', supplier_name: 'รอระบุร้าน', doc_date: '2026-12-04', total: 50, status: 'draft', ocr_status: 'done', note: null,
+    warnings: [{ code: 'NO_SHOP', message: 'ยังไม่รู้ร้าน เลือกร้าน' }], created_by_name: null, created_at: null },
+  { id: 14, supplier_key: 'sm:1', supplier_name: 'น้ำแข็ง', doc_date: '2026-12-05', total: null, status: 'draft', ocr_status: 'queued', note: null,
+    warnings: [{ code: 'DUPLICATE', message: 'เก่า' }], created_by_name: 'แอน', created_at: '2025-12-28T10:40:00Z' },
+  { id: 15, supplier_key: 'sm:3', supplier_name: 'หมู', doc_date: '2026-12-05', total: 20, status: 'draft', ocr_status: 'done', note: null,
+    warnings: [{ code: 'NO_REF', message: 'ไม่พบเลขที่บิล' }, { code: 'RECEIVED', message: 'รับแล้ว' }], created_by_name: 'ต้น', created_at: '2026-12-10T00:00:00Z' },
+];
+
+test('payables desk extras (15 Dec 2026): warning marks follow the server rule, and the warning filters', () => {
+  assert.deepEqual(rowWarnings(warned[0]).map(w => w.code), ['DUPLICATE'], 'NO_REF is information only (same as server autoSaveAllowed)');
+  assert.deepEqual(rowWarnings(warned[1]).map(w => w.code), ['NO_TOTAL'], 'RECEIVED is information only; a stale NO_SHOP on a bill with a real shop is hidden');
+  assert.deepEqual(rowWarnings(warned[2]).map(w => w.code), ['NO_SHOP'], 'a LINE bill still waiting for a shop is marked');
+  assert.deepEqual(rowWarnings(warned[3]), [], 'bills the AI is still reading are not marked: the reader replaces the warnings');
+  assert.deepEqual(rowWarnings(warned[4]), []);
+  assert.deepEqual(rowWarnings({ id: 1, status: 'draft', ocr_status: 'done', warnings: 'x' }), [], 'bad data is ignored');
+  assert.deepEqual(rowWarnings({ id: 1, status: 'draft', ocr_status: 'done', warnings: [{ code: 'SOMETHING_NEW', message: 'ใหม่' }] }).length, 1, 'unknown codes are shown');
+  assert.equal(isDuplicate(warned[0]), true);
+  assert.equal(isDuplicate(warned[3]), false);
+  assert.equal(warningText(warned[1]), 'อ่านยอดรวมไม่ได้ กรอกยอดเอง');
+  assert.deepEqual(filterRows(warned, { warn: 'any' }).map(row => row.id), [11, 12, 13]);
+  assert.deepEqual(filterRows(warned, { warn: 'dup' }).map(row => row.id), [11]);
+  assert.deepEqual(warnCounts(warned), { any: 3, dup: 1 });
+  assert.equal(filterSummary({ warn: 'dup' }), 'บิลซ้ำ');
+  assert.equal(filtersActive(EMPTY_FILTERS), false);
+  assert.equal(filtersActive({ ...EMPTY_FILTERS, warn: 'any' }), true);
+  const csv = toCsv([warned[0], warned[1]]);
+  assert.match(csv, /,11,บิลซ้ำ\? เลขที่เดียวกันวางแล้ว,แอน,2026-12-15 14:05\r\n/, 'CSV has the warning, who sent it, and Bangkok time');
+  assert.match(csv, /,12,อ่านยอดรวมไม่ได้ กรอกยอดเอง,LINE · บี,2026-12-02 08:00\r\n/);
+});
+
+test('payables desk extras: sent time is shown in Bangkok time and sorts like the other columns', () => {
+  assert.equal(sentMs('2026-12-15T07:05:00.000Z'), Date.UTC(2026, 11, 15, 7, 5));
+  assert.equal(sentMs('2026-12-15 07:05:00'), Date.UTC(2026, 11, 15, 7, 5), 'no zone = UTC (how this store keeps timestamps)');
+  assert.equal(sentMs('2026-12-15T14:05:00+07:00'), Date.UTC(2026, 11, 15, 7, 5));
+  assert.equal(sentMs(new Date(Date.UTC(2026, 11, 15))), Date.UTC(2026, 11, 15));
+  for (const bad of [null, undefined, '', 'เมื่อวาน', '2026-12-15', 12345]) assert.equal(sentMs(bad), null);
+  assert.equal(sentLabel('2026-12-15T07:05:00.000Z', '2026-12-15'), 'วันนี้ 14:05');
+  assert.equal(sentLabel('2026-12-14T17:30:00.000Z', '2026-12-15'), 'วันนี้ 00:30', 'after midnight in Bangkok is already today');
+  assert.equal(sentLabel('2026-12-02 01:00:00', '2026-12-15'), '2 ธ.ค. 08:00');
+  assert.equal(sentLabel('2025-12-28T10:40:00Z', '2026-12-15'), '28 ธ.ค. 2568 17:40', 'another year shows the year');
+  assert.equal(sentLabel(null, '2026-12-15'), '');
+  assert.equal(sentFull('2026-12-15T07:05:00Z'), '15 ธ.ค. 2569 14:05 น.');
+  assert.equal(sentCsv('2026-12-15T17:05:00Z'), '2026-12-16 00:05');
+  assert.deepEqual(sortRows(warned, { key: 'created_at', dir: 'desc' }).map(row => row.id), [11, 15, 12, 14, 13], 'no time goes last');
+  assert.deepEqual(sortRows(warned, { key: 'created_at', dir: 'asc' }).map(row => row.id), [14, 12, 15, 11, 13]);
+  assert.deepEqual(sortRows(warned, { key: 'created_by_name', dir: 'asc' }).map(row => row.id).at(-1), 13, 'no sender goes last');
+  assert.equal(firstDir('created_by_name'), 'asc');
+  assert.equal(firstDir('created_at'), 'desc');
+  assert.equal(firstDir('supplier_name'), 'asc');
+});
+
+test('payables desk extras: sum of the selected bills', () => {
+  assert.deepEqual(pickedTotal(warned), { total: 170, counted: 3, missing: 2 });
+  assert.deepEqual(pickedTotal([{ total: '10.105' }, { total: '0.2' }, { total: 'x' }, { total: 5, status: 'void' }]), { total: 10.31, counted: 2, missing: 1 });
+  assert.deepEqual(pickedTotal([]), { total: 0, counted: 0, missing: 0 });
+});
+
+test('payables desk extras: bulk edit sends only what was chosen, appends notes, and skips bills being read', () => {
+  assert.equal(appendNotes('ของไม่ครบ', ['รอใบลดหนี้']), 'ของไม่ครบ · รอใบลดหนี้');
+  assert.equal(appendNotes('ของไม่ครบ', ['ของไม่ครบ']), 'ของไม่ครบ', 'a phrase already there is not added twice');
+  assert.equal(appendNotes(null, ['  ราคา   ไม่ตรง ', '']), 'ราคา ไม่ตรง');
+  assert.equal(appendNotes('ก', ['ข · ค']), 'ก · ข · ค');
+  assert.equal(appendNotes('x'.repeat(NOTE_MAX - 3), ['ยาวไป']), null, 'never cuts the old note to make room');
+  assert.equal(appendNotes('x'.repeat(NOTE_MAX - 5), ['ab']), `${'x'.repeat(NOTE_MAX - 5)} · ab`, 'exactly NOTE_MAX fits');
+
+  const none = bulkEditOf({});
+  assert.deepEqual(none, { doc_date: '', shop: null, notes: [] });
+  assert.match(bulkEditProblem(none, '2026-12-15'), /อย่างน้อย 1/);
+  assert.match(bulkEditProblem(bulkEditOf({ date: '2026-12-16' }), '2026-12-15'), /ไม่เกินวันนี้/);
+  assert.equal(bulkEditOf({ shop: { supplier_key: 'none', name: 'รอระบุร้าน' } }).shop, null, 'cannot move bills back to "no shop"');
+  const edit = bulkEditOf({ date: '2026-12-03', shop: { supplier_key: 'sm:2', name: 'ผัก' }, phrases: ['ของไม่ครบ'], text: 'โทรถามแล้ว' });
+  assert.equal(bulkEditProblem(edit, '2026-12-15'), '');
+  assert.deepEqual(bulkEditStep(warned[0], edit), { body: { doc_date: '2026-12-03', supplier_key: 'sm:2', note: 'ของไม่ครบ · โทรถามแล้ว' } });
+  assert.deepEqual(bulkEditStep(warned[1], edit), { body: { note: 'ของไม่ครบ · โทรถามแล้ว' } }, 'only what differs is sent');
+  assert.deepEqual(bulkEditStep(warned[3], edit), { skip: 'reading' });
+  assert.deepEqual(bulkEditStep({ ...warned[0], status: 'void' }, edit), { skip: 'gone' });
+  assert.deepEqual(bulkEditStep({ ...warned[1], note: 'ของไม่ครบ · โทรถามแล้ว' }, edit), { skip: 'same' });
+  assert.deepEqual(bulkEditStep({ ...warned[1], note: 'x'.repeat(NOTE_MAX) }, edit), { skip: 'full' });
+  const dateOnly = bulkEditStep(warned[2], bulkEditOf({ date: '2026-12-01' }));
+  assert.deepEqual(dateOnly, { body: { doc_date: '2026-12-01' } });
+  for (const row of warned) {
+    const step = bulkEditStep(row, edit);
+    if (step.body) assert.ok(!('total' in step.body) && !('status' in step.body), 'total and status are never sent');
+  }
+
+  const summary = bulkEditSummary(edit, warned);
+  assert.equal(summary.send, 4);
+  assert.equal(summary.reading, 1);
+  assert.match(summary.text, /^จะเปลี่ยนวันที่บนบิลเป็น 3 ธ.ค. 2569 · ร้านเป็น ผัก · เพิ่มหมายเหตุ "ของไม่ครบ · โทรถามแล้ว" ใน 4 ใบ/);
+  assert.match(summary.text, /ข้าม 1 ใบที่ AI กำลังอ่าน/);
+  assert.match(summary.text, /บิลที่บันทึกแล้ว 1 ใบจะย้ายไปนับยอดตามวันที่ใหม่/);
+  const noteOnly = bulkEditOf({ phrases: ['ของไม่ครบ'] });
+  const already = bulkEditSummary(noteOnly, [{ ...warned[1], note: 'ของไม่ครบ' }, warned[0]]);
+  assert.equal(already.send, 1, 'the confirm step counts only bills that will really change');
+  assert.equal(already.same, 1);
+  assert.match(already.text, /ใน 1 ใบ \(1 ใบเป็นแบบนั้นอยู่แล้ว\)/);
+  assert.match(bulkEditSummary(noteOnly, [{ ...warned[1], note: 'ของไม่ครบ' }]).idle, /ไม่มีใบไหนต้องแก้/);
+  assert.match(bulkEditSummary(noteOnly, [warned[3]]).idle, /AI กำลังอ่าน/);
+  assert.equal(bulkEditReport({ ok: 3 }), 'แก้แล้ว 3 ใบ');
+  assert.equal(bulkEditReport({ ok: 2, reading: 1, same: 1, full: 1, gone: 1, failed: 2, left: 3 }),
+    'แก้แล้ว 2 ใบ · 1 ใบเป็นแบบนั้นอยู่แล้ว · ข้าม 1 ใบที่ AI กำลังอ่าน · ข้าม 1 ใบที่หมายเหตุเต็ม (500 ตัวอักษร) · ข้าม 1 ใบที่ถูกลบไปแล้ว · ไม่สำเร็จ 2 ใบ · ยังไม่ได้ทำ 3 ใบ (ต้องใส่ PIN ใหม่)');
+});
+
+test('payables desk extras: the view is remembered, presets by name, and anything odd falls back to defaults', () => {
+  const today = '2026-12-20';
+  const defaults = readView(null, today);
+  assert.deepEqual(defaults, { preset: 'round', range: { from: '2026-12-16', to: '2026-12-31' }, filters: { ...EMPTY_FILTERS }, sort: { key: 'doc_date', dir: 'desc' }, view: 'bills' });
+  for (const junk of ['', '{', '[]', 'null', '42', '"x"', JSON.stringify({ preset: 'yesterday', filters: 'x', sort: [], view: 'grid' })]) assert.deepEqual(readView(junk, today), defaults, junk);
+  const stored = viewToStore({ preset: 'round', range: { from: '2026-12-01', to: '2026-12-15' }, filters: { status: 'check', source: 'line', shop: 'sm:2', q: 'ลับ', warn: 'dup' }, sort: { key: 'created_at', dir: 'asc' }, view: 'shops' });
+  assert.ok(!stored.includes('2026-12-01'), 'a preset stores its name, not its dates');
+  assert.ok(!stored.includes('ลับ'), 'search text is not stored');
+  const back = readView(stored, today);
+  assert.deepEqual(back.range, { from: '2026-12-16', to: '2026-12-31' }, '"this round" is always the current round');
+  assert.deepEqual(back.filters, { status: 'check', source: 'line', shop: 'sm:2', q: '', warn: 'dup' });
+  assert.deepEqual(back.sort, { key: 'created_at', dir: 'asc' });
+  assert.equal(back.view, 'shops');
+  const custom = readView(viewToStore({ preset: 'custom', range: { from: '2026-11-03', to: '2026-11-20' }, filters: EMPTY_FILTERS, sort: { key: 'total', dir: 'desc' }, view: 'bills' }), today);
+  assert.deepEqual([custom.preset, custom.range], ['custom', { from: '2026-11-03', to: '2026-11-20' }]);
+  assert.equal(viewToStore({ preset: 'custom', range: { from: '2026-11-03', to: '' }, filters: EMPTY_FILTERS, sort: {}, view: 'bills' }), null, 'a half-typed range is not stored');
+  assert.equal(readView(JSON.stringify({ preset: 'custom', range: { from: '2026-01-01', to: '2026-12-01' } }), today).preset, 'round', 'a range longer than the server allows falls back');
+  const odd = readView(JSON.stringify({ preset: 'week', filters: { status: 'nope', source: 'fax', shop: "sm:1' OR 1", warn: 'all-the-things' }, sort: { key: '__proto__', dir: 'up' }, view: 'shops' }), today);
+  assert.deepEqual(odd.filters, { ...EMPTY_FILTERS });
+  assert.deepEqual(odd.sort, { key: 'doc_date', dir: 'desc' });
+  assert.deepEqual(odd.range, presetRange('week', today));
+  assert.equal(readView(JSON.stringify({ filters: { shop: 'none' } }), today).filters.shop, 'none', 'the "no shop yet" filter is kept');
+  assert.equal(VIEW_KEY, 'payables_desk_view_v1');
+});
+
+test('payables desk extras page wiring: marks, filter, picked sum, bulk edit, sender columns, remembered view', async () => {
+  const page = await read('../src/pages/payables/PayablesDesk.jsx');
+  assert.match(page, /<WarnMark row=\{row\} \/>/);
+  assert.match(page, /role="img" title=\{text\} aria-label=\{`คำเตือน \$\{count\} ข้อ: \$\{text\}`\}/, 'the warning text is readable by hover and screen readers');
+  assert.match(page, /WARN_FILTERS\.map\(item => <option/);
+  assert.match(page, /setFilters\(\{ \.\.\.EMPTY_FILTERS \}\)/, 'clearing filters clears the warning filter too');
+  assert.match(page, /รวม \{baht\(pickedSum\.total\)\} บาท\{pickedSum\.missing \? ` · ไม่มียอด \$\{pickedSum\.missing\} ใบ/);
+  assert.match(page, /if \(!confirming\) \{ setArmed\(key\); return; \}/, 'bulk edit asks twice');
+  assert.match(page, /confirming \? `กดอีกครั้งเพื่อแก้ \$\{plan\.send\} ใบ`/);
+  assert.match(page, /<ShopSearch onPick=\{setShop\} \/>/, 'bulk edit reuses the shop search');
+  assert.match(page, /NOTE_SHORTCUTS\.map\(phrase => <button key=\{phrase\} type="button" className="pbd-chip" aria-pressed=\{phrases\.includes\(phrase\)\}/);
+  assert.match(page, /const fresh = await payablesAPI\.get\(row\.id\);\n\s+const step = bulkEditStep\(fresh, edit\);/, 'one bill at a time, from its latest copy');
+  assert.match(page, /changed\(await payablesAPI\.update\(row\.id, step\.body\)\);/, 'only the chosen fields are sent and rows merge back through changed');
+  assert.match(page, /if \(deskStatus\(row\) === 'reading'\) \{ tally\.reading \+= 1; continue; \}/);
+  assert.match(page, /if \(needsPin\(failure\)\) \{ left = targets\.length - index; .*fail\(failure\); break; \}/);
+  assert.match(page, /setError\(`แก้ไม่สำเร็จ \$\{failed\.length\} ใบ: \$\{failed\.join\(' · '\)\}`\)/, 'failures say which bill and why');
+  assert.match(page, /if \(activeId && dirtyRef\.current && targets\.some\(row => row\.id === activeId\)\)/, 'bulk edit never overwrites a bill with unsaved edits in the panel');
+  assert.match(page, /key=\{`\$\{activeId\}:\$\{panelRev\}`\}/, 'the open bill reloads after a bulk edit');
+  assert.match(page, /<SortHead label="ส่งโดย" field="created_by_name" sort=\{sort\} onSort=\{onSort\} className="pbd-col-sent" \/>/);
+  assert.match(page, /<SortHead label="ส่งเมื่อ" field="created_at" sort=\{sort\} onSort=\{onSort\} className="pbd-col-sent" \/>/);
+  assert.match(page, /sentLabel\(row\.created_at, today\)/);
+  assert.match(page, /colSpan=\{9\} className="pbd-empty"/);
+  assert.match(page, /readView\(window\.localStorage\.getItem\(VIEW_KEY\), today\); \} catch \{ return readView\(null, today\); \}/, 'reading storage never breaks the page');
+  assert.match(page, /try \{ window\.localStorage\.setItem\(VIEW_KEY, text\); \} catch/);
+  assert.doesNotMatch(page, /localStorage\.setItem\([^)]*(token|rows)/i, 'no bill data or PIN token in storage');
+  const css = await read('../src/pages/payables/payables-desk.css');
+  assert.match(css, /\.solao\.pbd\[data-panel\] \.pbd-col-sent \{ display: none; \}/, 'sender columns step aside while the edit panel is open');
+  assert.match(css, /@media print \{[\s\S]*\.solao \.pbd-bulkedit, \.solao \.pbd-col-sent \{ display: none !important; \}/, 'bulk edit box and sender columns do not print');
+  assert.match(css, /\.solao\.pbd \.pbd-bulkedit input\[type=date\] \{ width: auto; \}/);
 });
