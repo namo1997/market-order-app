@@ -335,7 +335,7 @@ try {
   const queuedLines = stdout.split('\n').filter((row) => row.includes('duplicate chat alert queued'));
   assert(queuedLines.length === 3, `ทั้งเทสต์ต้องใส่คิว 3 ครั้ง (ซ้ำ 1 อาจซ้ำ 2) ได้ ${queuedLines.length}`);
   const readLines = stdout.split('\n').filter((row) => row.includes('mark as read (mock)'));
-  assert(readLines.length === 9, `ทุกรูปที่เข้ามาต้องสั่งขึ้นอ่านแล้ว ได้ ${readLines.length}`);
+  assert(readLines.length === 10, `ทุกรูปที่เข้ามาต้องสั่งขึ้นอ่านแล้ว (รวมรูปส่งมาคุย) ได้ ${readLines.length}`);
   assert(!/LINE push|validation reply|duplicate alert replied/.test(stdout + stderr), 'ต้องไม่มี push หรือ reply ออกไป');
   console.log(`duplicate-chat-alert-test: ผ่าน ${passed} ข้อ`);
 } finally {
