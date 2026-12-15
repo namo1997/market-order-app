@@ -3,7 +3,9 @@ import { branchSupportsPaymentChannel } from './paymentChannels.js';
 
 // Daily LINE note for each branch's cashiers, sent at 10:30 when staff start.
 // It answers "where should we look for missing money?":
-//  1. yesterday's cashier amounts against the POS, by payment group, and
+//  1. yesterday's cashier total against the POS total (the total decides; the
+//     POS payment channel may be keyed wrongly, so the per-group lines are only
+//     hints shown when the total is off), and
 //  2. money that has actually arrived (bank or platform report) against what
 //     should have arrived. Card SCB and Grab evidence lands a day later, so
 //     those are reported for the day before yesterday.
@@ -28,6 +30,8 @@ const GROUPS = [
   { key: 'card', label: 'บัตร' },
   { key: 'delivery', label: 'Grab' }
 ];
+// Per-channel lines are only a hint where to look when the total is off.
+export const CHANNEL_HINT_HEADER = '  แยกตามช่องทางใน POS (อาจกดช่องทางผิด)';
 const THAI_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 
 const present = (n) => n !== null && n !== undefined && n !== '' && Number.isFinite(Number(n));
@@ -52,6 +56,26 @@ export const storePayoutTotal = (rawLines) => roundMoney(rawLines
   .reduce((sum, l) => sum + cents(l.cashier_amount), 0) / 100);
 
 /**
+ * Importing the Grab daily report overwrites the Grab line's POS amount
+ * (daily_receipt_lines.expected_amount) with the report's amount, and a later
+ * POS re-sync leaves it alone (grabInboxRoute.js, server.js). The overwritten
+ * line is marked by its reconciliation's settlement_source = 'GRAB_REPORT'.
+ * For that line the real POS amount is POS gross minus the receipt's other
+ * supported channels (store payouts are not a POS channel). Returns
+ * Map(line -> POS cents) for the lines whose amount had to be rebuilt.
+ */
+export const posAmountsOf = (receipt, rawLines) => {
+  const result = new Map();
+  if (!present(receipt.gross_sales_expected)) return result;
+  const supported = rawLines.filter((l) => l.channel_code !== 'OTHER_UNKNOWN' && branchSupportsPaymentChannel(receipt.branch_code, l.channel_code));
+  const grab = supported.filter((l) => l.channel_code === 'GRAB' && l.settlement_source === 'GRAB_REPORT');
+  if (grab.length !== 1) return result;
+  const others = supported.filter((l) => l !== grab[0]).reduce((sum, l) => sum + cents(l.expected_amount), 0);
+  result.set(grab[0], cents(receipt.gross_sales_expected) - others);
+  return result;
+};
+
+/**
  * Cashier against POS for one submitted receipt, by payment group, as on the
  * receipt screen: cash includes the morning float, store payouts and misc
  * items. Booking deposits received today were added to their channel's cashier
@@ -61,11 +85,12 @@ export const storePayoutTotal = (rawLines) => roundMoney(rawLines
 export const cashierPosByGroup = (receipt, rawLines, { deposits = [] } = {}) => {
   if (!receipt.clickhouse_synced_at) return null;
   const totals = new Map(GROUPS.map((g) => [g.key, { cashier: 0, pos: 0, deposit: 0 }]));
+  const realPos = posAmountsOf(receipt, rawLines);
   for (const line of rawLines) {
     if (line.channel_code !== 'OTHER_UNKNOWN' && !branchSupportsPaymentChannel(receipt.branch_code, line.channel_code)) continue;
     const bucket = totals.get(groupOf(line));
     bucket.cashier += cents(line.cashier_amount);
-    bucket.pos += cents(line.expected_amount);
+    bucket.pos += realPos.get(line) ?? cents(line.expected_amount);
   }
   for (const deposit of deposits) {
     if (deposit.status === 'VOID') continue;
@@ -183,17 +208,21 @@ export const buildCashierDailySummaries = ({ data, report, today }) => {
       if (byGroup === null || total === null) {
         lines.push('• ยังเทียบ POS ไม่ได้');
         attention = true;
-      } else if (!significant(total) && byGroup.length === 0) {
+      } else if (!significant(total)) {
+        // Owner's rule (15 Dec): the total decides. Staff may key the payment
+        // channel wrongly in the POS, so channel differences alone are not
+        // money short/over.
         lines.push('• แคชเชียร์ตรง POS ✓');
       } else {
-        lines.push(`• รวมเทียบ POS ${significant(total) ? shortOver(total) : 'ตรง'}`);
-        for (const group of byGroup) lines.push(`  - ${group.label} ${shortOver(group.difference)}`);
+        lines.push(`• รวมเทียบ POS ${shortOver(total)}`);
+        const hints = byGroup.map((group) => `  - ${group.label} ${shortOver(group.difference)}`);
         // Deposits whose channel is unknown here, and deposits used today
         // (no channel is recorded for a use), are shown on their own.
         const itemized = deposits.reduce((sum, d) => sum + cents(d.amount), 0);
         const unplaced = (cents(saleRow.reservation_deposit_received || 0) - itemized) / 100;
-        if (significant(unplaced)) lines.push(`  - หักมัดจำโต๊ะที่รับวันนี้ ${money(unplaced)}`);
-        if (significant(saleRow.reservation_deposit_applied)) lines.push(`  - บวกมัดจำโต๊ะที่ใช้วันนี้ ${money(saleRow.reservation_deposit_applied)}`);
+        if (significant(unplaced)) hints.push(`  - หักมัดจำโต๊ะที่รับวันนี้ ${money(unplaced)}`);
+        if (significant(saleRow.reservation_deposit_applied)) hints.push(`  - บวกมัดจำโต๊ะที่ใช้วันนี้ ${money(saleRow.reservation_deposit_applied)}`);
+        if (hints.length) lines.push(CHANNEL_HINT_HEADER, ...hints);
         attention = true;
       }
       const evidence = (saleRow.lines || [])
