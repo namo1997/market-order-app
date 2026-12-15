@@ -77,7 +77,7 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.match(page, /<PrimaryAction icon="camera" disabled=\{busy\} onClick=\{onNext\}>ถ่ายบิล<\/PrimaryAction>/);
   // เจ้าของ 15 ธ.ค. 69: "มันต้องเริ่มจากการเลือกวันที่ก่อนถ้ากดหลายบิล"
   assert.match(page, /\{many && <div className="pb-field"><span className="pb-step-label"><b>1<\/b>วันที่บนบิล<\/span>\s*<DayStepper label="วันที่บนบิล" value=\{date\} today=\{today\} minDate=\{minDate\} onChange=\{onDate\} \/>/, 'many bills: the day comes first, on the shop sheet');
-  assert.match(page, /<b>2<\/b>เลือกร้าน/, 'then the shop');
+  assert.match(page, /<b>2<\/b>\{date \? `เลือกร้าน · แตะแล้ว[^\n]*: 'เลือกร้าน · เลือกวันที่ข้อ 1 ก่อน'\}/, 'then the shop, which says to pick the day first');
   assert.match(page, /const startBatch = shop => \{\s*if \(!pickable\(batchDate, today\)\) return;\s*const filePromise = capture\(\);/, 'and the camera opens within the shop tap, only once a day is picked');
   // เจ้าของ 15 ธ.ค. 69: "ต้องบังคับเลือกวันที่บิลแรกก่อน ระบบจะไม่เลือกวันนี้โดยอัตโนมัติ"
   assert.match(page, /const \[batchDate, setBatchDate\] = useState\(''\);/, 'the first bill of many has no day until the person picks one');
