@@ -1,3 +1,13 @@
+# 15 ธันวาคม 2026 — ปล่อยสรุปขาด/เกินแคชเชียร์ขึ้น Production (เจ้าของสั่ง "ปล่อยเลย")
+
+- ก่อนปล่อย: Production = deployment `7a9b54c0` commit 9359c0f ตรงกับ `cashflow/production-base`; งานนี้ต่างจากฐาน 11 ไฟล์ (เพิ่มอย่างเดียว) ถือกุญแจ `cashflow/production`
+- ตั้งตัวแปรด้วย `--skip-deploys`: `CASHFLOW_CASHIER_SUMMARY_TOKEN` (ใหม่ ค่าเก็บที่ iMac `~/.config/cashier-line-sender/token`) และ `CASHFLOW_BUILD_COMMIT`
+- `railway up` จาก clone สะอาดของ `18365fecc3aca7fde65de452e5cffd7522f0e1c5` (iMac `~/market-order-releases/18365fe-cashflow`, log `18365fe-cashflow-deploy.log`)
+- Deployment `b9e3d912-c779-4d86-a7b3-f5218ceba2d7` SUCCESS; `/health` commit 18365fe, source SHA-256 `910160a4fbd4999aa8b855084e12eb800588dcfcc981eca9cee25f5aef56cfe3` / 110 ไฟล์ ตรงกับ commit; log ตอนเริ่มไม่มี error
+- `/api/reports/cashier-daily-summary` ไม่มี token หรือ token ผิด = 401; ใช้ token จริงอ่านข้อความของ 15 ธ.ค. ได้ (คำสั่งอ่านมัดจำโต๊ะทำงานบนฐานจริง) ยอดรวม KK 14 ธ.ค. เกิน 20.50 และ SK ตรง ตรงกับหน้าใบส่งเงิน; เงินค้างขึ้นเฉพาะ SCB KK 10 ธ.ค. 21,773.00
+- เลื่อน `cashflow/production-base` เป็น 18365fe แล้ว คืนกุญแจแล้ว; ตัวส่งบน iMac (`cashierSummaryRelay`) ยังปิด ยังไม่มีข้อความเข้ากลุ่ม
+- พบสาเหตุที่บรรทัดกลุ่มรวมไม่เท่ายอดรวม: ตอนนำเข้ารายงาน Grab รายวัน ระบบเขียนยอดรายงานทับ `expected_amount` (ยอด POS) ของช่อง Grab (`grabInboxRoute.js`, `server.js`) หลังนั้นกลุ่ม Grab จึงเทียบกับรายงาน ไม่ใช่ POS เช่น KK 14 ธ.ค. POS Grab 11,112 รายงานและแคชเชียร์ 11,911 บรรทัด "Grab เกิน 799.00" หายไป ยังไม่แก้ รอเจ้าของตัดสินใจ
+
 # 15 ธันวาคม 2026 — สรุปขาด/เกินแคชเชียร์: แก้ตัวเลขให้ตรงหน้าใบส่งเงิน (ยังไม่ deploy)
 
 - เจ้าของอนุมัติแก้ 5 ข้อ (ตัวเลขในข้อความไม่ตรงกับที่พนักงานเห็นในหน้าใบส่งเงิน):
