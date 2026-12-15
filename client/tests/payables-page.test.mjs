@@ -80,7 +80,12 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.match(page, /<b>2<\/b>เลือกร้าน/, 'then the shop');
   assert.match(page, /const startBatch = shop => \{\s*const filePromise = capture\(\);/, 'and the camera opens within the shop tap');
   assert.match(page, /filePromise\.then\(file => \{ if \(file\) send\(target, file, date\); \}\)/, 'the photo is sent at once with the day picked first');
-  assert.match(page, /const \{ shop, date: docDate \} = batch;\s*filePromise\.then\(file => \{ if \(file\) send\(shop, file, docDate\); \}\)/, 'later photos use the day on the stepper when the button was tapped');
+  assert.match(page, /const \{ shop, date: docDate \} = batch;\s*setAskDay\(false\);\s*filePromise\.then\(file => \{ if \(file\) send\(shop, file, docDate\); \}\)/, 'later photos use the day just confirmed');
+  // เจ้าของ 15 ธ.ค. 69: "กดถ่ายบิลระบบจะเด้งขึ้นเลยให้เลือกวันก่อนเพื่อกันพลาด"
+  assert.match(page, /onNext=\{\(\) => \{ setError\(''\); setAskDay\(true\); \}\}/, 'the photo button asks for the day first, every time');
+  assert.match(page, /\{askDay && batch && !bill && <ReceivingDialog title=\{`วันที่ของบิลที่ /);
+  assert.match(page, /<PrimaryAction icon="camera" onClick=\{nextPhoto\}>\{source === 'album' \? 'วันที่ถูกแล้ว · เลือกรูป' : 'วันที่ถูกแล้ว · ถ่ายรูป'\}/, 'the camera opens from the button inside the day sheet');
+  assert.match(page, /backAction\.current = zoom \? \(\) => setZoom\(null\) : askDay \? \(\) => setAskDay\(false\)/, 'the phone Back key closes the day sheet');
   assert.doesNotMatch(page, /batch\.pending|holdPhoto/, 'no photo waits for a day any more');
   assert.doesNotMatch(page, /onNext\(day\.date\)/, 'no day chips that open the camera by surprise (owner 15 Dec 69)');
   assert.match(page, /const nextPhoto = \(\) => \{\s*const filePromise = capture\(\);/, 'and opens the camera within the tap');
@@ -118,7 +123,7 @@ test('payables back: every screen has a back button, back cancels, and the phone
   assert.match(page, /const fresh = target && freshBill\.current === target\.id && target\.status !== 'saved';/, 'a just-photographed unsaved bill is dropped');
   assert.match(page, /if \(fresh\) \{ payablesAPI\.remove\(target\.id\)/);
   assert.doesNotMatch(page, /payablesAPI\.update\(bill\.id, formBody\(form, bill\.status\)\)/, 'back never keeps edits');
-  assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(zoom \|\| showShops \|\| bill \|\| batch \|\| round\)\)/);
+  assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(zoom \|\| askDay \|\| showShops \|\| bill \|\| batch \|\| round\)\)/);
 });
 
 // เจ้าของ 11 ธ.ค. 69 "วางบิล ต้องมีหน้ารวมด้วย" → แบ่งรอบ 1–15 / 16–สิ้นเดือน · ยอดรายร้าน แตะดูบิล · พิมพ์ได้
@@ -156,8 +161,7 @@ test('payables UX pass: keyboard keeps the field above the bar, batch says what 
   assert.match(page, /root\.addEventListener\('focusin', onFocus\)/);
   assert.match(page, /if \(box\.bottom > visibleBottom\) window\.scrollBy/);
   assert.match(page, /--pb-keyboard/);
-  assert.match(page, /วันที่ของบิลใบต่อไป \(บิลที่ \{sent \+ 1\}\)/);
-  assert.match(page, /เลือกวันที่ แล้วกด "ถ่ายบิล" · หมดแล้วกด "เสร็จ"/, 'the batch screen says what to press next');
+  assert.match(page, /กด "ถ่ายบิล" แล้วเลือกวันที่ของใบนั้น · หมดแล้วกด "เสร็จ"/, 'the batch screen says what to press next');
   assert.match(page, /ส่งแล้ว \{sent\} บิล/);
   assert.match(page, /const readDate = differs \? differs\.bill_date/);
   const css = await read('../src/pages/payables/payables.css');
@@ -256,7 +260,7 @@ test('payables mobile UX: photos come from the camera or the phone gallery, the 
   assert.match(page, /className="pb-photo-button sg-press"[^\n]*retake\('camera'\)[^\n]*ถ่ายใหม่/);
   assert.match(page, /className="pb-photo-button sg-press"[^\n]*addPage\('album'\)[^\n]*เพิ่มรูปในเครื่อง/);
   assert.doesNotMatch(page, /target="_blank"/, 'the photo no longer opens another tab');
-  assert.match(page, /backAction\.current = zoom \? \(\) => setZoom\(null\)/, 'the phone Back key closes the full-screen photo first');
+  assert.match(page, /backAction\.current = zoom \? \(\) => setZoom\(null\) :/, 'the phone Back key closes the full-screen photo first');
   const css = await read('../src/pages/payables/payables.css');
   assert.match(css, /\.solao \.pb-photo-button \{[^}]*min-height: 52px/);
 });
