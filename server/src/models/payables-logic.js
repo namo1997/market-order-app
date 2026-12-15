@@ -183,21 +183,60 @@ export function editsFromBody(body = {}, { today } = {}) {
 }
 
 // ยอดของเดือน (ตามวันที่บนบิล) ต่อร้าน: นับเฉพาะบิลที่บันทึกแล้ว; ร่างนับแยกเพื่อไม่ให้บิลที่ถ่ายแล้วหาย; ลบแล้วไม่นับ
+// จ่ายแล้ว / ค้างจ่าย (15 ธ.ค. 2569): แยกยอดของบิลที่บันทึกแล้วตามเครื่องหมายจ่าย (row.paid) — ช่องเดิมไม่เปลี่ยน มีแต่ช่องใหม่ต่อท้าย
+const add = (a, b) => Math.round((a + b) * 100) / 100;
 export function summarize(rows = []) {
   const shops = new Map();
-  let total = 0, bills = 0, drafts = 0;
+  let total = 0, bills = 0, drafts = 0, paidTotal = 0, unpaidTotal = 0, paidCount = 0, unpaidCount = 0;
   for (const row of rows) {
     if (row.status === 'void') continue;
-    const shop = shops.get(row.supplier_key) || { supplier_key: row.supplier_key, supplier_name: row.supplier_name, bill_count: 0, draft_count: 0, total: 0 };
+    const shop = shops.get(row.supplier_key) || { supplier_key: row.supplier_key, supplier_name: row.supplier_name, bill_count: 0, draft_count: 0, total: 0,
+      paid_total: 0, unpaid_total: 0, paid_count: 0, unpaid_count: 0 };
     if (row.status === 'draft') { shop.draft_count += 1; drafts += 1; }
     else {
       shop.bill_count += 1; bills += 1;
+      const paid = Number(row.paid) === 1 || row.paid === true;
+      if (paid) { shop.paid_count += 1; paidCount += 1; } else { shop.unpaid_count += 1; unpaidCount += 1; }
       if (row.total !== null && row.total !== undefined) {
-        shop.total = Math.round((shop.total + Number(row.total)) * 100) / 100;
-        total = Math.round((total + Number(row.total)) * 100) / 100;
+        const value = Number(row.total);
+        shop.total = add(shop.total, value);
+        total = add(total, value);
+        if (paid) { shop.paid_total = add(shop.paid_total, value); paidTotal = add(paidTotal, value); }
+        else { shop.unpaid_total = add(shop.unpaid_total, value); unpaidTotal = add(unpaidTotal, value); }
       }
     }
     shops.set(row.supplier_key, shop);
   }
-  return { shops: [...shops.values()].sort((a, b) => b.total - a.total || a.supplier_name.localeCompare(b.supplier_name, 'th')), total, bill_count: bills, draft_count: drafts };
+  return { shops: [...shops.values()].sort((a, b) => b.total - a.total || a.supplier_name.localeCompare(b.supplier_name, 'th')), total, bill_count: bills, draft_count: drafts,
+    paid_total: paidTotal, unpaid_total: unpaidTotal, paid_count: paidCount, unpaid_count: unpaidCount };
 }
+
+// ---- จ่ายแล้ว / ยังไม่จ่าย (เจ้าของ 15 ธ.ค. 2569): เครื่องหมายในบัญชีเท่านั้น ระบบไม่ได้โอนหรือจ่ายเงินเอง
+export const PAY_METHODS = ['transfer', 'cash', 'cheque', 'other'];
+export const PAID_NOTE_MAX = 255;
+// วันที่จ่าย: วันจริง ไม่เกินวันนี้ (กรุงเทพ) ย้อนได้ไม่เกิน 400 วัน (เท่ากับวันที่บนบิล) · วิธีจ่าย 1 ใน 4 · หมายเหตุไม่เกิน 255 ตัว
+export function payFromBody(body = {}, { today } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail('รูปแบบข้อมูลไม่ถูกต้อง');
+  if (Object.keys(body).some(key => !['paid_at', 'method', 'note'].includes(key))) fail('มีฟิลด์ที่ไม่รองรับ');
+  if (!validDate(body.paid_at)) fail('วันที่จ่ายไม่ถูกต้อง');
+  if (!billDateInRange(body.paid_at, today)) fail(`วันที่จ่ายต้องไม่เกินวันนี้ และย้อนได้ไม่เกิน ${MAX_BACK_DAYS} วัน`);
+  if (!PAY_METHODS.includes(body.method)) fail('เลือกวิธีจ่าย: โอน เงินสด เช็ค หรืออื่นๆ');
+  if (body.note !== undefined && body.note !== null && typeof body.note !== 'string') fail('หมายเหตุการจ่ายไม่ถูกต้อง');
+  const clean = String(body.note ?? '').normalize('NFC').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (clean.length > PAID_NOTE_MAX) fail(`หมายเหตุการจ่ายยาวได้ไม่เกิน ${PAID_NOTE_MAX} ตัวอักษร`);
+  return { paid_at: body.paid_at, method: body.method, note: clean || null };
+}
+// บิลที่ทำเครื่องหมายจ่ายแล้ว: แก้ยอด ร้าน วันที่บนบิล หรือย้ายกลับเป็นร่างไม่ได้ (ยอดที่จ่ายไปจะไม่ตรง) — เลขที่บิลและหมายเหตุแก้ได้
+// edits = ผลของ editsFromBody (ส่งค่าเดิมมาซ้ำไม่นับว่าแก้) · คืนชื่อช่องที่ติดล็อก ([] = แก้ได้)
+export function paidLockedFields(bill, edits = {}) {
+  const out = [];
+  if ('total' in edits) {
+    const before = bill.total === null || bill.total === undefined ? null : Number(bill.total);
+    if (edits.total === null ? before !== null : before === null || Math.abs(before - edits.total) >= 0.005) out.push('ยอดรวม');
+  }
+  if (edits.supplier_key && edits.supplier_key !== bill.supplier_key) out.push('ร้าน');
+  if ('doc_date' in edits && edits.doc_date !== bill.doc_date) out.push('วันที่บนบิล');
+  if ('status' in edits && edits.status !== 'saved') out.push('สถานะ (ย้ายกลับเป็นร่าง)');
+  return out;
+}
+export const paidLockMessage = fields => `บิลนี้ทำเครื่องหมายจ่ายแล้ว แก้${fields.join(' ')}ไม่ได้ ยกเลิกจ่ายก่อนแล้วค่อยแก้`;

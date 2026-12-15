@@ -111,7 +111,7 @@ function fakeDb() {
       const date = s.includes('b.doc_date = ?') ? params[0] : null;
       return [[...bills.values()].filter(b => b.status !== 'void' && (date ? b.doc_date === date : b.period === params[0])).map(b => ({ ...b, doc_date_iso: b.doc_date }))];
     }
-    if (s.startsWith('SELECT supplier_key, supplier_name, status, total FROM receiving_payable_bills')) return [[...bills.values()].filter(b => b.period === params[0] && b.status !== 'void')];
+    if (s.startsWith('SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills')) return [[...bills.values()].filter(b => b.period === params[0] && b.status !== 'void')];
     if (s.startsWith('SELECT id, doc_ref,')) return [[]];
     if (s.includes('FROM receiving_documents')) return [[]];
     return [[]];

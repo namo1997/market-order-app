@@ -37,6 +37,9 @@ export const payablesAPI = {
   deleted: () => data(apiClient.get(`${base}/bills`, config({ params: { deleted: 1 } }))),
   restore: id => data(apiClient.post(`${bill(id)}/restore`, {}, config())),
   history: id => data(apiClient.get(`${bill(id)}/history`, config())),
+  // ทำเครื่องหมายจ่ายแล้ว { paid_at, method, note? } / ยกเลิกจ่าย (15 ธ.ค. 69) — บันทึกในบัญชีเท่านั้น ไม่ได้โอนเงิน
+  pay: (id, body) => data(apiClient.post(`${bill(id)}/pay`, body, config())),
+  unpay: id => data(apiClient.delete(`${bill(id)}/pay`, config())),
   // ใครเข้าอยู่ ({ name, agent }) — agent = session ทดสอบของ Claude (15 ธ.ค. 69) ไม่มีทางเข้าจากหน้าเว็บ
   whoami: () => data(apiClient.get(`${base}/whoami`, config())),
   page: async (id, pageNo) => (await apiClient.get(`${bill(id)}/pages/${encodeURIComponent(pageNo)}`, config({ responseType: 'blob' }))).data,

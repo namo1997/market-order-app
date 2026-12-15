@@ -5,10 +5,11 @@ import { compressImage } from '../receiving/image-utils';
 import { Icon, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, bangkokToday, billState, canSave, formBody, formOf, hasNote, message, needsPin, NOTE_MAX, NOTE_SHORTCUTS,
   PENDING_SHOP_KEY, pickable, thaiDay, toggleNote } from './payables-logic';
-import { DELETED_LIMIT, EMPTY_FILTERS, LIST_LIMIT, RANGE_PRESETS, SOURCE_FILTERS, STATUS_FILTERS, VIEW_KEY, WARN_FILTERS, baht, bulkEditOf, bulkEditProblem, bulkEditReport, bulkEditStep,
-  bulkEditSummary, bulkSavable, csvName, deletedBy, deletedWhen, deskStatus, deskTotals, draftOk, filterRows, filterSummary, filtersActive, firstDir, historyLine, isDuplicate, pickedTotal,
-  presetRange, rangeError, rangeLabel, readView, restoreNote, restoreReport, rowWarnings, sentFull, sentLabel, shopOptions, shopSummary, sortRows, toCsv, uploadNote, viewToStore, warnCounts,
-  warningText } from './payables-desk-logic';
+import { DELETED_LIMIT, EMPTY_FILTERS, LIST_LIMIT, PAID_NOTE_MAX, PAY_FILTERS, PAY_METHODS, RANGE_PRESETS, SOURCE_FILTERS, STATUS_FILTERS, VIEW_KEY, WARN_FILTERS, baht, bulkEditOf,
+  bulkEditProblem, bulkEditReport, bulkEditStep, bulkEditSummary, bulkPayReport, bulkPaySummary, bulkSavable, csvName, deletedBy, deletedWhen, deskStatus, deskTotals, draftOk, filterRows,
+  filterSummary, filtersActive, firstDir, historyLine, isDuplicate, isPaid, mergeBill, paidInfo, payBody, payFormOf, payFormProblem, payLabel, payState, payStep, payTotals, pickedTotal,
+  presetRange, rangeError, rangeLabel, readView, restoreNote, restoreReport, rowWarnings, sentFull, sentLabel, shopOptions, shopSummary, sortRows, toCsv, unpayReport, uploadNote, viewToStore,
+  warnCounts, warningText } from './payables-desk-logic';
 import '../receiving/receiving.css';
 import './payables.css';
 import './payables-desk.css';
@@ -86,6 +87,52 @@ function WarnMark({ row }) {
   return <span className="pbd-warn" data-dup={isDuplicate(row) || undefined} role="img" title={text} aria-label={`คำเตือน ${count} ข้อ: ${text}`}><Icon name="warning" />{count}</span>;
 }
 
+// ช่อง "การจ่าย" ในตาราง: จ่ายแล้ว (สีเขียว) / ยังไม่จ่าย / — (ยังไม่บันทึก)
+function PayTag({ row, today }) {
+  const state = payState(row);
+  return <span className="pbd-pay" data-pay={state} title={state === 'paid' ? paidInfo(row, today) : undefined}>{payLabel(row, today)}</span>;
+}
+
+// ช่องวันที่จ่าย / วิธีจ่าย / หมายเหตุ (ใช้ทั้งแผงขวาและหลายใบ)
+function PayFields({ form, today, onChange, idPrefix }) {
+  return <div className="pbd-row pbd-payfields">
+    <label className="pbd-inline">วันที่จ่าย<input type="date" min={addDays(today, -MAX_BACK_DAYS)} max={today} value={form.paid_at} onChange={event => onChange({ ...form, paid_at: event.target.value })} /></label>
+    <label className="pbd-inline">วิธี<select value={form.method} onChange={event => onChange({ ...form, method: event.target.value })}>
+      {PAY_METHODS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+    <input id={`${idPrefix}-note`} className="pbd-paynote" maxLength={PAID_NOTE_MAX} value={form.note} placeholder="หมายเหตุ (ถ้ามี)" aria-label="หมายเหตุการจ่าย"
+      onChange={event => onChange({ ...form, note: event.target.value })} />
+  </div>;
+}
+
+// ทำเครื่องหมายจ่ายแล้วหลายใบ (เป็นแค่บันทึกในบัญชี ระบบไม่ได้จ่ายเงิน) · กดครั้งแรกบอกว่าจะทำกี่ใบ รวมกี่บาท ข้ามกี่ใบเพราะอะไร กดอีกครั้งจึงส่ง
+function BulkPayBox({ rows, today, busy, onRun, onClose }) {
+  const [form, setForm] = useState(() => payFormOf(today));
+  const [armed, setArmed] = useState('');
+  const problem = payFormProblem(form, today);
+  const plan = bulkPaySummary(rows, form);
+  const key = JSON.stringify([rows.map(row => row.id), form]);
+  const confirming = armed === key;
+  const go = async () => {
+    if (!confirming) { setArmed(key); return; }
+    setArmed('');
+    await onRun(form);
+  };
+  return <section className="pbd-bulkedit pbd-bulkpay" aria-labelledby="pbd-bulkpay-title">
+    <div className="pbd-row pbd-bulkedit-head">
+      <h2 id="pbd-bulkpay-title">ทำเครื่องหมายจ่ายแล้ว</h2>
+      <span className="pbd-muted">บันทึกว่าร้านจ่ายบิลเหล่านี้แล้ว ระบบไม่ได้โอนเงินให้</span>
+    </div>
+    <PayFields form={form} today={today} onChange={setForm} idPrefix="pbd-bulkpay" />
+    {problem ? <p className="pbd-muted">{problem}</p> : confirming && <p className="pbd-confirm" role="alert">{plan.text}</p>}
+    <div className="pbd-row pbd-end">
+      <button type="button" className="pbd-btn" disabled={busy} onClick={onClose}>ปิด</button>
+      <button type="button" className="pbd-btn pbd-primary" disabled={busy || Boolean(problem) || !plan.send} onClick={go}>
+        {busy ? 'กำลังทำ…' : confirming ? `กดอีกครั้งเพื่อทำเครื่องหมาย ${plan.send} ใบ` : `ทำเครื่องหมายจ่ายแล้ว ${plan.send} ใบ`}</button>
+    </div>
+    {!problem && !plan.send && <p className="pbd-muted">{plan.idle}</p>}
+  </section>;
+}
+
 // แก้หลายใบพร้อมกัน: เลือกเฉพาะที่จะเปลี่ยน (ช่องว่าง = ไม่แตะ) · กดครั้งแรกแสดงว่าจะแก้อะไรกี่ใบ กดอีกครั้งจึงส่ง
 function BulkEditBox({ rows, today, busy, onRun, onClose }) {
   const [date, setDate] = useState('');
@@ -150,6 +197,9 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // จ่ายแล้ว / ยังไม่จ่าย (15 ธ.ค. 69): ฟอร์มเล็กสำหรับบิลที่บันทึกแล้วยังไม่จ่าย · ยกเลิกจ่ายกดสองครั้ง
+  const [payForm, setPayForm] = useState(() => payFormOf(today));
+  const [confirmUnpay, setConfirmUnpay] = useState(false);
   // ประวัติ (15 ธ.ค. 69): โหลดตอนเปิดส่วน "ประวัติ" และโหลดใหม่หลังทำรายการในแผงนี้ถ้าเปิดอยู่
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState(null);
@@ -196,8 +246,21 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
     run(async () => { await payablesAPI.remove(id); onRemoved(id); });
   };
   const readAgain = () => run(async () => { const next = await payablesAPI.read(id, {}); setBill(next); setForm(formOf(next)); onChanged(next); if (historyOpen) loadHistory(); });
+  // จ่าย/ยกเลิกจ่ายไม่แตะฟอร์ม (ช่องในฟอร์มไม่มีเรื่องจ่าย) — แต่ทำเครื่องหมายจ่ายต้องไม่มีที่แก้ค้าง ไม่งั้นที่แก้จะติดล็อกตอนบันทึก
+  const markPaid = () => run(async () => {
+    const next = await payablesAPI.pay(id, payBody(payForm));
+    setBill(next); onChanged(next, `ทำเครื่องหมายจ่ายแล้ว · ${next.supplier_name} ${baht(next.total)}`);
+    if (historyOpen) loadHistory();
+  });
+  const unpay = () => {
+    if (!confirmUnpay) { setConfirmUnpay(true); return; }
+    setConfirmUnpay(false);
+    run(async () => { const next = await payablesAPI.unpay(id); setBill(next); onChanged(next, 'ยกเลิกจ่ายแล้ว'); if (historyOpen) loadHistory(); });
+  };
   const minDate = addDays(today, -MAX_BACK_DAYS);
   const pendingShop = form.supplier_key === PENDING_SHOP_KEY;
+  const paid = isPaid(bill);
+  const payProblem = payFormProblem(payForm, today);
   const differs = (bill?.warnings || []).find(warning => warning.code === 'DATE_DIFFERS' && warning.bill_date);
   return <aside className="pbd-panel" aria-labelledby="pbd-panel-title" onKeyDown={event => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSave(form) && !busy) { event.preventDefault(); save('saved'); }
@@ -220,16 +283,35 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
         : <p className="pbd-muted">ไม่มีรูปบิล</p>}
       {(bill.warnings || []).length > 0 && <ul className="pb-warnings">{bill.warnings.filter(warning => warning.code !== 'NO_SHOP' || pendingShop)
         .map((warning, index) => <li key={index} data-code={warning.code}><Icon name="warning" />{warning.message}</li>)}</ul>}
+      {bill.status === 'saved' && <section className="pbd-paybox" data-paid={paid || undefined} aria-label="การจ่าย">
+        {paid ? <>
+          <p className="pbd-paid-info">{paidInfo(bill, today)}</p>
+          <div className="pbd-row">
+            <button type="button" className="pbd-btn" disabled={busy} onClick={unpay}>{confirmUnpay ? 'กดอีกครั้งเพื่อยกเลิกจ่าย' : 'ยกเลิกจ่าย'}</button>
+            {confirmUnpay && <button type="button" className="pbd-link" onClick={() => setConfirmUnpay(false)}>ไม่ยกเลิก</button>}
+          </div>
+        </> : <>
+          <strong>ยังไม่จ่าย</strong>
+          <PayFields form={payForm} today={today} onChange={setPayForm} idPrefix={`pbd-pay-${id}`} />
+          <div className="pbd-row">
+            <button type="button" className="pbd-btn pbd-primary" disabled={busy || dirty || Boolean(payProblem)} onClick={markPaid}
+              title="บันทึกว่าร้านจ่ายบิลนี้แล้ว (ระบบไม่ได้โอนเงินให้)">ทำเครื่องหมายจ่ายแล้ว</button>
+            {dirty ? <span className="pbd-muted">บันทึกหรือทิ้งที่แก้ก่อน</span> : payProblem && <span className="pbd-muted">{payProblem}</span>}
+          </div>
+        </>}
+      </section>}
+      {paid && <p className="pbd-muted pbd-locked">จ่ายแล้ว: ร้าน วันที่บนบิล และยอดรวมแก้ไม่ได้ ถ้าต้องแก้ ให้ยกเลิกจ่ายก่อน</p>}
       <div className="pbd-form">
         <div className="pbd-field pbd-wide"><span>ร้าน</span>
-          <ShopSearch value={pendingShop ? '' : form.supplier_name} onPick={shop => setForm(current => ({ ...current, supplier_key: shop.supplier_key, supplier_name: shop.name }))} />
+          {paid ? <strong className="pbd-readonly">{bill.supplier_name}</strong>
+            : <ShopSearch value={pendingShop ? '' : form.supplier_name} onPick={shop => setForm(current => ({ ...current, supplier_key: shop.supplier_key, supplier_name: shop.name }))} />}
           {form.supplier_key !== bill.supplier_key && <small className="pbd-changed">เปลี่ยนเป็น {form.supplier_name} (มีผลตอนบันทึก)</small>}</div>
         <label className="pbd-field"><span>วันที่บนบิล</span>
-          <input type="date" min={minDate} max={today} value={form.doc_date || ''} onChange={event => setForm({ ...form, doc_date: event.target.value })} />
-          {differs && pickable(differs.bill_date, today) && differs.bill_date !== form.doc_date
+          <input type="date" min={minDate} max={today} value={form.doc_date || ''} readOnly={paid} onChange={event => setForm({ ...form, doc_date: event.target.value })} />
+          {!paid && differs && pickable(differs.bill_date, today) && differs.bill_date !== form.doc_date
             && <button type="button" className="pbd-link" onClick={() => setForm({ ...form, doc_date: differs.bill_date })}>ใช้วันที่ตามบิล {thaiDay(differs.bill_date)}</button>}</label>
         <label className="pbd-field"><span>ยอดรวม (บาท)</span>
-          <input className="pbd-money" inputMode="decimal" value={form.total} onChange={event => setForm({ ...form, total: event.target.value })} /></label>
+          <input className="pbd-money" inputMode="decimal" value={form.total} readOnly={paid} onChange={event => setForm({ ...form, total: event.target.value })} /></label>
         <label className="pbd-field pbd-wide"><span>เลขที่บิล</span>
           <input maxLength={100} value={form.doc_ref} onChange={event => setForm({ ...form, doc_ref: event.target.value })} /></label>
         <label className="pbd-field pbd-wide"><span>หมายเหตุ</span>
@@ -255,10 +337,10 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
       </details>
       <div className="pbd-row pbd-panel-actions">
         <button type="button" className="pbd-btn pbd-primary" disabled={busy || !canSave(form)} onClick={() => save('saved')} title="บันทึก (Ctrl/⌘ + Enter)">{busy ? 'กำลังทำ…' : 'บันทึก'}</button>
-        <button type="button" className="pbd-btn" disabled={busy || !draftOk(form) || !dirty && bill.status !== 'saved'} onClick={() => save('draft')}
-          title="เก็บที่แก้ไว้ แต่ยังไม่นับเข้ายอด">{bill.status === 'saved' ? 'ย้ายกลับเป็นร่าง' : 'เก็บร่าง'}</button>
+        <button type="button" className="pbd-btn" disabled={busy || paid || !draftOk(form) || !dirty && bill.status !== 'saved'} onClick={() => save('draft')}
+          title={paid ? 'จ่ายแล้ว ยกเลิกจ่ายก่อน' : 'เก็บที่แก้ไว้ แต่ยังไม่นับเข้ายอด'}>{bill.status === 'saved' ? 'ย้ายกลับเป็นร่าง' : 'เก็บร่าง'}</button>
         {['none', 'failed'].includes(bill.ocr_status) && bill.pages?.length > 0 && <button type="button" className="pbd-btn" disabled={busy} onClick={readAgain}>ให้ AI อ่านใหม่</button>}
-        <button type="button" className="pbd-btn pbd-danger" disabled={busy} onClick={remove}>{confirmDelete ? 'กดอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
+        <button type="button" className="pbd-btn pbd-danger" disabled={busy || paid} title={paid ? 'จ่ายแล้วลบไม่ได้ ยกเลิกจ่ายก่อน' : undefined} onClick={remove}>{confirmDelete ? 'กดอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
       </div>
       {!canSave(form) && <p className="pbd-muted">{pendingShop ? 'เลือกร้านก่อนบันทึก' : form.total.trim() && !draftOk(form) ? 'ยอดรวมต้องเป็นตัวเลข เช่น 1,234.50' : 'ใส่วันที่และยอดรวมก่อนบันทึก'}</p>}
     </div>}
@@ -415,6 +497,8 @@ export function PayablesDesk() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [confirmBulk, setConfirmBulk] = useState(false);
   const [bulkEditing, setBulkEditing] = useState(false);
+  const [bulkPaying, setBulkPaying] = useState(false);
+  const [confirmUnpay, setConfirmUnpay] = useState(false);
   const [panelRev, setPanelRev] = useState(0); // แก้หลายใบโดนบิลที่เปิดอยู่: เปลี่ยน key ให้แผงโหลดบิลใหม่
   const [upload, setUpload] = useState(false);
   // session ทดสอบของ Claude (เจ้าของสั่ง 15 ธ.ค. 2569): ป้ายในหัวหน้า + ป้ายบิลทดสอบ — คนที่เข้าด้วย PIN/บัญชีไม่เห็นอะไรเพิ่ม และไม่มีปุ่ม/ลิงก์เข้า
@@ -477,13 +561,15 @@ export function PayablesDesk() {
 
   const filtered = useMemo(() => sortRows(filterRows(rows || [], filters), sort), [rows, filters, sort]);
   const totals = useMemo(() => deskTotals(filtered), [filtered]);
+  const pays = useMemo(() => payTotals(filtered), [filtered]);
   const shops = useMemo(() => shopSummary(filterRows(rows || [], { ...filters, shop: '' })), [rows, filters]);
   const shopList = useMemo(() => shopOptions(rows || []), [rows]);
   const pickedRows = filtered.filter(row => picked.has(row.id));
   const savable = pickedRows.filter(bulkSavable);
   const pickedSum = pickedTotal(pickedRows);
+  const pickedPaid = pickedRows.filter(isPaid);
   const warned = useMemo(() => warnCounts(filterRows(rows || [], { ...filters, warn: 'all' })), [rows, filters]);
-  useEffect(() => { setConfirmBulk(false); if (!picked.size) setBulkEditing(false); }, [picked]);
+  useEffect(() => { setConfirmBulk(false); setConfirmUnpay(false); if (!picked.size) { setBulkEditing(false); setBulkPaying(false); } }, [picked]);
 
   const choosePreset = value => { setPreset(value); setRange(presetRange(value, today)); setPicked(new Set()); };
   const setDay = (key, value) => { setPreset('custom'); setRange(current => ({ ...current, [key]: value })); setPicked(new Set()); };
@@ -493,7 +579,7 @@ export function PayablesDesk() {
   const toggleAll = () => setPicked(allPicked ? new Set() : new Set(filtered.map(row => row.id)));
 
   const changed = useCallback((bill, note) => {
-    setRows(current => current && current.map(row => row.id === bill.id ? { ...row, ...bill } : row));
+    setRows(current => current && current.map(row => row.id === bill.id ? mergeBill(row, bill) : row));
     if (note) setDone(note);
   }, []);
   const removed = useCallback(id => {
@@ -504,7 +590,9 @@ export function PayablesDesk() {
 
   const bulk = async action => {
     if (action === 'remove' && !confirmBulk) { setConfirmBulk(true); return; }
-    const targets = action === 'save' ? savable : pickedRows;
+    // จ่ายแล้วลบไม่ได้ (server ปฏิเสธ) → ข้ามและบอกเหตุผล ไม่ส่งไปให้ล้มทีละใบ
+    const targets = action === 'save' ? savable : pickedRows.filter(row => !isPaid(row));
+    const paidSkipped = action === 'remove' ? pickedRows.length - targets.length : 0;
     setBulkBusy(true); setError(''); setDone('');
     let ok = 0; const failed = [];
     for (const row of targets) {
@@ -520,7 +608,7 @@ export function PayablesDesk() {
     setBulkBusy(false); setPicked(new Set()); setConfirmBulk(false);
     if (action === 'remove' && targets.some(row => row.id === activeId)) setActiveId(null);
     const skipped = action === 'save' ? pickedRows.length - savable.length : 0;
-    setDone(`${action === 'save' ? 'บันทึก' : 'ลบ'}แล้ว ${ok} ใบ${skipped ? ` · ข้าม ${skipped} ใบที่ยังไม่มียอด/ร้าน/วันที่ หรือบันทึกอยู่แล้ว` : ''}${action === 'remove' && ok ? ' · กู้คืนได้ที่ "ที่ลบ"' : ''}`);
+    setDone(`${action === 'save' ? 'บันทึก' : 'ลบ'}แล้ว ${ok} ใบ${skipped ? ` · ข้าม ${skipped} ใบที่ยังไม่มียอด/ร้าน/วันที่ หรือบันทึกอยู่แล้ว` : ''}${paidSkipped ? ` · ข้าม ${paidSkipped} ใบที่จ่ายแล้ว (ยกเลิกจ่ายก่อนจึงลบได้)` : ''}${action === 'remove' && ok ? ' · กู้คืนได้ที่ "ที่ลบ"' : ''}`);
     if (failed.length) setError(`ทำไม่สำเร็จ ${failed.length} ใบ: ${failed.join(' · ')}`);
   };
 
@@ -529,7 +617,7 @@ export function PayablesDesk() {
     const targets = pickedRows;
     if (activeId && dirtyRef.current && targets.some(row => row.id === activeId)) { setError('บิลที่เปิดอยู่ยังไม่ได้บันทึก บันทึกหรือทิ้งที่แก้ก่อน แล้วค่อยแก้หลายใบ'); return; }
     setBulkBusy(true); setError(''); setDone('');
-    const tally = { ok: 0, reading: 0, same: 0, full: 0, gone: 0 }; const failed = []; const retry = new Set(); let left = 0;
+    const tally = { ok: 0, reading: 0, same: 0, full: 0, paid: 0, gone: 0 }; const failed = []; const retry = new Set(); let left = 0;
     for (const [index, row] of targets.entries()) {
       if (deskStatus(row) === 'reading') { tally.reading += 1; continue; }
       try {
@@ -551,6 +639,52 @@ export function PayablesDesk() {
     if (activeId && targets.some(row => row.id === activeId) && !dirtyRef.current) setPanelRev(current => current + 1);
     setDone(bulkEditReport({ ...tally, failed: failed.length, left }));
     if (failed.length) setError(`แก้ไม่สำเร็จ ${failed.length} ใบ: ${failed.join(' · ')}`);
+  };
+
+  // ทำเครื่องหมายจ่ายแล้วหลายใบ: ทีละใบ อ่านบิลล่าสุดก่อน ข้ามใบที่ยังไม่บันทึก/จ่ายแล้ว/AI กำลังอ่าน/ถูกลบ · ใบที่ไม่สำเร็จเลือกค้างไว้
+  const bulkPay = async form => {
+    const targets = pickedRows;
+    if (activeId && dirtyRef.current && targets.some(row => row.id === activeId)) { setError('บิลที่เปิดอยู่ยังไม่ได้บันทึก บันทึกหรือทิ้งที่แก้ก่อน แล้วค่อยทำเครื่องหมายจ่าย'); return; }
+    setBulkBusy(true); setError(''); setDone('');
+    const tally = { ok: 0, draft: 0, paid: 0, reading: 0, gone: 0 }; const failed = []; const retry = new Set(); let left = 0;
+    for (const [index, row] of targets.entries()) {
+      try {
+        const fresh = await payablesAPI.get(row.id);
+        const skip = payStep(fresh);
+        if (skip === 'gone') { setRows(current => current && current.filter(item => item.id !== row.id)); tally.gone += 1; continue; }
+        changed(fresh);
+        if (skip) { tally[skip] += 1; continue; }
+        changed(await payablesAPI.pay(row.id, payBody(form)));
+        tally.ok += 1;
+      } catch (failure) {
+        if (needsPin(failure)) { left = targets.length - index; targets.slice(index).forEach(item => retry.add(item.id)); fail(failure); break; }
+        failed.push(`#${row.id} ${row.supplier_name}: ${message(failure)}`); retry.add(row.id);
+      }
+    }
+    setBulkBusy(false);
+    setPicked(retry);
+    if (!retry.size) setBulkPaying(false);
+    if (activeId && targets.some(row => row.id === activeId) && !dirtyRef.current) setPanelRev(current => current + 1);
+    setDone(bulkPayReport({ ...tally, failed: failed.length, left }));
+    if (failed.length) setError(`ทำเครื่องหมายจ่ายไม่สำเร็จ ${failed.length} ใบ: ${failed.join(' · ')}`);
+  };
+  // ยกเลิกจ่ายหลายใบ (เฉพาะใบที่จ่ายแล้ว) · กดสองครั้ง
+  const bulkUnpay = async () => {
+    if (!confirmUnpay) { setConfirmUnpay(true); return; }
+    const targets = pickedPaid;
+    setBulkBusy(true); setError(''); setDone(''); setConfirmUnpay(false);
+    let ok = 0, left = 0; const failed = []; const retry = new Set();
+    for (const [index, row] of targets.entries()) {
+      try { changed(await payablesAPI.unpay(row.id)); ok += 1; } catch (failure) {
+        if (needsPin(failure)) { left = targets.length - index; targets.slice(index).forEach(item => retry.add(item.id)); fail(failure); break; }
+        failed.push(`#${row.id} ${row.supplier_name}: ${message(failure)}`); retry.add(row.id);
+      }
+    }
+    setBulkBusy(false);
+    setPicked(retry);
+    if (activeId && targets.some(row => row.id === activeId) && !dirtyRef.current) setPanelRev(current => current + 1);
+    setDone(unpayReport({ ok, failed: failed.length, left }));
+    if (failed.length) setError(`ยกเลิกจ่ายไม่สำเร็จ ${failed.length} ใบ: ${failed.join(' · ')}`);
   };
 
   const exportCsv = () => {
@@ -622,12 +756,16 @@ export function PayablesDesk() {
         <select value={filters.warn} onChange={event => setFilters({ ...filters, warn: event.target.value })} aria-label="คำเตือน">
           {WARN_FILTERS.map(item => <option key={item.value} value={item.value}>{item.label}{item.value !== 'all' ? ` (${warned[item.value]})` : ''}</option>)}
         </select>
+        <select value={filters.pay} onChange={event => setFilters({ ...filters, pay: event.target.value })} aria-label="การจ่าย">
+          {PAY_FILTERS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </select>
         {filtersActive(filters) && <button type="button" className="pbd-link" onClick={() => setFilters({ ...EMPTY_FILTERS })}>ล้างตัวกรอง</button>}
       </div>
     </section>}
 
     {view !== 'deleted' && <section className="pbd-stats" aria-label="สรุป" aria-live="polite">
       <div><span>ยอดบันทึกแล้ว</span><strong>{baht(totals.savedTotal)}</strong><small>{totals.saved} บิล</small></div>
+      <div data-tone="owe"><span>ค้างจ่าย</span><strong>{baht(pays.unpaidTotal)}</strong><small>{pays.unpaid} บิล · จ่ายแล้ว {baht(pays.paidTotal)} ({pays.paid} บิล)</small></div>
       <div data-tone="check"><span>ต้องตรวจ</span><strong>{totals.check}</strong><small>ร่างรวม {baht(totals.draftTotal)}</small></div>
       <div data-tone="busy"><span>AI กำลังอ่าน</span><strong>{totals.reading}</strong><small>{totals.noTotal ? `ยังไม่มียอด ${totals.noTotal} ใบ` : 'ทุกใบมียอดแล้ว'}</small></div>
       <div><span>ทั้งหมด</span><strong>{totals.count}</strong><small>{rows ? `จาก ${rows.length} บิลในช่วงนี้` : ''}</small></div>
@@ -651,14 +789,19 @@ export function PayablesDesk() {
             <span className="pbd-picked-sum">รวม {baht(pickedSum.total)} บาท{pickedSum.missing ? ` · ไม่มียอด ${pickedSum.missing} ใบ (ไม่ได้รวม)` : ''}</span>
             <button type="button" className="pbd-btn pbd-primary" disabled={bulkBusy || !savable.length} onClick={() => bulk('save')}
               title="บันทึกเฉพาะใบที่มีร้าน วันที่ และยอดแล้ว">บันทึก {savable.length} ใบ</button>
-            <button type="button" className="pbd-btn" disabled={bulkBusy} aria-expanded={bulkEditing} onClick={() => setBulkEditing(current => !current)}
+            <button type="button" className="pbd-btn" disabled={bulkBusy} aria-expanded={bulkEditing} onClick={() => { setBulkPaying(false); setBulkEditing(current => !current); }}
               title="เปลี่ยนวันที่ ร้าน หรือเพิ่มหมายเหตุ ทุกใบที่เลือก">แก้ที่เลือก</button>
-            <button type="button" className="pbd-btn pbd-danger" disabled={bulkBusy} onClick={() => bulk('remove')}>{confirmBulk ? `กดอีกครั้งเพื่อลบ ${pickedRows.length} ใบ` : 'ลบที่เลือก'}</button>
+            <button type="button" className="pbd-btn" disabled={bulkBusy} aria-expanded={bulkPaying} onClick={() => { setBulkEditing(false); setBulkPaying(current => !current); }}
+              title="บันทึกว่าร้านจ่ายบิลที่เลือกแล้ว (ระบบไม่ได้โอนเงินให้)">ทำเครื่องหมายจ่ายแล้ว</button>
+            {pickedPaid.length > 0 && <button type="button" className="pbd-btn" disabled={bulkBusy} onClick={bulkUnpay}>
+              {confirmUnpay ? `กดอีกครั้งเพื่อยกเลิกจ่าย ${pickedPaid.length} ใบ` : `ยกเลิกจ่าย ${pickedPaid.length} ใบ`}</button>}
+            <button type="button" className="pbd-btn pbd-danger" disabled={bulkBusy} onClick={() => bulk('remove')}>{confirmBulk ? `กดอีกครั้งเพื่อลบ ${pickedRows.length - pickedPaid.length} ใบ${pickedPaid.length ? ` (ข้าม ${pickedPaid.length} ใบที่จ่ายแล้ว)` : ''}` : 'ลบที่เลือก'}</button>
             <button type="button" className="pbd-link" disabled={bulkBusy} onClick={() => setPicked(new Set())}>ยกเลิกเลือก</button>
             {bulkBusy && <span className="sg-spinner" aria-hidden="true" />}
           </div>}
         </div>
         {view === 'bills' && bulkEditing && pickedRows.length > 0 && <BulkEditBox rows={pickedRows} today={today} busy={bulkBusy} onRun={bulkEdit} onClose={() => setBulkEditing(false)} />}
+        {view === 'bills' && bulkPaying && pickedRows.length > 0 && <BulkPayBox rows={pickedRows} today={today} busy={bulkBusy} onRun={bulkPay} onClose={() => setBulkPaying(false)} />}
         {view === 'deleted' ? <DeletedView today={today} onFail={fail} onDone={setDone} onRestored={load} />
           : rows === null ? <p className={badRange ? 'pbd-range-error' : 'pbd-muted'} role={badRange ? 'alert' : undefined}>{badRange || 'กำลังโหลด…'}</p> : view === 'bills' ? <div className="pbd-table-wrap"><table className="pbd-table">
           <thead><tr>
@@ -668,6 +811,7 @@ export function PayablesDesk() {
             <SortHead label="เลขที่บิล" field="doc_ref" sort={sort} onSort={onSort} />
             <SortHead label="ยอดรวม" field="total" sort={sort} onSort={onSort} className="pbd-num" />
             <SortHead label="สถานะ" field="status" sort={sort} onSort={onSort} />
+            <SortHead label="การจ่าย" field="pay" sort={sort} onSort={onSort} />
             <th>หมายเหตุ</th>
             <SortHead label="ส่งโดย" field="created_by_name" sort={sort} onSort={onSort} className="pbd-col-sent" />
             <SortHead label="ส่งเมื่อ" field="created_at" sort={sort} onSort={onSort} className="pbd-col-sent" />
@@ -680,28 +824,34 @@ export function PayablesDesk() {
               <td>{row.doc_ref || <span className="pbd-muted">—</span>}</td>
               <td className="pbd-num">{row.total == null ? <span className="pbd-muted">—</span> : baht(row.total)}</td>
               <td><StatusTag row={row} /></td>
+              <td className="pbd-date"><PayTag row={row} today={today} /></td>
               <td className="pbd-note">{row.note || ''}</td>
               <td className="pbd-col-sent pbd-by">{row.created_by_name || <span className="pbd-muted">—</span>}</td>
               <td className="pbd-col-sent pbd-date" title={sentFull(row.created_at)}>{sentLabel(row.created_at, today) || <span className="pbd-muted">—</span>}</td>
             </tr>)}
-            {!filtered.length && <tr><td colSpan={9} className="pbd-empty">{rows.length ? 'ไม่มีบิลที่ตรงตัวกรอง' : 'ยังไม่มีบิลในช่วงวันที่นี้'}</td></tr>}
+            {!filtered.length && <tr><td colSpan={10} className="pbd-empty">{rows.length ? 'ไม่มีบิลที่ตรงตัวกรอง' : 'ยังไม่มีบิลในช่วงวันที่นี้'}</td></tr>}
           </tbody>
           {filtered.length > 0 && <tfoot><tr><td /><td colSpan={3}>รวม {totals.count} บิล (บันทึกแล้ว {totals.saved})</td>
-            <td className="pbd-num">{baht(totals.savedTotal)}</td><td colSpan={2} className="pbd-muted">{totals.draftTotal ? `+ ร่าง ${baht(totals.draftTotal)}` : ''}</td>
+            <td className="pbd-num">{baht(totals.savedTotal)}</td><td className="pbd-muted">{totals.draftTotal ? `+ ร่าง ${baht(totals.draftTotal)}` : ''}</td>
+            <td className="pbd-date">{pays.unpaid ? `ค้าง ${baht(pays.unpaidTotal)}` : ''}</td><td />
             <td className="pbd-col-sent" colSpan={2} /></tr></tfoot>}
         </table></div> : <div className="pbd-table-wrap"><table className="pbd-table">
-          <thead><tr><th>ร้าน</th><th>ช่วงวันที่</th><th className="pbd-num">บิล</th><th className="pbd-num">ยอดบันทึกแล้ว</th><th className="pbd-num">ร่าง</th><th className="pbd-num">ยอดร่าง</th></tr></thead>
+          <thead><tr><th>ร้าน</th><th>ช่วงวันที่</th><th className="pbd-num">บิล</th><th className="pbd-num">ยอดบันทึกแล้ว</th><th className="pbd-num">จ่ายแล้ว</th>
+            <th className="pbd-num">ค้างจ่าย ▼</th><th className="pbd-num">ร่าง</th><th className="pbd-num">ยอดร่าง</th></tr></thead>
           <tbody>
             {shops.map(shop => <tr key={shop.supplier_key} onClick={() => { setFilters({ ...filters, shop: shop.supplier_key }); setView('bills'); }} title="แตะเพื่อดูบิลของร้านนี้">
               <td><button type="button" className="pbd-open">{shop.supplier_name}</button></td>
               <td>{shop.from ? rangeLabel(shop.from, shop.to) : '—'}</td>
               <td className="pbd-num">{shop.count}</td><td className="pbd-num">{baht(shop.savedTotal)}</td>
+              <td className="pbd-num">{shop.paid ? baht(shop.paidTotal) : ''}</td><td className="pbd-num pbd-owe">{shop.unpaid ? baht(shop.unpaidTotal) : ''}</td>
               <td className="pbd-num">{shop.drafts || ''}</td><td className="pbd-num">{shop.drafts ? baht(shop.draftTotal) : ''}</td>
             </tr>)}
-            {!shops.length && <tr><td colSpan={6} className="pbd-empty">ยังไม่มีบิล</td></tr>}
+            {!shops.length && <tr><td colSpan={8} className="pbd-empty">ยังไม่มีบิล</td></tr>}
           </tbody>
           {shops.length > 0 && <tfoot><tr><td>รวม {shops.length} ร้าน</td><td /><td className="pbd-num">{shops.reduce((sum, shop) => sum + shop.count, 0)}</td>
-            <td className="pbd-num">{baht(shops.reduce((sum, shop) => sum + shop.savedTotal, 0))}</td><td className="pbd-num">{shops.reduce((sum, shop) => sum + shop.drafts, 0) || ''}</td>
+            <td className="pbd-num">{baht(shops.reduce((sum, shop) => sum + shop.savedTotal, 0))}</td>
+            <td className="pbd-num">{baht(shops.reduce((sum, shop) => sum + shop.paidTotal, 0))}</td><td className="pbd-num pbd-owe">{baht(shops.reduce((sum, shop) => sum + shop.unpaidTotal, 0))}</td>
+            <td className="pbd-num">{shops.reduce((sum, shop) => sum + shop.drafts, 0) || ''}</td>
             <td className="pbd-num">{baht(shops.reduce((sum, shop) => sum + shop.draftTotal, 0))}</td></tr></tfoot>}
         </table></div>}
         <p className="pbd-muted pbd-keys">คีย์ลัด: ↑ ↓ เลื่อนบิล · Esc ปิดแผง · / ค้นหา · Ctrl/⌘ + Enter บันทึก</p>

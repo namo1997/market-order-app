@@ -161,8 +161,8 @@ export async function agentWriteGuard(req, res, next) {
   } catch (error) { return handleReceivingError(error, res, next, req); }
   return res.status(403).json({ success: false, code: 'AGENT_READ_ONLY', message: model.AGENT_READ_ONLY_MESSAGE });
 }
-// รหัสเฉพาะของ Claude ไม่อยู่ในรายการรหัสของระบบรับสินค้า จึงตอบเองให้รหัสไม่หาย
-const AGENT_ERRORS = { AGENT_READ_ONLY: 403, AGENT_TEST_NO_READ: 409 };
+// รหัสเฉพาะของวางบิล (Claude / จ่ายแล้ว) ไม่อยู่ในรายการรหัสของระบบรับสินค้า จึงตอบเองให้รหัสไม่หาย
+const AGENT_ERRORS = { AGENT_READ_ONLY: 403, AGENT_TEST_NO_READ: 409, PAID_LOCKED: 409, NOT_SAVED: 409, NOT_PAID: 409 };
 const failed = (error, res, next, req) => (AGENT_ERRORS[error?.code]
   ? res.status(AGENT_ERRORS[error.code]).json({ success: false, code: error.code, message: error.message })
   : handleReceivingError(error, res, next, req));
@@ -235,6 +235,9 @@ router.delete('/bills/:id', endpoint(req => model.voidBill(pool, ctx(req))));
 // กู้คืนบิลที่ลบ + ประวัติบิล (15 ธ.ค. 2569) — ด่านของ Claude ใช้กติกาเดิม: กู้คืนได้เฉพาะบิลทดสอบ
 router.post('/bills/:id/restore', endpoint(req => model.restoreBill(pool, ctx(req))));
 router.get('/bills/:id/history', endpoint(req => model.billHistory(pool, ctx(req))));
+// จ่ายแล้ว / ยกเลิกจ่าย (15 ธ.ค. 2569): เครื่องหมายในบัญชีเท่านั้น · ด่านของ Claude ใช้กติกาเดิม: ทำได้เฉพาะบิลทดสอบ
+router.post('/bills/:id/pay', express.json({ limit: '2kb' }), endpoint(req => model.payBill(pool, { ...ctx(req), body: req.body })));
+router.delete('/bills/:id/pay', endpoint(req => model.unpayBill(pool, ctx(req))));
 router.get('/bills/:id/pages/:page', async (req, res, next) => {
   try {
     await model.ensurePayablesTables(pool);

@@ -41,12 +41,13 @@
 .solao.pbd .pbd-search { flex: 1 1 280px; width: auto; min-width: 220px; }
 
 .solao .pbd-filters { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3) 0; }
-.solao .pbd-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sg-space-3); margin-bottom: var(--sg-space-3); }
+.solao .pbd-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sg-space-3); margin-bottom: var(--sg-space-3); }
 .solao .pbd-stats > div { display: grid; gap: 2px; padding: var(--sg-space-3) var(--sg-space-4); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); }
 .solao .pbd-stats > div:first-child { background: var(--sg-action); border-color: var(--sg-action); color: var(--sg-on-action); }
 .solao .pbd-stats span, .solao .pbd-stats small { font-size: 13px; color: inherit; opacity: .8; }
 .solao .pbd-stats strong { font-size: 26px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .solao .pbd-stats [data-tone='check'] strong { color: var(--sg-review); }
+.solao .pbd-stats [data-tone='owe'] strong { color: var(--sg-error); }
 
 .solao .pbd-work { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sg-space-4); align-items: start; }
 .solao.pbd[data-panel] .pbd-work { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); }
@@ -82,6 +83,20 @@
   font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; vertical-align: middle; cursor: help; }
 .solao .pbd-warn svg { width: 14px; height: 14px; }
 .solao .pbd-warn[data-dup] { background: var(--sg-error-bg); color: var(--sg-error); }
+/* การจ่าย (15 ธ.ค. 69): จ่ายแล้วสีเขียว ยังไม่จ่ายสีปกติ ร่างจาง · คอลัมน์นี้ไม่ซ่อนตอนเปิดแผง (ใช้ตัดสินใจตอนทำเครื่องหมายจ่าย) และพิมพ์ออกด้วย */
+.solao .pbd-pay { white-space: nowrap; }
+.solao .pbd-pay[data-pay='paid'] { color: var(--sg-ok); font-weight: 600; }
+.solao .pbd-pay[data-pay='none'] { color: var(--sg-muted); }
+.solao .pbd-owe { color: var(--sg-error); font-weight: 700; }
+.solao .pbd-paybox { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-sm); background: var(--sg-surface-secondary); }
+.solao .pbd-paybox[data-paid] { border-color: color-mix(in srgb, var(--sg-ok) 45%, transparent); background: var(--sg-ok-bg); }
+.solao .pbd-paid-info { margin: 0; color: var(--sg-ok); font-weight: 600; }
+.solao .pbd-locked { margin: 0; }
+.solao .pbd-readonly { display: block; min-height: 38px; padding: 8px 0; }
+.solao.pbd input[readonly] { background: var(--sg-surface-secondary); color: var(--sg-muted); cursor: not-allowed; }
+/* ช่องในแถว (กติกากลางของ .solao ตั้ง input/select กว้าง 100%) */
+.solao.pbd .pbd-payfields input, .solao.pbd .pbd-payfields select { width: auto; }
+.solao.pbd .pbd-payfields .pbd-paynote { flex: 1 1 160px; min-width: 140px; }
 /* ส่งโดย / ส่งเมื่อ: ซ่อนตอนเปิดแผงขวา (ตารางแคบ) และตอนพิมพ์ */
 .solao .pbd-by { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .solao.pbd[data-panel] .pbd-col-sent { display: none; }
@@ -149,7 +164,7 @@
 @media (max-width: 1100px) {
   .solao.pbd[data-panel] .pbd-work { grid-template-columns: minmax(0, 1fr); }
   .solao .pbd-panel { position: static; max-height: none; }
-  .solao .pbd-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .solao .pbd-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .solao .pbd-bulkedit-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -157,6 +172,7 @@
   .solao.pbd { padding: 0; background: #fff; color: #000; }
   .solao .pbd-top .pbd-row, .solao .pbd-filters, .solao .pbd-listbar, .solao .pbd-panel, .solao .pbd-keys, .solao .pbd-check, .solao .sg-toast { display: none !important; }
   .solao .pbd-bulkedit, .solao .pbd-col-sent { display: none !important; }
+  .solao .pbd-bulkpay, .solao .pbd-paybox { display: none !important; }
   .solao .pbd-noprint, .solao .pbd-history { display: none !important; }
   .solao .pbd-warn { border: 1px solid currentColor; }
   .solao .pbd-top { position: static; }

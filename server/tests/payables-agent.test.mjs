@@ -87,7 +87,7 @@ function fakeDb() {
       return [[...keys.values()]];
     }
     if (s.startsWith('SELECT supplier_key, name, code, inactive FROM')) return [[]];
-    if (s.startsWith('SELECT supplier_key, supplier_name, status, total FROM receiving_payable_bills')) {
+    if (s.startsWith('SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills')) {
       const inRange = s.includes('BETWEEN') ? b => b.doc_date >= params[0] && b.doc_date <= params[1] : b => b.period === params[0];
       return [[...bills.values()].filter(b => b.status !== 'void' && inRange(b) && seen(b))];
     }
