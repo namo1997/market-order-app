@@ -1,3 +1,13 @@
+# 15 ธันวาคม 2026 — ปล่อยรอบสองขึ้น Production: ข้อความสรุปแคชเชียร์ยึดยอดรวม (เจ้าของสั่ง "ปล่อยเลย")
+
+- ปล่อย commit `6ea8bb654999d8f2101b2cf20e5106b21cf56fd0` (โค้ดเท่ากับ a4186f8 ที่เทสต์แล้ว ต่างกันแค่ `CHANGELOG.md`) จาก clone สะอาดของ GitHub ด้วย `railway up` ถือกุญแจ `cashflow/production` ตลอด
+- ก่อนปล่อย: Production `/health` = 18365fe = `cashflow/production-base`; deployment ล่าสุดของ general-cashflow คือ b9e3d912 (รอบแรกของงานนี้); ส่วนต่างจากฐาน 5 ไฟล์ (โค้ดไฟล์เดียว `server/src/domain/cashierDailySummary.js` + เทสต์ + เอกสาร)
+- ตั้ง `CASHFLOW_BUILD_COMMIT` ด้วย `--skip-deploys` ก่อน `railway up` (รอบเดียว)
+- ผล: deployment `c9cec6ab-06d8-4bed-bda8-1431d35728ad` SUCCESS; `/health` commit ตรง, `source_sha256` `451404a0c33f8c581a2272d0f6e374db37fd2c95dc7d17852bdaffee5f69f159` / 110 ไฟล์ ตรงกับ clone; log ตอนเริ่ม 0 error; เรียกสรุปแคชเชียร์ไม่มี token/ผิด token ได้ 401
+- ข้อความจริงจาก Production (ดูอย่างเดียว ไม่ได้ส่งเข้ากลุ่ม): KK 14 ธ.ค. `รวมเทียบ POS เกิน 20.50` แยกช่องทาง เงินสด เกิน 5.50 / โอน-QR ขาด 8.00 / บัตร ขาด 776.00 / Grab เกิน 799.00 (รวมได้ 20.50 พอดี); SK 14 ธ.ค. `แคชเชียร์ตรง POS ✓` บรรทัดเดียว
+- เลื่อน `cashflow/production-base` ไป 6ea8bb6 (fast-forward) และคืนกุญแจแล้ว
+- ตัวส่งบน iMac (`cashierSummaryRelay.enabled`) ยังปิดอยู่ ยังไม่ได้ส่งข้อความเข้ากลุ่มไหน
+
 # 15 ธันวาคม 2026 — นำเข้าเงินเข้า SCB วันที่ 11 ธ.ค. ด้วยมือ (แก้ข้อมูล ไม่ได้แก้โค้ด ไม่ได้ deploy)
 
 - เหตุ: ยอดบัตร SCB คันคลอง 10 ธ.ค. 21,773.00 ขึ้นว่าเงินยังไม่เข้า 5 วัน ตรวจแล้วระบบไม่ได้รับไฟล์ SCB Business Anywhere ของเช้า 12 ธ.ค. (รายการเดินบัญชีวันที่ 11 ธ.ค.) ไฟล์ของวันอื่นเข้าครบ ยังไม่รู้ว่าธนาคารไม่ส่งหรือตัวดึงอีเมลพลาด
