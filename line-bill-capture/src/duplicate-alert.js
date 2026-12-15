@@ -209,8 +209,21 @@ export const verifyChatRelayToken = (provided) => {
   return expected.length === given.length && crypto.timingSafeEqual(expected, given) ? 'ok' : 'invalid';
 };
 
+/** AI ตอบว่าส่งรูปนี้มาเพื่ออะไร (post_intent ใน ai_result_json) อ่านไม่ได้ = 'unknown' */
+export const postIntentOf = (row) => {
+  if (row?.post_intent) return String(row.post_intent);
+  try {
+    return String(JSON.parse(String(row?.ai_result_json || '{}'))?.post_intent || 'unknown');
+  } catch {
+    return 'unknown';
+  }
+};
+
 /**
  * ตัดสินว่าจะแจ้งบิลซ้ำที่ AI เจอไหม (ไม่มีผลข้างเคียง)
+ * อ่านแชทก่อนเตือน (เจ้าของสั่ง 15 ธ.ค. 2569): ตอนอ่านบิล AI ดูแชทรอบรูปแล้วตอบ post_intent
+ * ถ้าเป็น "discussion" (ส่งบิลเดิมซ้ำเพื่อคุยหรือขอแก้ เช่นวงที่อยู่ให้ร้านแก้) จะไม่เตือนในกลุ่ม
+ * แต่บิลยังถูกจัดเป็นซ้ำในระบบเหมือนเดิม ยอดจึงไม่ถูกนับหรือจ่ายซ้ำ
  * item = บิลใหม่ที่ถูกจัดเป็นซ้ำ, original = บิลเดิม (รูปแบบเดียวกับ getDuplicateAlertOriginal)
  */
 export const planChatAlert = ({ item, original, groups, nowMs = Date.now(), kind = 'same_ref' }) => {
@@ -229,6 +242,7 @@ export const planChatAlert = ({ item, original, groups, nowMs = Date.now(), kind
   const sentMs = originalTimeMs(original);
   if (!sentMs) return skip('original_time_unknown');
   if (itemMs - sentMs < settings.minGapMinutes * 60 * 1000) return skip('resent_too_soon');
+  if (postIntentOf(item) === 'discussion') return skip('discussion_repost');
 
   const who = (row) => String(row?.sender_display_name || '').trim();
   const what = String(original.supplier_name || original.vendor_name || original.bill_purpose || '').trim();

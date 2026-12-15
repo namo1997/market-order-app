@@ -1,8 +1,10 @@
 import {
   applyDeterministicChatRules,
+  buildVisionPrompt,
   isDailyMarketSheetVisual,
   isMarketAccountReimbursement,
   marketAnnouncementFromText,
+  normalizeAnalysis,
   preserveKnownTransferFromMarketContext,
   resolveContextSenderId,
   scoreSequencePair,
@@ -458,5 +460,14 @@ const noReturnWordingSlip = { ...repairSlip, ai_summary: 'โซลาวโอ�
   ai_result_json: JSON.stringify({ payment_role: 'reimbursement', payer_account_name: 'ไม่ระบุ', recipient_name: 'ไม่ระบุ' }) };
 assert(!isMarketAccountReimbursement(noReturnWordingSlip), 'Market wording without "คืน" must not count as reimbursement');
 assert(scoreSequencePair({ bill: repairBill, slip: noReturnWordingSlip, config: repairConfig }) === null, 'Market wording without "คืน" must not enter the match queue');
+
+// อ่านแชทก่อนเตือนบิลซ้ำ (เจ้าของสั่ง 15 ธ.ค. 2569): AI ตอบว่าส่งรูปมาเพื่ออะไร
+assert(normalizeAnalysis({ category: 'bill', post_intent: 'discussion' }).post_intent === 'discussion', 'post_intent discussion must be kept');
+assert(normalizeAnalysis({ category: 'bill', post_intent: 'submit' }).post_intent === 'submit', 'post_intent submit must be kept');
+assert(normalizeAnalysis({ category: 'bill', post_intent: 'pay me' }).post_intent === 'unknown', 'Unexpected post_intent must become unknown');
+assert(normalizeAnalysis({ category: 'bill' }).post_intent === 'unknown', 'Missing post_intent must become unknown');
+const promptForIntent = buildVisionPrompt({ id: 1, line_message_id: 'm1', source_type: 'group', source_id: 'C1' });
+assert(promptForIntent.includes('- post_intent:') && promptForIntent.includes('"discussion"') && promptForIntent.includes('A payment request'),
+  'Vision prompt must ask for post_intent and keep payment requests as submit');
 
 console.log('AI deterministic rules test passed');

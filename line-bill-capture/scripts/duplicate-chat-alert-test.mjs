@@ -12,6 +12,7 @@ import {
   CHAT_ALERT_MAX_AGE_MS,
   parseDuplicateAlertGroups,
   planChatAlert,
+  postIntentOf,
   queueDuplicateChatAlert,
   queuePossibleDuplicateChatAlert,
   verifyChatRelayToken
@@ -68,6 +69,16 @@ assert(possible.send && possible.reason === 'possible_duplicate_no_ref', 'บิ
 assert(possible.lines[0] === '⚠️ บิลนี้อาจซ้ำกับบิลที่เคยส่งแล้ว', 'หัวข้อต้องบอกว่าอาจซ้ำ ไม่ใช่น่าจะซ้ำ');
 assert(possible.lines.includes('บิลไม่มีเลขที่ให้เทียบ แต่ร้านเดียวกันและยอดเท่ากัน'), 'ต้องบอกว่าทำไมถึงว่าอาจซ้ำ');
 assert(planChatAlert({ item, original: { ...original, event_timestamp_ms: item.event_timestamp_ms - 10 * 60000 }, groups, nowMs: now, kind: 'no_ref' }).reason === 'resent_too_soon', 'อาจซ้ำก็ต้องเว้น 30 นาทีเหมือนกัน');
+
+// อ่านแชทก่อนเตือน (เจ้าของสั่ง 15 ธ.ค. 2569): ส่งบิลเดิมซ้ำเพื่อคุย/ขอแก้ ไม่ต้องเตือนในกลุ่ม
+const intentJson = (value) => JSON.stringify({ category: 'bill', post_intent: value });
+assert(reason({ ai_result_json: intentJson('discussion') }) === 'discussion_repost', 'ส่งบิลเดิมซ้ำเพื่อคุยเรื่องบิลต้องไม่เตือน');
+assert(planChatAlert({ item: { ...item, doc_ref: null, ai_result_json: intentJson('discussion') }, original: { ...original, doc_ref: null }, groups, nowMs: now, kind: 'no_ref' }).reason === 'discussion_repost', 'อาจซ้ำแต่ส่งมาคุยก็ต้องไม่เตือน');
+assert(planChatAlert({ item: { ...item, ai_result_json: intentJson('submit') }, original, groups, nowMs: now }).send, 'ส่งเบิก/ทวงโอนต้องเตือนเหมือนเดิม');
+assert(planChatAlert({ item: { ...item, ai_result_json: intentJson('unknown') }, original, groups, nowMs: now }).send, 'ไม่แน่ใจต้องเตือนไว้ก่อน');
+assert(planChatAlert({ item: { ...item, ai_result_json: '{bad json' }, original, groups, nowMs: now }).send, 'อ่านผล AI ไม่ได้ต้องเตือนไว้ก่อน');
+assert(planChatAlert({ item, original: { ...original, ai_result_json: intentJson('discussion') }, groups, nowMs: now }).send, 'ดูเฉพาะรูปใหม่ ไม่ดูว่าบิลเดิมส่งมาเพื่ออะไร');
+assert(postIntentOf({}) === 'unknown' && postIntentOf({ post_intent: 'discussion' }) === 'discussion', 'อ่าน post_intent ได้ทั้งจากช่องตรงและ JSON');
 
 delete process.env.LINE_BILL_CAPTURE_CHAT_RELAY_TOKEN;
 assert(verifyChatRelayToken(TOKEN) === 'disabled', 'ไม่ตั้ง token = ปิด');
@@ -144,6 +155,8 @@ const OTHER_GROUP = 'Cother0000000000000000000000000000';
 const tinyPng = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 255, g: 255, b: 255 } } }).png().toBuffer();
 // ทุกรูปคนละไฟล์ (เหมือนส่งจากอัลบั้มใหม่) แต่ AI จำลองอ่าน "semantic-duplicate" ได้เลขที่ DUP-4224 ยอด 4,224 เหมือนกัน
 const ids = ['semantic-duplicate-a', 'semantic-duplicate-b', 'semantic-duplicate-late', 'semantic-duplicate-o1', 'semantic-duplicate-o2',
+  // discuss = ส่งบิลเดิมซ้ำเพื่อคุยเรื่องบิล (AI ตอบ post_intent=discussion)
+  'semantic-duplicate-discuss',
   // บิลไม่มีเลขที่: a = บิลเดิม, b = ส่งใหม่, diffamt = ร้านเดียวกันยอดต่าง, withref = ใบใหม่อ่านเลขที่ได้แต่บิลเดิมไม่มี
   'noref-dup-a', 'noref-dup-b', 'noref-dup-diffamt', 'noref-dup-withref'];
 for (const [index, id] of ids.entries()) await fs.writeFile(path.join(contentDir, `${id}.png`), Buffer.concat([tinyPng, Buffer.from([index + 10])]));
@@ -251,7 +264,8 @@ try {
   await sendImage({ id: 'semantic-duplicate-b', timestamp: Date.now() - 60 * 1000 });
   await sendImage({ id: 'semantic-duplicate-late', timestamp: Date.now() - 4 * 3600 * 1000 });
   await sendImage({ id: 'semantic-duplicate-o2', group: OTHER_GROUP, timestamp: Date.now() });
-  await waitDownloaded(5);
+  await sendImage({ id: 'semantic-duplicate-discuss', timestamp: Date.now() - 30 * 1000 });
+  await waitDownloaded(6);
   assert(!stdout.includes('duplicate alert replied'), 'ไฟล์ใหม่ต้องไม่ถูกตอบแบบรูปเดิม (ยังไม่รู้ว่าซ้ำ)');
   await runAi();
   const byMessage = Object.fromEntries((await api('/api/admin/items?limit=50')).json.data.map((row) => [row.line_message_id, row]));
@@ -262,6 +276,9 @@ try {
   assert(stdout.includes(`duplicate chat alert queued: item ${b.id} duplicate of ${a.id}`), `ต้องใส่คิวแจ้ง\n${stdout.slice(-2000)}`);
   assert(stdout.includes(`duplicate chat alert skipped (too_old): item ${byMessage['semantic-duplicate-late'].id}`), 'บิลที่ส่งมานานเกินต้องไม่แจ้ง');
   assert(!stdout.includes(`item ${byMessage['semantic-duplicate-o2'].id} duplicate of`), 'กลุ่มที่ไม่ได้เปิดต้องไม่มีอะไรเลย');
+  const discuss = byMessage['semantic-duplicate-discuss'];
+  assert(discuss?.status === 'duplicate' && discuss.duplicate_of_item_id === a.id, 'ส่งมาคุยก็ยังต้องจัดเป็นบิลซ้ำในระบบ');
+  assert(stdout.includes(`duplicate chat alert skipped (discussion_repost): item ${discuss.id} duplicate of ${a.id}`), `ส่งมาคุยต้องไม่ใส่คิวเตือน\n${stdout.slice(-2000)}`);
 
   // เครื่องร้านจอง → ส่งไม่ได้ชั่วคราว → จองใหม่ → ส่งแล้ว
   const claim1 = await relay('/duplicate-alerts/claim', { limit: 5 });

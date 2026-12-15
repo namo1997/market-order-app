@@ -531,6 +531,11 @@ export const normalizeAnalysis = (analysis) => {
     raw_text: raw.raw_text == null ? '' : String(raw.raw_text).slice(0, 20000),
     summary: raw.summary == null ? '' : String(raw.summary).slice(0, 1000),
     evidence: Array.isArray(raw.evidence) ? raw.evidence.slice(0, 20).map((entry) => String(entry).slice(0, 300)) : [],
+    // ส่งรูปนี้มาเพื่ออะไร (เจ้าของสั่ง 15 ธ.ค. 2569): "discussion" = ส่งบิลเดิมซ้ำเพื่อคุย/ขอแก้ ไม่ใช่ส่งเบิก
+    // ใช้แค่ตัดสินว่าจะเตือนบิลซ้ำในกลุ่มไหม ไม่เปลี่ยนการจับซ้ำหรือยอดใดๆ
+    post_intent: ['submit', 'discussion'].includes(String(raw.post_intent || '').trim())
+      ? String(raw.post_intent).trim()
+      : 'unknown',
     needs_review: Boolean(raw.needs_review) || amountConflict
   };
 };
@@ -1235,6 +1240,18 @@ Extract:
 - evidence: short snippets supporting the classification and amount.
 - needs_review: true if any core field is uncertain.
 - amount_conflict: see the typed-messages rule below.
+- post_intent: why the sender posted THIS image, judged from the chat timeline and the image itself.
+  "discussion" = the sender is re-posting a bill to talk about it, not to hand it in for payment:
+  pointing out a mistake, asking the supplier/staff to correct a field (address, name, tax id, date,
+  amount), answering or asking a question about the bill, or the image has added hand-drawn marks
+  (circles, arrows, highlights) pointing at a field. Example: an earlier bill re-posted with a red
+  circle around the customer address, followed by the same sender typing
+  "ให้แจ้งเปลี่ยนที่อยู่ตามสถานที่ส่งของจริงค่ะ".
+  "submit" = handing the bill in, announcing its amount/purpose, or asking/reminding anyone to pay
+  or transfer it (for example "โอนด้วย", "ยังไม่ได้โอน", "จ่ายบิลนี้ด้วยค่ะ"). A payment request
+  or reminder is always "submit", even when the sender also comments on the bill.
+  "unknown" = no clear signal. Use "discussion" only when the evidence is clear; otherwise use
+  "submit" or "unknown". This field never changes the category, amounts or matching.
 
 Typed chat messages the same sender wrote near this image:
 ${renderTypedContext(item, nearbyText)}
@@ -1580,6 +1597,8 @@ const analyzeWithMock = async ({ item, nearbyText = [] }) => {
       raw_text: 'บริษัททดสอบซัพพลายเออร์ จำกัด เลขประจำตัวผู้เสียภาษี 0105555555555 เลขที่เอกสาร DUP-4224 ยอดสุทธิ 4,224.00',
       summary: 'บิลทดสอบสำหรับตรวจเอกสารซ้ำ',
       evidence: ['mock semantic duplicate bill'],
+      // discuss = ส่งบิลเดิมซ้ำเพื่อคุยเรื่องบิล (เช่นวงที่อยู่ให้แก้) ต้องจับซ้ำแต่ไม่เตือนในกลุ่ม
+      post_intent: key.includes('discuss') ? 'discussion' : 'submit',
       needs_review: false,
       amount_conflict: false
     });

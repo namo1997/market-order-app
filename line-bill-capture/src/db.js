@@ -1763,6 +1763,7 @@ export const getDuplicateAlertOriginal = async (id) =>
       `SELECT ci.id, ci.source_type, ci.source_id, ci.sender_user_id, ci.category, ci.status,
               ci.match_status, ci.supplier_name, ci.vendor_name, ci.bill_purpose,
               ci.bill_total_value, ci.announced_amount, ci.event_timestamp_ms, ci.created_at, ci.doc_ref,
+              ci.ai_result_json,
               (SELECT ls.display_name FROM line_senders ls
                 WHERE ls.source_type = ci.source_type AND ls.source_id = ci.source_id
                   AND ls.user_id = ci.sender_user_id LIMIT 1) AS sender_display_name,
