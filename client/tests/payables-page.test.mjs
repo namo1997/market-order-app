@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { dayTag, stepDay } from '../src/pages/payables/payables-logic.js';
-import { addDays, bangkokToday, batchBusy, groupByShop, payDue, roundOf, sharePercent, shiftRound, billState, inQueue, batchDayChips, batchState, billDateChoices, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
+import { addDays, bangkokToday, batchBusy, groupByShop, payDue, roundOf, sharePercent, shiftRound, billState, inQueue, batchState, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
 
 // เจ้าของ 11 ธ.ค. 2569: "วางบิลอยากให้ทำคล้ายๆ /receiving แต่สามารถเลือกวันที่ย้อนหลังง่ายๆ"
 // เลือก: บิลทีละใบ · วันที่บนบิล (AI เติม แก้ด้วยปุ่มลัด) · PIN บัญชี · หน้าแรก = บิลตามวัน + ยอดเดือน
@@ -24,12 +24,13 @@ test('payables days: one tap back — today, yesterday, then weekday + day for 1
   assert.equal(pickable(TODAY, TODAY), true); assert.equal(pickable(addDays(TODAY, 1), TODAY), false); assert.equal(pickable('2025-11-05', TODAY), false, 'over 400 days');
 });
 
-test('payables bill date: the date read from the bill is offered first, then today / yesterday / 2 days ago', () => {
-  assert.deepEqual(billDateChoices('2026-11-28', TODAY).map(choice => [choice.date, choice.label]),
-    [['2026-11-28', 'ตามบิล 28 พ.ย. 2569'], ['2026-12-11', 'วันนี้'], ['2026-12-10', 'เมื่อวาน'], ['2026-12-09', '2 วันก่อน']]);
-  assert.deepEqual(billDateChoices('2026-12-10', TODAY).map(choice => choice.label), ['ตามบิล 10 ธ.ค. 2569', 'วันนี้', '2 วันก่อน'], 'no duplicate day');
-  assert.deepEqual(billDateChoices(null, TODAY).map(choice => choice.label), ['วันนี้', 'เมื่อวาน', '2 วันก่อน']);
-  assert.deepEqual(billDateChoices('2027-01-01', TODAY).map(choice => choice.label), ['วันนี้', 'เมื่อวาน', '2 วันก่อน'], 'a future misread is not offered');
+test('payables bill date: the stepper sets the day; a date the AI read that differs is one button; the screen says what to do next', async () => {
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /<DayStepper label="วันที่บนบิล" value=\{form\.doc_date\}/);
+  assert.match(page, /pickable\(readDate, today\) && readDate !== form\.doc_date && <button type="button" className="pb-use-bill-date sg-press"/, 'a future misread is not offered');
+  assert.match(page, /ใช้วันที่ตามบิล \{thaiDay\(readDate\)\}/);
+  assert.match(page, /ตรวจวันที่กับยอด แล้วกด "บันทึก"/);
+  assert.doesNotMatch(page, /billDateChoices|batchDayChips/, 'no extra day chips beside the stepper (owner 15 Dec 69: too many buttons)');
 });
 
 test('payables save: needs a bill date and a total; money accepts commas and baht; 401/403 asks for the PIN', () => {
@@ -55,9 +56,9 @@ test('payables page: looks like receiving, opens the camera on the tap, saves th
   assert.match(page, /payablesAPI\.bills\(\{ recent: 1 \}\)/, 'latest bills (owner 14 Dec 69: history cards, not the picked day)');
   assert.match(page, /payablesAPI\.create\(supplierKey, date\)/, 'a new bill starts on the picked day');
   assert.match(page, /const pickShop = shop => \{\s*const filePromise = capture\(\);/, 'camera opens within the tap');
-  assert.match(page, /const save = next => \{\s*const filePromise = next \? capture\(\) : null;/);
-  assert.match(page, /if \(file && saved\) startBill\(saved\.supplier_key, file\)/, 'the next bill starts only after this one is saved');
-  assert.match(page, />บันทึก · ใบถัดไป</);
+  assert.match(page, /const save = \(\) => run\(async \(\) => \{/, 'one save button (owner 15 Dec 69: two save buttons were confusing)');
+  assert.doesNotMatch(page, /ใบถัดไป</);
+  assert.equal(page.match(/>บันทึก<\/PrimaryAction>/g).length, 1);
   assert.doesNotMatch(page, /window\.confirm|alert\(/);
   const api = await read('../src/api/payables.js');
   assert.match(api, /sessionStorage/); assert.doesNotMatch(api, /localStorage/);
@@ -69,13 +70,12 @@ test('payables page: looks like receiving, opens the camera on the tap, saves th
 
 // เจ้าของ 11 ธ.ค. 69 "เพิ่มคำสั่งใหม่เลือก 1 ซัพถ่ายรูปได้หลายใบ แต่ต้องระบุวันที่"
 test('payables many bills: each photo gets a day chip (tap = that day + next photo); reads keep the day and save themselves', async () => {
-  assert.deepEqual(batchDayChips(TODAY, TODAY).map(day => day.label), ['วันนี้', 'เมื่อวาน', 'พ. 9', 'อ. 8', 'จ. 7', 'อา. 6', 'ส. 5']);
-  assert.deepEqual(batchDayChips(TODAY, '2026-11-20')[0], { date: '2026-11-20', label: 'ศ. 20', month: 'พ.ย.' }, 'a calendar pick leads the chips');
   assert.equal(batchState({ state: 'check' }), 'ต้องตรวจ'); assert.equal(batchState({ state: 'saved' }), 'บันทึกแล้ว');
   assert.equal(batchBusy([{ state: 'saved' }, { state: 'reading' }]), true); assert.equal(batchBusy([{ state: 'saved' }, { state: 'check' }]), false);
   const page = await read('../src/pages/payables/Payables.jsx');
   assert.match(page, /label="หลายบิล"[^\n]*setShowShops\('many'\)/, 'its own button on the home bar');
-  assert.match(page, /onClick=\{\(\) => onNext\(day\.date\)\}/, 'a day chip sends the photo with that day');
+  assert.match(page, /onClick=\{\(\) => onNext\(batch\.date\)\}>\{batch\.pending \? 'ถ่ายใบต่อไป' : 'ถ่ายบิล'\}/, 'the bar button sends the photo with the day on the stepper');
+  assert.doesNotMatch(page, /onNext\(day\.date\)/, 'no day chips that open the camera by surprise (owner 15 Dec 69)');
   assert.match(page, /const nextPhoto = docDate => \{\s*const filePromise = capture\(\);/, 'and opens the camera within the tap');
   assert.match(page, /payablesAPI\.read\(id, \{ keep_date: true, auto_save: true \}\)/);
   assert.match(page, /payablesAPI\.create\(shop\.supplier_key, docDate\)/, 'each bill is created with its own day');
@@ -149,7 +149,8 @@ test('payables UX pass: keyboard keeps the field above the bar, batch says what 
   assert.match(page, /root\.addEventListener\('focusin', onFocus\)/);
   assert.match(page, /if \(box\.bottom > visibleBottom\) window\.scrollBy/);
   assert.match(page, /--pb-keyboard/);
-  assert.match(page, /แตะวันที่ของบิลที่ \{sent \+ 1\}/);
+  assert.match(page, /วันที่ของบิลที่ \{sent \+ 1\}/);
+  assert.match(page, /วันที่ถูกแล้ว กด "ถ่ายใบต่อไป" · หมดแล้วกด "เสร็จ"/, 'the batch screen says what to press next');
   assert.match(page, /ส่งแล้ว \{sent\} บิล/);
   assert.match(page, /const readDate = differs \? differs\.bill_date/);
   const css = await read('../src/pages/payables/payables.css');
@@ -243,12 +244,12 @@ test('payables mobile UX: photos come from the camera or the phone gallery, the 
   assert.match(page, /if \(from !== 'album'\) input\.setAttribute\('capture', 'environment'\)/, 'gallery = no capture attribute');
   assert.match(page, /<Segmented label="รูปบิลมาจาก" value=\{source\} onChange=\{onSource\}/, 'chosen on the shop sheet');
   assert.match(page, /onSource=\{showShops === 'set' \? null : pickSource\}/, 'picking a shop for a LINE bill takes no photo');
-  assert.match(page, /className="pb-page pb-page-add"[^\n]*addPage\('camera'\)/, 'add a page from the photo row');
+  assert.match(page, /<details className="pb-more-box"><summary>แก้รูป · ลบบิล<\/summary>/, 'photo fixes and delete are folded away under the form');
+  assert.match(page, /className="pb-photo-button sg-press"[^\n]*addPage\('camera'\)[^\n]*ถ่ายเพิ่มหน้า/);
   assert.match(page, /className="pb-photo-button sg-press"[^\n]*retake\('camera'\)[^\n]*ถ่ายใหม่/);
-  assert.match(page, /className="pb-photo-button sg-press"[^\n]*addPage\('album'\)[^\n]*รูปในเครื่อง/);
+  assert.match(page, /className="pb-photo-button sg-press"[^\n]*addPage\('album'\)[^\n]*เพิ่มรูปในเครื่อง/);
   assert.doesNotMatch(page, /target="_blank"/, 'the photo no longer opens another tab');
   assert.match(page, /backAction\.current = zoom \? \(\) => setZoom\(null\)/, 'the phone Back key closes the full-screen photo first');
   const css = await read('../src/pages/payables/payables.css');
-  assert.match(css, /\.solao \.pb-page \{[^}]*width: 150px; height: 200px/);
   assert.match(css, /\.solao \.pb-photo-button \{[^}]*min-height: 52px/);
 });

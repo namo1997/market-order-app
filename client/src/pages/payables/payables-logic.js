@@ -56,28 +56,11 @@ export function dayStrip(today, selected) {
   if (selected && !days.includes(selected)) days.push(selected);
   return days.map(date => dayChip(date, today));
 }
-// ถ่ายหลายบิล: ปุ่มวันของแต่ละใบ = วันนี้ → ย้อน 6 วัน; วันที่ใช้อยู่ (เช่นเลือกจากปฏิทิน) อยู่หน้าสุดถ้าไม่อยู่ในชุด
-export function batchDayChips(today, current) {
-  const days = Array.from({ length: 7 }, (_, index) => addDays(today, -index));
-  if (current && !days.includes(current)) days.unshift(current);
-  return days.map(date => dayChip(date, today));
-}
 // สถานะบิลแต่ละใบในชุดถ่ายหลายบิล
 export const batchState = item => ({ sending: 'กำลังส่ง', queued: 'รอ iMac อ่าน', reading: 'กำลังอ่าน', waiting: 'รอคิวอ่าน', saved: 'บันทึกแล้ว',
   check: 'ต้องตรวจ', failed: 'ส่งไม่สำเร็จ', deleted: 'ลบแล้ว' })[item.state] || '';
 export const batchBusy = items => items.some(item => ['sending', 'queued', 'reading', 'waiting'].includes(item.state));
 export const rateLimited = error => error?.response?.status === 429;
-// ปุ่มวันที่ในหน้าตรวจบิล: วันที่ AI อ่านจากบิล + วันนี้ + เมื่อวาน + 2 วันก่อน (ไม่ซ้ำ)
-export function billDateChoices(readDate, today) {
-  const choices = [];
-  if (pickable(readDate, today)) choices.push({ date: readDate, label: `ตามบิล ${thaiDay(readDate)}` });
-  for (const back of [0, 1, 2]) {
-    const date = addDays(today, -back);
-    if (!choices.some(choice => choice.date === date)) choices.push({ date, label: back === 0 ? 'วันนี้' : back === 1 ? 'เมื่อวาน' : '2 วันก่อน' });
-  }
-  return choices;
-}
-
 // หน้ารวม (เจ้าของ 11 ธ.ค. 69 แบ่งรอบ 1–15 / 16–สิ้นเดือน): รอบของวันที่ + วันจ่าย (1–15 จ่ายวันที่ 20, 16–สิ้นเดือน จ่ายวันที่ 5 เดือนถัดไป)
 const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;

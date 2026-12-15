@@ -5,7 +5,7 @@ import { createWebBack } from '../receiving/web-back-guard';
 import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast, Segmented } from '../../design';
-import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchDayChips, batchState, billDateChoices, billState, canSave, dayStrip, formBody, formOf,
+import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchState, billState, canSave, dayStrip, formBody, formOf,
   inQueue, message, needsPin, pickable, rateLimited, thaiDay, dayTag, stepDay, PENDING_SHOP_KEY } from './payables-logic';
 import '../receiving/receiving.css';
 import './payables.css';
@@ -107,7 +107,8 @@ function ShopSheet({ date, many, source, onSource, onPick, onClose }) {
   </ReceivingDialog>;
 }
 
-// ถ่ายหลายบิลของร้านเดียว: รูปที่เพิ่งถ่าย + ปุ่มวันของใบนั้น (แตะ = ใช้วันนี้กับใบนี้แล้วถ่ายใบต่อไป) + รายการที่ส่งแล้ว
+// ถ่ายหลายบิลของร้านเดียว: รูปที่เพิ่งถ่าย + ตัวเลื่อนวันของใบนั้น + บอกว่ากดอะไรต่อ + รายการที่ส่งแล้ว
+// (15 ธ.ค. 69 เจ้าของลองแล้ว "งง ไม่รู้ต้องกดอะไรต่อ ปุ่มเยอะเกิน เรื่องวันที่": เอาปุ่มวัน 7 ปุ่มที่แตะแล้วกล้องเด้งออก เหลือตัวเลื่อนวัน + ปุ่มล่าง 2 ปุ่ม)
 function BatchView({ batch, today, minDate, onDate, onNext, onFinish, onClose, onOpen, busy, error }) {
   const saved = batch.items.filter(item => item.state === 'saved').length;
   const sent = batch.items.filter(item => item.state !== 'deleted').length;
@@ -119,19 +120,14 @@ function BatchView({ batch, today, minDate, onDate, onNext, onFinish, onClose, o
     </div>
     <p className="rc-muted">ส่งแล้ว {sent} บิล · บันทึกแล้ว {saved}{working ? ' · AI กำลังอ่าน' : ''}</p>
     {error && <Toast status="error">{error}</Toast>}
-    {batch.pending && <div className="pb-batch-photo">
+    {batch.pending ? <div className="pb-batch-photo">
       <img src={batch.pending.url} alt={`บิลที่ ${sent + 1}`} />
       <div className="pb-field">
-        {/* แตะวัน = ใช้กับบิลนี้แล้วถ่ายใบต่อไปทันที */}
-        <span className="pb-label">แตะวันที่ของบิลที่ {sent + 1}</span>
+        <span className="pb-label">วันที่ของบิลที่ {sent + 1}</span>
         <DayStepper label="วันที่บิลนี้" value={batch.date} today={today} minDate={minDate} onChange={onDate} />
-        <div className="pb-chips" role="group" aria-label="วันที่บิลนี้ แตะแล้วถ่ายใบต่อไป">
-          {batchDayChips(today, batch.date).map(day => <button key={day.date} type="button" className="pb-chip" aria-pressed={day.date === batch.date} onClick={() => onNext(day.date)}>
-            {day.label}{day.month && <small>{day.month}</small>}
-          </button>)}
-        </div>
       </div>
-    </div>}
+      <p className="pb-next-step"><Icon name="check" />วันที่ถูกแล้ว กด "ถ่ายใบต่อไป" · หมดแล้วกด "เสร็จ"</p>
+    </div> : <p className="pb-next-step"><Icon name="camera" />กด "ถ่ายบิล" เพื่อถ่ายใบต่อไป · หมดแล้วกด "เสร็จ"</p>}
     {[...batch.items].reverse().map((item, index) => <BillCard key={item.key} title={batch.shop.name}
       detail={`บิลที่ ${batch.items.length - index} · ${thaiDay(item.date)}${item.bill?.doc_ref ? ` · ${item.bill.doc_ref}` : ''}`}
       state={batchState(item)} tone={itemTone(item)} total={item.bill?.total}
@@ -329,22 +325,15 @@ export function Payables() {
     setShowShops(false); setDone('');
     filePromise.then(file => { if (file) startBill(shop.supplier_key, file); });
   };
-  // "บันทึก · ใบถัดไป": เปิดกล้องทันทีที่แตะ แล้วบันทึกใบนี้ระหว่างถ่าย; บิลใบถัดไปเริ่มเมื่อบันทึกสำเร็จเท่านั้น
-  const save = next => {
-    const filePromise = next ? capture() : null;
-    const saving = (async () => {
-      setBusy(true); setError('');
-      try {
-        const saved = await payablesAPI.update(bill.id, formBody(form, 'saved'));
-        freshBill.current = null;
-        setDone(`บันทึกแล้ว · ${saved.supplier_name} ${baht(saved.total)} · ${thaiDay(saved.doc_date)}`);
-        patchById(saved.id, { state: 'saved', bill: saved });
-        setBill(null);
-        return saved;
-      } catch (failure) { fail(failure); return null; } finally { setBusy(false); }
-    })();
-    filePromise?.then(async file => { const saved = await saving; if (file && saved) startBill(saved.supplier_key, file); });
-  };
+  // บันทึกแล้วกลับหน้าแรก (หรือกลับชุดหลายบิล) — ปุ่มเดียว (15 ธ.ค. 69: เดิมมี "บันทึก" กับ "บันทึก · ใบถัดไป" คู่กัน ทำให้งง)
+  // ใบถัดไป: กด "สแกนบิล" ที่หน้าแรก หรือใช้ "หลายบิล" ถ้าร้านเดียวหลายใบ
+  const save = () => run(async () => {
+    const saved = await payablesAPI.update(bill.id, formBody(form, 'saved'));
+    freshBill.current = null;
+    setDone(`บันทึกแล้ว · ${saved.supplier_name} ${baht(saved.total)} · ${thaiDay(saved.doc_date)}`);
+    patchById(saved.id, { state: 'saved', bill: saved });
+    setBill(null);
+  });
   const withPhoto = (from, fn) => { const target = bill; capture(from).then(file => { if (file) run(() => fn(target, file)); }); };
   const addPage = from => withPhoto(from, (target, file) => sendAndRead(target, (target.pages?.length || 0) + 1, file));
   const retake = from => withPhoto(from, (target, file) => sendAndRead(target, 1, file));
@@ -489,14 +478,9 @@ export function Payables() {
         </div>
         {error && <Toast status="error">{error}</Toast>}
         {reading || !bill ? <p className="pb-reading" role="status" aria-busy="true"><span className="sg-spinner" aria-hidden="true" />กำลังอ่านบิล</p> : <>
-          {/* รูปบิลใหญ่พอเห็นว่าชัดไหม แตะดูเต็มจอ · ช่องท้ายแถว = ถ่ายเพิ่มหน้า */}
-          <div className="pb-pages">{(bill.pages || []).map(page => <BillPage key={page.id} id={bill.id} page={page.page_no} onZoom={setZoom} />)}
-            {(bill.pages?.length || 0) < MAX_PAGES && <button type="button" className="pb-page pb-page-add" disabled={busy} onClick={() => addPage('camera')}><Icon name="camera" />{bill.pages?.length ? 'ถ่ายเพิ่มหน้า' : 'ถ่ายบิล'}</button>}
-          </div>
-          <div className="pb-photo-actions">
-            <button type="button" className="pb-photo-button sg-press" disabled={busy || !bill.pages?.length} onClick={() => retake('camera')}><Icon name="retry" />ถ่ายใหม่</button>
-            <button type="button" className="pb-photo-button sg-press" disabled={busy || (bill.pages?.length || 0) >= MAX_PAGES} onClick={() => addPage('album')}><Icon name="plus" />รูปในเครื่อง</button>
-          </div>
+          {/* รูปบิล แตะดูเต็มจอ · ปุ่มแก้รูปย้ายไปพับไว้ล่างสุด ให้หน้านี้เหลือแค่ ตรวจ → บันทึก */}
+          {bill.pages?.length > 0 && <div className="pb-pages">{bill.pages.map(page => <BillPage key={page.id} id={bill.id} page={page.page_no} onZoom={setZoom} />)}</div>}
+          {!inQueue(bill) && <p className="pb-next-step"><Icon name="check" />ตรวจวันที่กับยอด แล้วกด "บันทึก"</p>}
           {inQueue(bill) && <p className="pb-queue" role="status"><span className="sg-spinner" aria-hidden="true" />{bill.ocr_status === 'reading' ? 'AI บน iMac กำลังอ่าน' : 'รอ AI บน iMac อ่าน'} · กลับไปถ่ายใบอื่นได้</p>}
           {/* เลือกร้านแล้ว (บิลจาก LINE) = เตือน "ไม่รู้ร้าน" หายทันที ไม่ต้องรอบันทึก */}
           {(() => { const shown = (bill.warnings || []).filter(warning => warning.code !== 'NO_SHOP' || form.supplier_key === PENDING_SHOP_KEY);
@@ -507,25 +491,26 @@ export function Payables() {
           <div className="pb-field">
             <span className="pb-label">วันที่บนบิล</span>
             <DayStepper label="วันที่บนบิล" value={form.doc_date} today={today} minDate={minDate} onChange={value => setForm(current => ({ ...current, doc_date: value }))} />
-            <div className="pb-chips" role="group" aria-label="เลือกวันที่บิล">
-              {billDateChoices(readDate, today).map(choice => <button key={choice.date} type="button" className="pb-chip" aria-pressed={form.doc_date === choice.date}
-                onClick={() => setForm({ ...form, doc_date: choice.date })}>{choice.label}</button>)}
-            </div>
+            {/* วันที่ AI อ่านจากบิลได้ต่างจากที่ตั้งอยู่ = ปุ่มเดียวให้ใช้ตามบิล (เดิมมีปุ่ม วันนี้/เมื่อวาน/2 วันก่อน ซ้ำกับลูกศร) */}
+            {pickable(readDate, today) && readDate !== form.doc_date && <button type="button" className="pb-use-bill-date sg-press" onClick={() => setForm(current => ({ ...current, doc_date: readDate }))}>
+              <Icon name="receipt" />ใช้วันที่ตามบิล {thaiDay(readDate)}</button>}
           </div>
           <label className="pb-field">ยอดรวม (บาท)<input className="pb-amount" inputMode="decimal" value={form.total} onChange={event => setForm({ ...form, total: event.target.value })} /></label>
           <label className="pb-field">เลขที่บิล<input maxLength={100} value={form.doc_ref} onChange={event => setForm({ ...form, doc_ref: event.target.value })} /></label>
           {bill.lines?.length > 0 && <details className="pb-lines"><summary>รายการในบิล ({bill.lines.length})</summary>
             <ul>{bill.lines.map(line => <li key={line.line_no}><span>{line.bill_text || '—'}</span><strong>{baht(line.amount)}</strong></li>)}</ul>
           </details>}
-          <div className="pb-more">
-            {['none', 'failed'].includes(bill.ocr_status) && bill.pages?.length > 0 && <button type="button" className="rc-text-action" disabled={busy} onClick={readAgain}>อ่านบิล</button>}
-            <button type="button" className="rc-text-action pb-delete" disabled={busy} onClick={remove}>{confirmDelete ? 'แตะอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
-          </div>
+          <details className="pb-more-box"><summary>แก้รูป · ลบบิล</summary>
+            <div className="pb-more">
+              {['none', 'failed'].includes(bill.ocr_status) && bill.pages?.length > 0 && <button type="button" className="pb-photo-button sg-press" disabled={busy} onClick={readAgain}><Icon name="retry" />อ่านบิลใหม่</button>}
+              <button type="button" className="pb-photo-button sg-press" disabled={busy || (bill.pages?.length || 0) >= MAX_PAGES} onClick={() => addPage('camera')}><Icon name="camera" />ถ่ายเพิ่มหน้า</button>
+              <button type="button" className="pb-photo-button sg-press" disabled={busy} onClick={() => retake('camera')}><Icon name="retry" />ถ่ายใหม่</button>
+              <button type="button" className="pb-photo-button sg-press" disabled={busy || (bill.pages?.length || 0) >= MAX_PAGES} onClick={() => addPage('album')}><Icon name="plus" />เพิ่มรูปในเครื่อง</button>
+              <button type="button" className="pb-photo-button pb-delete sg-press" disabled={busy} onClick={remove}><Icon name="delete" />{confirmDelete ? 'แตะอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
+            </div>
+          </details>
           <GlassBar label="บันทึกบิล" className="pb-actions">
-            {batch ? <PrimaryAction icon="check" busy={busy} busyLabel="กำลังบันทึก" disabled={!canSave(form)} onClick={() => save(false)}>บันทึก</PrimaryAction> : <>
-              <IconButton icon="check" showLabel label="บันทึก" disabled={busy || !canSave(form)} onClick={() => save(false)} />
-              <PrimaryAction icon="camera" busy={busy} busyLabel="กำลังบันทึก" disabled={!canSave(form)} onClick={() => save(true)}>บันทึก · ใบถัดไป</PrimaryAction>
-            </>}
+            <PrimaryAction icon="check" busy={busy} busyLabel="กำลังบันทึก" disabled={!canSave(form)} onClick={save}>บันทึก</PrimaryAction>
           </GlassBar>
         </>}
       </section> : batch ? <BatchView batch={batch} today={today} minDate={minDate} onDate={value => setBatch(current => current && { ...current, date: value })}

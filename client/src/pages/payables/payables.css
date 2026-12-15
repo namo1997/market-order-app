@@ -36,16 +36,23 @@
 .solao .pb-bill-head h1 { font-size: var(--sg-type-heading); font-weight: 700; line-height: 1.25; min-width: 0; }
 .solao .pb-reading { display: flex; align-items: center; gap: var(--sg-space-3); min-height: 30vh; justify-content: center; font-size: var(--sg-type-title); }
 .solao .pb-pages { display: flex; gap: var(--sg-space-2); overflow-x: auto; padding-bottom: var(--sg-space-1); }
-/* รูปบิลใหญ่พอดูว่าชัดไหม (เดิม 104×136) แตะดูเต็มจอ */
-.solao .pb-page { flex: 0 0 auto; display: grid; place-items: center; width: 150px; height: 200px; padding: 0; font: inherit; border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); overflow: hidden; background: var(--sg-surface-secondary); color: var(--sg-muted); cursor: pointer; }
+/* รูปบิล แตะดูเต็มจอ */
+.solao .pb-page { flex: 0 0 auto; display: grid; place-items: center; width: 108px; height: 144px; padding: 0; font: inherit; border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); overflow: hidden; background: var(--sg-surface-secondary); color: var(--sg-muted); cursor: pointer; }
 .solao .pb-page img { width: 100%; height: 100%; object-fit: cover; }
-.solao .pb-page:focus-visible, .solao .pb-photo-button:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: -3px; }
-.solao .pb-page-add { align-content: center; gap: var(--sg-space-2); width: 120px; border: 2px dashed var(--sg-control-border); background: transparent; color: var(--sg-text); font-size: var(--sg-type-label); font-weight: 600; }
-.solao .pb-page-add:disabled { opacity: .5; cursor: default; }
-.solao .pb-photo-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sg-space-2); }
+.solao .pb-page:focus-visible, .solao .pb-photo-button:focus-visible, .solao .pb-use-bill-date:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: -3px; }
+/* บรรทัดบอกขั้นต่อไป (15 ธ.ค. 69 "ไม่รู้ต้องกดอะไรต่อ") */
+.solao .pb-next-step { display: flex; align-items: center; gap: var(--sg-space-2); margin: 0; padding: var(--sg-space-3) var(--sg-space-4); border-radius: var(--sg-radius-md); background: var(--sg-surface-secondary); color: var(--sg-text); font-weight: 600; line-height: 1.4; }
+.solao .pb-next-step svg { flex: 0 0 20px; }
+.solao .pb-use-bill-date { display: inline-flex; align-items: center; justify-content: center; gap: var(--sg-space-2); min-height: var(--sg-touch); padding: 0 var(--sg-space-4); font: inherit; font-weight: 600;
+  color: var(--sg-on-action); background: var(--sg-action); border: 1px solid var(--sg-action); border-radius: var(--sg-radius-md); cursor: pointer; }
+/* แก้รูป · ลบบิล: พับไว้ล่างสุด เปิดเมื่อต้องใช้ */
+.solao .pb-more-box { border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); }
+.solao .pb-more-box summary { display: flex; align-items: center; justify-content: space-between; min-height: var(--sg-touch); padding: 0 var(--sg-space-4); color: var(--sg-muted); cursor: pointer; }
+.solao .pb-more-box .pb-more { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sg-space-2); padding: 0 var(--sg-space-3) var(--sg-space-3); }
 .solao .pb-photo-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--sg-space-2); min-height: 52px; padding: 0 var(--sg-space-3); font: inherit; font-weight: 600;
   color: var(--sg-text); background: var(--sg-surface); border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-md); cursor: pointer; }
 .solao .pb-photo-button:disabled { color: var(--sg-muted); border-color: var(--sg-line); cursor: default; }
+.solao .pb-photo-button.pb-delete { color: var(--sg-error); }
 /* ดูรูปบิลเต็มจอ */
 .solao .pb-zoom img { display: block; width: 100%; height: auto; border-radius: var(--sg-radius-sm); }
 .solao .pb-warnings { margin: 0; padding: var(--sg-space-3); list-style: none; border-radius: var(--sg-radius-md); background: var(--sg-review-bg); display: grid; gap: var(--sg-space-2); }
@@ -66,7 +73,7 @@
 
 /* ถ่ายหลายบิล */
 .solao .pb-batch-photo { display: grid; gap: var(--sg-space-3); }
-.solao .pb-batch-photo img { width: 100%; max-height: 38vh; object-fit: contain; border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface-secondary); }
+.solao .pb-batch-photo img { width: 100%; max-height: 30vh; object-fit: contain; border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface-secondary); }
 .solao .pb-chip small { font-size: 11px; }
 .solao .pb-chip[aria-pressed='true'] small { color: inherit; }
 /* การ์ดแบบประวัติ (หน้าแรก + ถ่ายหลายบิล): ชื่อร้าน+ยอด บรรทัดบน · วันที่+ป้ายสถานะ บรรทัดล่าง */
