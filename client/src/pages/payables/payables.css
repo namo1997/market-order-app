@@ -198,3 +198,9 @@
 .solao .pb-group-toggle { align-self: flex-start; font-size: var(--sg-type-caption); font-weight: 600; color: var(--sg-action); }
 .solao .pb-group[data-open] > .pb-group-card { border-color: var(--sg-action); }
 .solao .pb-group-bills { display: grid; gap: var(--sg-space-2); padding-left: var(--sg-space-4); border-left: 3px solid var(--sg-line); margin-left: var(--sg-space-2); }
+/* หน้ามือถือ: ลิงก์ไปแบบคอม แสดงเฉพาะจอกว้าง */
+.solao .pb-desk-link { display: none; }
+@media (min-width: 900px) {
+  .solao .pb-desk-link { display: inline-flex; align-items: center; min-height: 40px; padding: 0 var(--sg-space-3); border-radius: var(--sg-radius-pill); border: 1px solid var(--sg-line); color: var(--sg-text); text-decoration: none; font-weight: 600; flex-shrink: 0; margin-left: auto; }
+  .solao .pb-desk-link + .pb-round-link { margin-left: var(--sg-space-2); }
+}

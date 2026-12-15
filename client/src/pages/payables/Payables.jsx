@@ -613,6 +613,8 @@ export function Payables() {
       : round ? <RoundSummary round={round} today={today} onRound={setRound} onBack={() => setRound(null)} onOpen={openBill} onFail={fail} /> : <>
         <div className="rc-morning"><div className="pb-bill-head"><IconButton icon="back" label="ย้อนกลับ" onClick={goLogin} /><h1>วางบิลเจ้าหนี้</h1>
           {/* รอบจ่ายแยกเป็นอีกหน้า (เจ้าของ 14 ธ.ค. 69) เปิดที่รอบของวันที่เลือก */}
+          {/* จอคอม: ลิงก์ไปหน้าแบบคอม /payables/desk (เจ้าของ 15 ธ.ค. 69) — ซ่อนบนมือถือ */}
+          <a className="pb-desk-link" href="/payables/desk">แบบคอม</a>
           <button type="button" className="pb-round-link" onClick={() => { setDone(''); setRound(roundOf(date)); }}><Icon name="calendar" />รอบจ่าย</button></div>
           {/* ลูกศร = เลื่อนทีละวัน · แตะวันที่ = ปฏิทินของเครื่อง (ย้อนได้ 400 วัน) · แถบด้านล่าง = ย้อน 14 วันแตะเดียว */}
           <DayStepper label="วันที่บิล" value={date} today={today} minDate={minDate} onChange={setDate} />

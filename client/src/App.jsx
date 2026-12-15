@@ -16,6 +16,7 @@ const ProductList = lazyNamed(() => import('./pages/user/ProductList'), 'Product
 const ReceivingWeb = lazyNamed(() => import('./pages/receiving/ReceivingWeb'), 'ReceivingWeb');
 const Payables = lazyNamed(() => import('./pages/payables/Payables'), 'Payables');
 const PayablesLineLink = lazyNamed(() => import('./pages/payables/PayablesLineLink'), 'PayablesLineLink');
+const PayablesDesk = lazyNamed(() => import('./pages/payables/PayablesDesk'), 'PayablesDesk');
 const ReceiveOrders = lazyNamed(() => import('./pages/user/ReceiveOrders'), 'ReceiveOrders');
 const LegacyReceivingGate = lazyNamed(() => import('./pages/user/LegacyReceivingGate'), 'LegacyReceivingGate');
 const Cart = lazyNamed(() => import('./pages/user/Cart'), 'Cart');
@@ -245,6 +246,7 @@ const App = () => {
         <Route path="/receiving" element={<ProtectedRoute><ReceivingWeb /></ProtectedRoute>} />
         {/* วางบิลเจ้าหนี้: เข้าด้วย PIN บัญชีในหน้าเอง ไม่ใช้ login ระบบสั่งของ */}
         <Route path="/payables" element={<Payables />} />
+        <Route path="/payables/desk" element={<PayablesDesk />} />
         {/* ผูกแชท LINE OA วางบิล (14 ธ.ค. 69): ปุ่มในแชทไป LINE Login เลย หน้านี้บอกเหตุเมื่อยืนยันไม่สำเร็จ */}
         <Route path="/payables/line-link" element={<PayablesLineLink />} />
 

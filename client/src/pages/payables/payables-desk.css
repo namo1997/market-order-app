@@ -1,0 +1,124 @@
+/* วางบิลเจ้าหนี้แบบคอม (/payables/desk) — 15 Dec 2026: จอกว้าง ตาราง + แผงแก้บิลด้านขวา */
+.solao.pbd { min-height: 100dvh; background: var(--sg-bg); color: var(--sg-text); font-size: 15px; padding: 0 var(--sg-space-5) var(--sg-space-8); }
+.solao.pbd *, .solao.pbd *::before, .solao.pbd *::after { box-sizing: border-box; }
+.solao .pbd-main { max-width: 420px; margin: 10vh auto 0; }
+.solao .pbd-pin { display: grid; gap: var(--sg-space-4); padding: var(--sg-space-6); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-lg); background: var(--sg-surface); }
+.solao .pbd-pin label { display: grid; gap: var(--sg-space-2); font-weight: 600; }
+
+.solao .pbd-top { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sg-space-3);
+  margin: 0 calc(var(--sg-space-5) * -1); padding: var(--sg-space-3) var(--sg-space-5); background: var(--sg-surface); border-bottom: 1px solid var(--sg-line); }
+.solao .pbd-title { display: flex; align-items: baseline; gap: var(--sg-space-4); }
+.solao .pbd-title h1 { margin: 0; font-size: 22px; }
+.solao .pbd-title h1 small { font-size: 14px; font-weight: 500; color: var(--sg-muted); }
+
+.solao .pbd-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sg-space-2); }
+.solao .pbd-end { justify-content: flex-end; }
+.solao .pbd-muted { color: var(--sg-muted); font-size: 14px; }
+.solao .pbd-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 var(--sg-space-3); border: 1px solid var(--sg-control-border, var(--sg-line));
+  border-radius: var(--sg-radius-sm); background: var(--sg-surface); color: var(--sg-text); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.solao .pbd-btn svg { width: 18px; height: 18px; }
+.solao .pbd-btn:hover:not(:disabled) { background: var(--sg-surface-secondary); }
+.solao .pbd-btn:disabled { opacity: .45; cursor: not-allowed; }
+.solao .pbd-primary { background: var(--sg-action); border-color: var(--sg-action); color: var(--sg-on-action); }
+.solao .pbd-primary:hover:not(:disabled) { background: var(--sg-action); filter: brightness(1.12); }
+.solao .pbd-danger { color: var(--sg-error); border-color: color-mix(in srgb, var(--sg-error) 45%, transparent); }
+.solao .pbd-link { border: 0; background: none; padding: 0 4px; color: var(--sg-action); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.solao .pbd-icon { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: var(--sg-radius-sm); background: none; color: inherit; cursor: pointer; }
+.solao .pbd-icon:hover { background: var(--sg-surface-secondary); }
+.solao .pbd-btn:focus-visible, .solao .pbd-chip:focus-visible, .solao .pbd-link:focus-visible, .solao .pbd-open:focus-visible, .solao .pbd-sort:focus-visible, .solao .pbd-icon:focus-visible {
+  outline: 3px solid var(--sg-focus); outline-offset: 2px; }
+.solao .pbd-chip { min-height: 34px; padding: 0 var(--sg-space-3); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-pill); background: var(--sg-surface); color: var(--sg-text); font: inherit; cursor: pointer; }
+.solao .pbd-chip[aria-pressed='true'] { background: var(--sg-action); border-color: var(--sg-action); color: var(--sg-on-action); font-weight: 600; }
+.solao.pbd input:not([type=checkbox]), .solao.pbd select, .solao.pbd textarea { min-height: 38px; padding: 6px 10px; border: 1px solid var(--sg-control-border, var(--sg-line)); border-radius: var(--sg-radius-sm);
+  background: var(--sg-surface); color: var(--sg-text); font: inherit; }
+.solao.pbd textarea { resize: vertical; width: 100%; }
+.solao.pbd input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--sg-action); cursor: pointer; }
+.solao .pbd-inline { display: inline-flex; align-items: center; gap: 6px; }
+.solao .pbd-search { flex: 1 1 280px; min-width: 220px; }
+
+.solao .pbd-filters { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3) 0; }
+.solao .pbd-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sg-space-3); margin-bottom: var(--sg-space-3); }
+.solao .pbd-stats > div { display: grid; gap: 2px; padding: var(--sg-space-3) var(--sg-space-4); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); }
+.solao .pbd-stats > div:first-child { background: var(--sg-action); border-color: var(--sg-action); color: var(--sg-on-action); }
+.solao .pbd-stats span, .solao .pbd-stats small { font-size: 13px; color: inherit; opacity: .8; }
+.solao .pbd-stats strong { font-size: 26px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.solao .pbd-stats [data-tone='check'] strong { color: var(--sg-review); }
+
+.solao .pbd-work { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sg-space-4); align-items: start; }
+.solao.pbd[data-panel] .pbd-work { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); }
+.solao .pbd-listbar { justify-content: space-between; margin-bottom: var(--sg-space-2); min-height: 40px; }
+.solao .pbd-bulk { padding: 4px var(--sg-space-2); border-radius: var(--sg-radius-sm); background: var(--sg-surface-secondary); }
+.solao .pbd-table-wrap { overflow: auto; max-height: calc(100dvh - 300px); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); }
+.solao .pbd-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.solao .pbd-table th, .solao .pbd-table td { padding: 8px 10px; border-bottom: 1px solid var(--sg-line); text-align: left; vertical-align: middle; }
+.solao .pbd-table thead th { position: sticky; top: 0; z-index: 1; background: var(--sg-surface-secondary); font-weight: 600; white-space: nowrap; }
+.solao .pbd-table tfoot td { position: sticky; bottom: 0; background: var(--sg-surface-secondary); font-weight: 700; }
+.solao .pbd-table tbody tr { cursor: pointer; }
+.solao .pbd-table tbody tr:hover { background: color-mix(in srgb, var(--sg-action) 6%, transparent); }
+.solao .pbd-table tbody tr[data-picked] { background: color-mix(in srgb, var(--sg-action) 10%, transparent); }
+.solao .pbd-table tbody tr[aria-selected='true'] { background: color-mix(in srgb, var(--sg-action) 16%, transparent); box-shadow: inset 4px 0 0 var(--sg-action); }
+.solao .pbd-num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.solao .pbd-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.solao .pbd-check { width: 36px; }
+.solao .pbd-note { max-width: 260px; color: var(--sg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.solao .pbd-empty { padding: var(--sg-space-6) !important; text-align: center !important; color: var(--sg-muted); }
+.solao .pbd-sort, .solao .pbd-open { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-weight: inherit; text-align: left; cursor: pointer; }
+.solao .pbd-open { font-weight: 600; }
+.solao .pbd-src { margin-left: 6px; padding: 0 6px; border-radius: var(--sg-radius-pill); background: var(--sg-surface-secondary); font-size: 12px; }
+.solao .pbd-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--sg-radius-pill); font-size: 13px; white-space: nowrap; background: var(--sg-surface-secondary); }
+.solao .pbd-tag .sg-spinner { width: 12px; height: 12px; }
+.solao .pbd-tag[data-status='saved'] { background: var(--sg-ok-bg); color: var(--sg-ok); }
+.solao .pbd-tag[data-status='check'] { background: var(--sg-review-bg); color: var(--sg-review); }
+.solao .pbd-keys { margin-top: var(--sg-space-2); font-size: 13px; }
+
+.solao .pbd-panel { position: sticky; top: 76px; display: grid; gap: var(--sg-space-3); max-height: calc(100dvh - 92px); overflow: auto; padding: var(--sg-space-4);
+  border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); }
+.solao .pbd-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sg-space-2); }
+.solao .pbd-panel-head h2 { margin: 0; font-size: 18px; }
+.solao .pbd-panel-body { display: grid; gap: var(--sg-space-3); }
+.solao .pbd-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--sg-space-2); }
+.solao .pbd-pages:has(> :only-child) { grid-template-columns: 1fr; }
+.solao .pbd-page { display: block; border: 1px solid var(--sg-line); border-radius: var(--sg-radius-sm); overflow: hidden; background: var(--sg-surface-secondary); }
+.solao .pbd-page img { display: block; width: 100%; max-height: 420px; object-fit: contain; }
+.solao .pbd-page-wait { padding: var(--sg-space-6); text-align: center; color: var(--sg-muted); }
+.solao .pbd-form { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sg-space-3); }
+.solao .pbd-field { display: grid; gap: 4px; align-content: start; }
+.solao .pbd-field > span { font-size: 13px; font-weight: 600; color: var(--sg-muted); }
+.solao .pbd-wide { grid-column: 1 / -1; }
+.solao .pbd-money { font-size: 18px !important; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.solao .pbd-changed { color: var(--sg-review); font-size: 13px; }
+.solao .pbd-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.solao .pbd-chips .pbd-chip { min-height: 30px; font-size: 13px; }
+.solao .pbd-lines table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.solao .pbd-lines td { padding: 4px 6px; border-bottom: 1px solid var(--sg-line); }
+.solao .pbd-panel-actions { position: sticky; bottom: calc(var(--sg-space-4) * -1); margin: 0 calc(var(--sg-space-4) * -1) calc(var(--sg-space-4) * -1); padding: var(--sg-space-3) var(--sg-space-4);
+  background: var(--sg-surface); border-top: 1px solid var(--sg-line); }
+.solao .pbd-shop-search { position: relative; }
+.solao .pbd-shop-search input { width: 100%; }
+.solao .pbd-shop-list { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); max-height: 280px; overflow: auto; margin: 0; padding: 4px; list-style: none;
+  border: 1px solid var(--sg-line); border-radius: var(--sg-radius-sm); background: var(--sg-surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .14); }
+.solao .pbd-shop-list button { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.solao .pbd-shop-list button:hover, .solao .pbd-shop-list button:focus-visible { background: var(--sg-surface-secondary); outline: none; }
+.solao .pbd-shop-list small { color: var(--sg-muted); }
+.solao .pbd-shop-list li.pbd-muted { padding: 8px 10px; }
+
+.solao .pbd-dialog { width: min(520px, calc(100vw - 32px)); padding: var(--sg-space-5); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-lg); background: var(--sg-surface); color: var(--sg-text); }
+.solao .pbd-dialog::backdrop { background: var(--sg-overlay, rgba(0, 0, 0, .4)); }
+.solao .pbd-dialog[open] { display: grid; gap: var(--sg-space-3); }
+.solao .pbd-dialog h2 { margin: 0; }
+
+@media (max-width: 1100px) {
+  .solao.pbd[data-panel] .pbd-work { grid-template-columns: minmax(0, 1fr); }
+  .solao .pbd-panel { position: static; max-height: none; }
+  .solao .pbd-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media print {
+  .solao.pbd { padding: 0; background: #fff; color: #000; }
+  .solao .pbd-top .pbd-row, .solao .pbd-filters, .solao .pbd-listbar, .solao .pbd-panel, .solao .pbd-keys, .solao .pbd-check, .solao .sg-toast { display: none !important; }
+  .solao .pbd-top { position: static; }
+  .solao.pbd[data-panel] .pbd-work { grid-template-columns: 1fr; }
+  .solao .pbd-table-wrap { max-height: none; overflow: visible; border: 0; }
+  .solao .pbd-table thead th, .solao .pbd-table tfoot td { position: static; }
+  .solao .pbd-stats > div:first-child { background: none; color: #000; }
+}
