@@ -300,8 +300,11 @@ export function readView(text, today) {
   };
 }
 // ข้อความที่จะเก็บ · ช่วงที่เลือกเองแต่ยังไม่ถูกต้อง (กำลังพิมพ์) = null ไม่เก็บทับของเดิม
+// มุมมองที่จำได้มีแค่ รายบิล / รวมตามร้าน — อยู่ในหน้า "ที่ลบ" = null (ไม่เก็บ เปิดใหม่กลับไปมุมมองก่อนหน้า)
+export const STORED_VIEWS = ['bills', 'shops'];
 export function viewToStore({ preset, range, filters = {}, sort, view }) {
   const custom = preset === 'custom';
+  if (!STORED_VIEWS.includes(view)) return null;
   if (custom && rangeError(range?.from, range?.to)) return null;
   return JSON.stringify({
     preset: custom ? 'custom' : oneOf(RANGE_PRESETS, preset, 'round'),
@@ -309,5 +312,76 @@ export function viewToStore({ preset, range, filters = {}, sort, view }) {
     filters: { status: filters.status, source: filters.source, shop: filters.shop, warn: filters.warn },
     sort: { key: sort?.key, dir: sort?.dir }, view,
   });
+}
+
+// ---- บิลที่ลบ (15 ธ.ค. 69): ดูและกู้คืนได้ · server ส่งลบล่าสุดก่อน ไม่เกิน 500 ใบ ไม่ขึ้นกับช่วงวันที่/ตัวกรอง
+export const DELETED_LIMIT = 500; // ตรงกับ listBills ของ server
+// ลบเมื่อไร ใครลบ · บิลที่ลบก่อนมีบันทึกนี้ไม่มีทั้งสองอย่าง
+export const deletedWhen = (row, today) => sentLabel(row?.voided_at, today) || 'ไม่มีบันทึกเวลา';
+export const deletedBy = row => String(row?.voided_by_name || '').trim() || 'ไม่ทราบ';
+const statusWord = status => (status === 'saved' ? 'บันทึกแล้ว' : 'ร่าง');
+// หลังกู้คืน 1 ใบ: บอกว่ากลับมาเป็นอะไร
+export const restoreNote = bill => `กู้คืนแล้ว · ${bill?.supplier_name || `บิล #${bill?.id ?? ''}`} กลับเป็น${statusWord(bill?.status)}`;
+// สรุปหลังกู้คืนหลายใบ (ใบที่ไม่สำเร็จแจ้งแยกพร้อมเหตุผล)
+export function restoreReport({ saved = 0, draft = 0, failed = 0, left = 0 } = {}) {
+  const ok = saved + draft;
+  const kinds = [saved ? `บันทึกแล้ว ${saved}` : '', draft ? `ร่าง ${draft}` : ''].filter(Boolean).join(' · ');
+  const parts = [`กู้คืนแล้ว ${ok} ใบ${kinds ? ` (${kinds})` : ''}`];
+  if (failed) parts.push(`ไม่สำเร็จ ${failed} ใบ`);
+  if (left) parts.push(`ยังไม่ได้ทำ ${left} ใบ (ต้องใส่ PIN ใหม่)`);
+  return parts.join(' · ');
+}
+
+// ---- ประวัติบิล: เหตุการณ์ละ 1 บรรทัดสั้นๆ (เวลาไทย · ใคร · ทำอะไร) · ชนิด/ช่องที่ไม่รู้จักยังขึ้นข้อความพออ่านได้
+const FIELD_LABELS = { total: 'ยอดรวม', doc_ref: 'เลขที่บิล', doc_date: 'วันที่บนบิล', note: 'หมายเหตุ', shop: 'ร้าน', status: 'สถานะ' };
+const short = (value, max = 40) => { const text = String(value).replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
+function shown(field, value) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (field === 'total') return Number.isFinite(Number(value)) ? baht(value) : short(value);
+  if (field === 'doc_date') return validDay(value) ? thaiDay(value) : short(value);
+  if (field === 'status') return value === 'saved' ? 'บันทึกแล้ว' : value === 'draft' ? 'ร่าง' : value === 'void' ? 'ลบแล้ว' : short(value);
+  if (typeof value === 'object') return '…';
+  return short(value);
+}
+function updateText(changes) {
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return 'แก้บิล';
+  const parts = [];
+  for (const [field, pair] of Object.entries(changes)) {
+    const [before, after] = Array.isArray(pair) ? pair : [undefined, pair];
+    if (field === 'status' && after === 'saved') { parts.push('บันทึกบิล'); continue; }
+    if (field === 'status' && after === 'draft' && before === 'saved') { parts.push('ย้ายกลับเป็นร่าง'); continue; }
+    const label = FIELD_LABELS[field] || field;
+    parts.push(before === undefined ? `แก้${label}` : `แก้${label} ${shown(field, before)} → ${shown(field, after)}`);
+  }
+  return parts.length ? parts.join(' · ') : 'แก้บิล';
+}
+function aiText(changes = {}) {
+  if (changes.lines_only) return 'AI อ่านเสร็จ (บิลบันทึกไปแล้ว เก็บแค่รายการ)';
+  const set = changes.set && typeof changes.set === 'object' ? changes.set : {};
+  const parts = [];
+  if (set.total !== undefined) parts.push(`ยอด ${shown('total', set.total)}`);
+  if (set.doc_ref !== undefined) parts.push(`เลขที่ ${shown('doc_ref', set.doc_ref)}`);
+  if (set.doc_date !== undefined) parts.push(`วันที่ ${shown('doc_date', set.doc_date)}`);
+  if (set.shop !== undefined) parts.push(`ร้าน ${shown('shop', set.shop)}`);
+  return `AI อ่านเสร็จ${changes.auto_saved ? ' บันทึกอัตโนมัติ' : ''}${parts.length ? ` · ${parts.join(' · ')}` : ' · อ่านยอดไม่ได้'}`;
+}
+const ACTION_TEXT = {
+  create: c => (c?.source === 'line' ? 'ส่งบิลทาง LINE' : `สร้างบิล${c?.shop ? ` · ${short(c.shop)}` : ''}${c?.doc_date ? ` · ${shown('doc_date', c.doc_date)}` : ''}`),
+  page: c => `แนบรูปหน้า ${Number(c?.page_no) || '?'}`,
+  read_request: c => `ขอให้ AI อ่าน${c?.auto_save ? ' (ครบแล้วบันทึกเอง)' : ''}`,
+  ai_result: c => aiText(c || {}),
+  read_failed: c => (c?.gave_up ? 'AI อ่านไม่ได้ ต้องกรอกเอง' : 'AI อ่านไม่สำเร็จ จะลองใหม่'),
+  update: c => updateText(c),
+  void: () => 'ลบบิล',
+  restore: c => `กู้คืน กลับเป็น${statusWord(c?.status)}${c?.wanted === 'saved' && c?.status !== 'saved' ? ' (ข้อมูลไม่ครบ บันทึกไม่ได้)' : ''}`
+    + (c?.read === 'queued' ? ' · เข้าคิว AI อ่านใหม่' : c?.read === 'none' ? ' · กด "ให้ AI อ่านใหม่" ได้' : ''),
+};
+const WHO_TEXT = { ai: 'AI', system: 'ระบบ' };
+export function historyLine(event, today) {
+  const kind = event?.actor_kind;
+  const who = WHO_TEXT[kind] || String(event?.actor_name || '').trim() || (kind === 'pin' ? 'บัญชี (PIN)' : 'ไม่ทราบ');
+  const make = ACTION_TEXT[event?.action];
+  const what = make ? make(event?.changes) : `ทำรายการ${event?.action ? ` (${short(event.action, 30)})` : ''}`;
+  return { when: sentLabel(event?.created_at, today) || '—', full: sentFull(event?.created_at), who, what };
 }
 export { baht };

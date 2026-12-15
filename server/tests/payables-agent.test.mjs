@@ -75,7 +75,8 @@ function fakeDb() {
     if (s.startsWith('UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?')) {
       Object.assign(bills.get(params.at(-1)), { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[3], note: params[5], status: params[6], warnings_json: params[7] }); return [{}];
     }
-    if (s.startsWith("UPDATE receiving_payable_bills SET status = 'void'")) { bills.get(params[0]).status = 'void'; return [{}]; }
+    if (s.startsWith("UPDATE receiving_payable_bills SET status = 'void'")) { Object.assign(bills.get(params[2]), { status: 'void', status_before_void: params[0], voided_by_name: params[1] }); return [{ affectedRows: 1 }]; }
+    if (s.startsWith('INSERT INTO receiving_payable_bill_events')) return [{ insertId: 1 }];
     if (s.startsWith('SELECT id, doc_ref,')) {
       return [[...bills.values()].filter(b => b.supplier_key === params[0] && b.id !== params[1] && b.status === 'saved' && b.doc_ref && seen(b))
         .map(b => ({ id: b.id, doc_ref: b.doc_ref, doc_date: b.doc_date, total: b.total }))];
@@ -160,7 +161,9 @@ test('Claude access: wrong or missing token = 401 and logged without the token; 
   await settle();
   const failedRows = db.agentLog.filter(row => row.action !== 'session.create');
   assert.deepEqual(failedRows.map(row => [row.action, row.status_code, row.sid]).slice(0, 2), [['session.failed', 401, null], ['session.failed', 401, null]]);
-  assert.equal(failedRows.at(-1).action, 'session.locked');
+  // ถูกล็อก = ไม่เขียนบันทึก (ทางนี้ไม่ต้องล็อกอิน ห้ามให้ใครยิงจนตารางโต); ผิดจริง 5 ครั้ง = 5 แถว (ตัวล็อกจำกัดไว้)
+  assert.equal(failedRows.filter(row => row.action === 'session.locked').length, 0, 'a locked attempt writes no row');
+  assert.deepEqual(failedRows.map(row => row.action), Array(5).fill('session.failed'));
   assert.ok(!JSON.stringify(db.agentLog).includes(AGENT_TOKEN.slice(0, 20)), 'the presented token is never stored');
 });
 

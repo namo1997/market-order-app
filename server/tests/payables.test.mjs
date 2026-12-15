@@ -106,7 +106,7 @@ function fakeDb() {
     if (s.startsWith('UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?')) {
       const b = bills.get(params.at(-1)); Object.assign(b, { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[3], status: params[6], warnings_json: params[7] }); return [{}];
     }
-    if (s.startsWith("UPDATE receiving_payable_bills SET status = 'void'")) { bills.get(params[0]).status = 'void'; return [{}]; }
+    if (s.startsWith("UPDATE receiving_payable_bills SET status = 'void'")) { Object.assign(bills.get(params[2]), { status: 'void', status_before_void: params[0], voided_by_name: params[1] }); return [{ affectedRows: 1 }]; }
     if (s.includes('FROM receiving_payable_bills b WHERE')) {
       const date = s.includes('b.doc_date = ?') ? params[0] : null;
       return [[...bills.values()].filter(b => b.status !== 'void' && (date ? b.doc_date === date : b.period === params[0])).map(b => ({ ...b, doc_date_iso: b.doc_date }))];
@@ -350,7 +350,7 @@ test('payables round summary: totals and bills by bill date between from and to;
   assert.match(calls[1][0], /b\.doc_date BETWEEN \? AND \? ORDER BY b\.doc_date DESC, b\.id DESC LIMIT 2000/);
   // เจ้าของ 14 ธ.ค. 69 "ต้องขึ้นเป็นการ์ดแบบประวัติเลย": หน้าแรก = บิลที่เพิ่งถ่าย ใหม่สุดก่อน ไม่กรองวันที่บนบิล
   await model.listBills(db, { query: { recent: '1' } });
-  assert.match(calls[2][0], /WHERE b\.status <> 'void' ORDER BY b\.id DESC LIMIT 30$/);
+  assert.match(calls[2][0], /WHERE b\.status <> 'void' AND b\.is_test = 0 ORDER BY b\.id DESC LIMIT 30$/);
   assert.equal(calls[2][1], undefined, 'no date filter');
   await assert.rejects(model.listBills(db, { query: { recent: 'all' } }), /รายการไม่ถูกต้อง/);
   for (const bad of [{ from: '2026-12-15', to: '2026-12-01' }, { from: '2026-10-01', to: '2026-12-31' }, { from: '2026-12-01' }, { from: 'x', to: '2026-12-01' }]) {

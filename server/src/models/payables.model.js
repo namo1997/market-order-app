@@ -30,6 +30,10 @@ const QUEUE_COLUMNS = {
   line_message_id: 'VARCHAR(40) NULL UNIQUE',
   // บิลทดสอบของ Claude (เจ้าของสั่ง 15 ธ.ค. 2569): 1 = สร้างจาก session ของ Claude เท่านั้น คน/ตัวอ่าน iMac/LINE ไม่เห็น
   is_test: 'TINYINT(1) NOT NULL DEFAULT 0',
+  // ลบแล้วกู้คืนได้ (15 ธ.ค. 2569): ลบเมื่อไร ใครลบ สถานะก่อนลบ — บิลที่ลบก่อนมีคอลัมน์เหล่านี้เป็น NULL (ยังเห็นในรายการที่ลบ กู้คืนเป็นร่าง)
+  voided_at: 'DATETIME NULL',
+  voided_by_name: 'VARCHAR(255) NULL',
+  status_before_void: 'VARCHAR(16) NULL',
 };
 async function createTables(db) {
   await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_bills (
@@ -110,6 +114,18 @@ ${Object.entries(QUEUE_COLUMNS).map(([name, type]) => `    ${name} ${type},`).jo
     action VARCHAR(60) NOT NULL,
     KEY idx_agent_log_sid (sid, id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // ประวัติของแต่ละบิล (15 ธ.ค. 2569): ใครทำอะไรเมื่อไร · changes_json เก็บแค่ช่องที่เปลี่ยน (ไม่มีรูป ไม่มีรายการในบิล)
+  // ทุกคนที่เข้าด้วย PIN บัญชีเป็นคนเดียวกัน "บัญชี (PIN)" (PIN ใช้ร่วมกัน แยกคนไม่ได้)
+  await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_bill_events (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    bill_id BIGINT UNSIGNED NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actor_name VARCHAR(255) NULL,
+    actor_kind VARCHAR(10) NOT NULL,
+    action VARCHAR(30) NOT NULL,
+    changes_json TEXT NULL,
+    KEY idx_payable_event_bill (bill_id, id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 }
 
 const fail = (message, code = 'VALIDATION_FAILED') => { throw createReceivingError(code, message); };
@@ -137,9 +153,6 @@ const isAgent = actor => actor?.agent === true;
 const isTest = row => Number(row?.is_test) === 1;
 // ต่อท้าย WHERE: คนทั่วไปไม่เห็นบิลทดสอบ
 const hideTest = (actor, column = 'is_test') => (isAgent(actor) ? '' : ` AND ${column} = 0`);
-// รายการบิลของคนทั่วไป: กรองบิลทดสอบในตารางย่อย (MySQL 8 รวมเข้ากับคำสั่งหลักเอง ใช้ index เดิม) WHERE ของแต่ละแบบคงเดิม
-const selectBills = actor => (isAgent(actor) ? SELECT_BILL
-  : "SELECT b.*, DATE_FORMAT(b.doc_date, '%Y-%m-%d') AS doc_date_iso FROM (SELECT * FROM receiving_payable_bills b WHERE b.is_test = 0) b");
 function writable(row, actor) {
   if (isAgent(actor) && !isTest(row)) throw createReceivingError('AGENT_READ_ONLY', AGENT_READ_ONLY_MESSAGE, 403);
   return row;
@@ -160,7 +173,31 @@ const view = (row, images = [], actor = null) => ({
   pages: images.map(image => ({ id: Number(image.id), page_no: Number(image.page_no) })),
   // ช่องนี้มีเฉพาะคำตอบของ Claude (คำตอบของคนทั่วไปเหมือนเดิมทุกตัวอักษร)
   ...(isAgent(actor) ? { is_test: isTest(row) } : {}),
+  // บิลที่ลบแล้วเท่านั้น (บิลอื่นคำตอบเหมือนเดิม)
+  ...(row.status === 'void' ? { voided_at: row.voided_at || null, voided_by_name: row.voided_by_name || null } : {}),
 });
+
+// ---- ประวัติบิล: เขียนไม่สำเร็จ = เตือนใน log เท่านั้น ไม่ทำให้งานของผู้ใช้พังหรือย้อนกลับ (แบบเดียวกับ queueLineNotice)
+// actor_kind: pin | user | agent | ai | line | system
+export const EVENT_KINDS = ['pin', 'user', 'agent', 'ai', 'line', 'system'];
+export const actorOf = actor => (isAgent(actor) ? { kind: 'agent', name: AGENT_NAME }
+  : actor?.userId ? { kind: 'user', name: actor.name || null }
+    : actor ? { kind: 'pin', name: actor.name || 'บัญชี (PIN)' } : { kind: 'system', name: null });
+const AI_ACTOR = { kind: 'ai', name: 'AI' };
+const EVENT_TEXT_MAX = 4000;
+export async function recordEvent(db, billId, who, action, changes = null) {
+  try {
+    let text = changes && typeof changes === 'object' && Object.keys(changes).length ? JSON.stringify(changes) : null;
+    if (text && text.length > EVENT_TEXT_MAX) text = JSON.stringify({ truncated: true });
+    const kind = EVENT_KINDS.includes(who?.kind) ? who.kind : 'system';
+    await db.query('INSERT INTO receiving_payable_bill_events (bill_id, actor_name, actor_kind, action, changes_json) VALUES (?, ?, ?, ?, ?)',
+      [Number(billId), who?.name ? String(who.name).slice(0, 255) : null, kind, String(action).slice(0, 30), text]);
+    return true;
+  } catch (error) {
+    console.warn('[payables] บันทึกประวัติบิลไม่สำเร็จ', billId, action, error?.code || error?.message || error);
+    return false;
+  }
+}
 
 // บิลทดสอบ + คนที่ไม่ใช่ Claude (รวมตัวอ่าน iMac ที่ไม่มี actor) = "ไม่พบบิล" แบบเดียวกับบิลที่ไม่มีอยู่
 async function loadRow(db, id, actor = null, lock = false) {
@@ -202,6 +239,7 @@ export async function createBill(db, { actor, body = {}, now = new Date() }) {
   const agent = isAgent(actor);
   const [result] = await db.query(`INSERT INTO receiving_payable_bills (supplier_key, supplier_name, period, status, doc_date, created_by, created_by_name${agent ? ', is_test' : ''})
     VALUES (?, ?, ?, 'draft', ?, ?, ?${agent ? ', 1' : ''})`, [parsed.key, name, periodOfDate(date), date, actor.userId, agent ? AGENT_NAME : actor.name]);
+  await recordEvent(db, result.insertId, actorOf(actor), 'create', { source: 'app', shop: name, doc_date: date });
   return getBill(db, { id: String(result.insertId), actor });
 }
 
@@ -215,6 +253,7 @@ export async function uploadPage(db, { id, body = {}, actor = null }) {
   await db.query('DELETE FROM receiving_payable_bill_images WHERE bill_id = ? AND page_no = ?', [billId, pageNo]);
   await db.query('INSERT INTO receiving_payable_bill_images (bill_id, page_no, mime_type, size_bytes, sha256, image_data) VALUES (?, ?, ?, ?, ?, ?)',
     [billId, pageNo, image.mimeType, image.sizeBytes, image.sha256, image.buffer]);
+  await recordEvent(db, billId, actorOf(actor), 'page', { page_no: pageNo });
   return { page_no: pageNo, pages: (await pagesOf(db, billId)).length };
 }
 
@@ -257,11 +296,13 @@ async function applyRead(db, row, result, { keepDate, autoSave, now }) {
   const model = String(result?.model || '').slice(0, 80) || null;
   if (row.status === 'saved') {
     await db.query(`UPDATE receiving_payable_bills SET lines_json = ?, ocr_status = 'done', ocr_model = ?, ocr_claim = NULL WHERE id = ?`, [JSON.stringify(bill.lines), model, billId]);
+    await recordEvent(db, billId, AI_ACTOR, 'ai_result', { lines_only: true, model });
     return getBill(db, { id: String(billId) });
   }
+  let matchedShop = null;
   if (isPendingShop(row.supplier_key)) {
     const shop = await resolveShop(db, bill.shop_name_read);
-    if (shop) { await setShop(db, billId, shop); row = { ...row, supplier_key: shop.supplier_key, supplier_name: shop.name }; }
+    if (shop) { await setShop(db, billId, shop); row = { ...row, supplier_key: shop.supplier_key, supplier_name: shop.name }; matchedShop = shop.name; }
   }
   const today = bangkokDate(now);
   const kept = row.doc_date_iso || today;
@@ -272,6 +313,9 @@ async function applyRead(db, row, result, { keepDate, autoSave, now }) {
     shop_name_read = ?, doc_kind = ?, lines_json = ?, warnings_json = ?, ocr_status = 'done', ocr_model = ?, status = ?, ocr_claim = NULL, ocr_error = NULL WHERE id = ?`,
   [bill.doc_ref, picked.date, periodOfDate(picked.date), bill.subtotal, bill.discount, bill.vat, bill.total, bill.total_source, bill.shop_name_read, bill.doc_kind,
     JSON.stringify(bill.lines), JSON.stringify(warnings), model, status, billId]);
+  // ช่องที่ AI ใส่ให้ (เฉพาะที่อ่านได้) + บันทึกเองหรือไม่ — ไม่เก็บรายการในบิล
+  const set = Object.fromEntries([['doc_ref', bill.doc_ref], ['doc_date', picked.date], ['total', bill.total], ['shop', matchedShop]].filter(([, value]) => value !== null && value !== undefined));
+  await recordEvent(db, billId, AI_ACTOR, 'ai_result', { set, auto_saved: status === 'saved' && row.status !== 'saved', warnings: warnings.map(warning => warning.code), model });
   const saved = await getBill(db, { id: String(billId) });
   // บิลที่มาทาง LINE: ใส่คิวให้ iMac พิมพ์ผลตอบในแชท (ไม่ใช้ push)
   if (row.source === 'line' && !isTest(row)) await queueLineNotice(db, saved, { lineMessageId: row.line_message_id });
@@ -299,6 +343,7 @@ export async function readBill(db, { actor, id, read = extractBillWithVision, no
   if (reader === 'imac') {
     await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'queued', read_keep_date = ?, read_auto_save = ?, ocr_claim = NULL, ocr_claimed_at = NULL,
       ocr_queued_at = NOW(), ocr_attempts = 0, ocr_error = NULL WHERE id = ?`, [flags.keepDate ? 1 : 0, flags.autoSave ? 1 : 0, billId]);
+    await recordEvent(db, billId, actorOf(actor), 'read_request', { reader: 'imac', keep_date: flags.keepDate, auto_save: flags.autoSave });
     return getBill(db, { id: String(billId), actor });
   }
   const [images] = await db.query('SELECT page_no, mime_type, size_bytes, image_data FROM receiving_payable_bill_images WHERE bill_id = ? ORDER BY page_no', [billId]);
@@ -306,6 +351,7 @@ export async function readBill(db, { actor, id, read = extractBillWithVision, no
   checkOcrRateLimit(rateKey, { dryRun: true });
   checkOcrRateLimit(rateKey);
   await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'pending' WHERE id = ?`, [billId]);
+  await recordEvent(db, billId, actorOf(actor), 'read_request', { reader: 'api', keep_date: flags.keepDate, auto_save: flags.autoSave });
   const today = bangkokDate(now);
   let result;
   try {
@@ -315,6 +361,7 @@ export async function readBill(db, { actor, id, read = extractBillWithVision, no
     result = await read({ images, document: { supplier_name_text: row.supplier_name, delivery_date: today }, knownAliases, marketOrder: false });
   } catch (error) {
     await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'failed' WHERE id = ?`, [billId]);
+    await recordEvent(db, billId, AI_ACTOR, 'read_failed', { error: String(error?.message || error || '').slice(0, 120) || null, gave_up: true });
     throw error;
   }
   return applyRead(db, row, result, { ...flags, now });
@@ -376,6 +423,7 @@ export async function runnerFail(db, { id, body = {} }) {
   const giveUp = Number(row.ocr_attempts) >= MAX_ATTEMPTS;
   await db.query(`UPDATE receiving_payable_bills SET ocr_status = ?, ocr_claim = NULL, ocr_error = ? WHERE id = ?`,
     [giveUp ? 'failed' : 'queued', String(body?.error || '').slice(0, 255) || null, Number(row.id)]);
+  await recordEvent(db, row.id, AI_ACTOR, 'read_failed', { error: String(body?.error || '').slice(0, 120) || null, gave_up: giveUp });
   if (giveUp && row.source === 'line') await queueLineNotice(db, { id: Number(row.id), source: 'line', ocr_status: 'failed' }, { lineMessageId: row.line_message_id });
   return { id: Number(row.id), ocr_status: giveUp ? 'failed' : 'queued' };
 }
@@ -386,11 +434,36 @@ export async function runnerRelease(db, { id, body = {} }) {
   return { id: Number(row.id), ocr_status: 'queued' };
 }
 
+// บันทึกได้เมื่อมีร้านจริง วันที่ และยอดรวม (ใช้ทั้งตอนแก้และตอนกู้คืน)
+const saveProblem = (row, next) => (isPendingShop(row.supplier_key) ? 'เลือกร้านก่อนบันทึก'
+  : !next.doc_date || next.total === null || next.total === undefined ? 'ใส่วันที่และยอดรวมก่อนบันทึก' : '');
+// คำเตือนใหม่ของบิลหลังแก้/กู้คืน: เตือนเรื่องวันที่จากตอนอ่านคงไว้ จนกว่าคนจะแก้วันที่เอง + ซ้ำ/รับของแล้ว/ไม่รู้ร้าน คิดใหม่จากข้อมูลตอนนี้
+async function rewarn(db, row, next, { totalEdited = false, dateEdited = false } = {}) {
+  const lines = next.lines || [];
+  const bill = { ...next, total_source: totalEdited ? 'bill' : next.total_source, vat: num(row.vat), discount: num(row.discount),
+    line_sum: lines.some(line => line.amount !== null) ? Math.round(lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0) * 100) / 100 : null };
+  const kept = dateEdited ? [] : (next.warnings || []).filter(warning => ['NO_DATE', 'DATE_ODD', 'DATE_DIFFERS'].includes(warning.code));
+  return { bill, warnings: [...kept, ...await warningsFor(db, row, bill, null)] };
+}
+// ช่องที่เปลี่ยนจริง: { ช่อง: [ก่อน, หลัง] } (ไม่มีช่องไหนเปลี่ยน = {})
+const EVENT_FIELDS = ['doc_ref', 'doc_date', 'total', 'note', 'status', 'shop'];
+const plain = value => (value === undefined || value === '' ? null : value);
+export function fieldChanges(before, after) {
+  const out = {};
+  for (const field of EVENT_FIELDS) {
+    const a = plain(before[field]), b = plain(after[field]);
+    const same = a === b || (field === 'total' && a !== null && b !== null && Number(a) === Number(b));
+    if (!same) out[field] = [a, b];
+  }
+  return out;
+}
+
 // แก้/บันทึกจากฟอร์มตรวจ: เปลี่ยนวันที่ = ย้ายเดือนที่นับยอดตามไปด้วย; บันทึกต้องมีวันที่และยอดรวม
 export async function updateBill(db, { id, body, now = new Date(), actor = null }) {
   const billId = positiveId(id);
   let row = writable(await loadRow(db, billId, actor), actor);
   if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
+  const before = { ...view(row), shop: row.supplier_name };
   const edits = validation(() => editsFromBody(body, { today: bangkokDate(now) }));
   // เลือกร้าน (บิลจาก LINE ที่ AI จับคู่ร้านไม่ได้ หรือเปลี่ยนร้าน): ต้องเป็นร้านในทะเบียน
   if (edits.supplier_key && edits.supplier_key !== row.supplier_key) {
@@ -400,24 +473,48 @@ export async function updateBill(db, { id, body, now = new Date(), actor = null 
   }
   delete edits.supplier_key;
   const next = { ...view(row), ...edits };
-  if (next.status === 'saved' && isPendingShop(row.supplier_key)) fail('เลือกร้านก่อนบันทึก');
-  if (next.status === 'saved' && (!next.doc_date || next.total === null || next.total === undefined)) fail('ใส่วันที่และยอดรวมก่อนบันทึก');
-  const lines = next.lines || [];
-  const bill = { ...next, total_source: 'total' in edits ? 'bill' : next.total_source, vat: num(row.vat), discount: num(row.discount),
-    line_sum: lines.some(line => line.amount !== null) ? Math.round(lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0) * 100) / 100 : null };
-  // เตือนเรื่องวันที่จากตอนอ่านคงไว้ จนกว่าคนจะแก้วันที่เอง
-  const kept = (next.warnings || []).filter(warning => ['NO_DATE', 'DATE_ODD', 'DATE_DIFFERS'].includes(warning.code) && !('doc_date' in edits));
-  const warnings = [...kept, ...await warningsFor(db, row, bill, null)];
+  if (next.status === 'saved' && saveProblem(row, next)) fail(saveProblem(row, next));
+  const { bill, warnings } = await rewarn(db, row, next, { totalEdited: 'total' in edits, dateEdited: 'doc_date' in edits });
   await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?, total_source = ?, note = ?, status = ?, warnings_json = ? WHERE id = ?`,
     [bill.doc_ref, bill.doc_date, bill.doc_date ? periodOfDate(bill.doc_date) : row.period, bill.total, bill.total_source, bill.note, bill.status, JSON.stringify(warnings), billId]);
+  const changes = fieldChanges(before, { ...bill, shop: row.supplier_name });
+  if (Object.keys(changes).length) await recordEvent(db, billId, actorOf(actor), 'update', changes);
   return getBill(db, { id: String(billId), actor });
 }
 
+// ลบ = ซ่อน (status 'void') เก็บว่าใครลบ เมื่อไร และสถานะก่อนลบ ไว้กู้คืน · ลบซ้ำไม่ทับของเดิม
 export async function voidBill(db, { id, actor = null }) {
   const billId = positiveId(id);
-  writable(await loadRow(db, billId, actor), actor);
-  await db.query(`UPDATE receiving_payable_bills SET status = 'void' WHERE id = ?`, [billId]);
+  const row = writable(await loadRow(db, billId, actor), actor);
+  if (row.status === 'void') return { id: billId, status: 'void' };
+  const who = actorOf(actor);
+  await db.query(`UPDATE receiving_payable_bills SET status = 'void', status_before_void = ?, voided_at = NOW(), voided_by_name = ? WHERE id = ? AND status <> 'void'`,
+    [String(row.status).slice(0, 16), who.name, billId]);
+  await recordEvent(db, billId, who, 'void', { status: row.status });
   return { id: billId, status: 'void' };
+}
+
+// กู้คืนบิลที่ลบ: กลับเป็นสถานะก่อนลบ (ไม่รู้ = ร่าง) · จะกลับเป็น "บันทึกแล้ว" แต่ตอนนี้บันทึกไม่ได้ (ไม่รู้ร้าน/ไม่มีวันที่/ไม่มียอด) = กลับเป็นร่าง
+// คิว AI: บิลที่ลบระหว่างรออ่าน/กำลังอ่าน (ตัวอ่านข้ามบิลที่ลบ จึงค้างสถานะนั้นไว้) → เข้าคิวใหม่ (ขออ่านไว้แล้วแต่ยังไม่ได้ผล)
+// ถ้าระบบใช้ตัวอ่านแบบ API หรือเป็นบิลทดสอบ (ไม่มีตัวอ่านมารับ) → 'none' ให้กด "ให้ AI อ่านใหม่" เอง · ผลของการจองเก่าที่ส่งมาทีหลังถูกปฏิเสธ (จองหมดอายุ)
+const READ_WAITING = ['queued', 'reading', 'pending'];
+export async function restoreBill(db, { id, actor = null, reader = payablesReader() }) {
+  const billId = positiveId(id);
+  const row = writable(await loadRow(db, billId, actor), actor);
+  if (row.status !== 'void') fail('บิลนี้ไม่ได้ถูกลบ กู้คืนไม่ได้', 'NOT_DRAFT');
+  const wanted = ['draft', 'saved'].includes(row.status_before_void) ? row.status_before_void : 'draft';
+  const current = { ...view(row), status: wanted };
+  const status = wanted === 'saved' && saveProblem(row, current) ? 'draft' : wanted;
+  const { warnings } = await rewarn(db, row, { ...current, status });
+  const waiting = READ_WAITING.includes(row.ocr_status);
+  const requeue = waiting && reader === 'imac' && !isTest(row);
+  const queue = requeue ? ", ocr_status = 'queued', ocr_claim = NULL, ocr_claimed_at = NULL, ocr_queued_at = NOW(), ocr_attempts = 0, ocr_error = NULL"
+    : waiting ? ", ocr_status = 'none', ocr_claim = NULL, ocr_claimed_at = NULL" : '';
+  const [result] = await db.query(`UPDATE receiving_payable_bills SET status = ?, warnings_json = ?, status_before_void = NULL, voided_at = NULL, voided_by_name = NULL${queue}
+    WHERE id = ? AND status = 'void'`, [status, JSON.stringify(warnings), billId]);
+  if (!Number(result?.affectedRows)) fail('บิลนี้ไม่ได้ถูกลบ กู้คืนไม่ได้', 'NOT_DRAFT');
+  await recordEvent(db, billId, actorOf(actor), 'restore', { status, ...(status !== wanted ? { wanted } : {}), ...(waiting ? { read: requeue ? 'queued' : 'none' } : {}) });
+  return getBill(db, { id: String(billId), actor });
 }
 
 const periodOf = (value, now) => {
@@ -446,15 +543,26 @@ export async function summary(db, { query = {}, now = new Date(), actor = null }
 
 // บิลของวันที่เลือก / ช่วงวัน (หน้ารวม) ตามวันที่บนบิล หรือของร้านในเดือน
 export const RECENT_LIMIT = 30;
+export const DELETED_LIMIT = 500;
+const OTHER_LIST_KEYS = ['recent', 'date', 'from', 'to', 'period', 'supplier_key'];
 export async function listBills(db, { query = {}, actor = null }) {
+  // ที่ลบแล้ว (15 ธ.ค. 2569): ลบล่าสุดก่อน · บิลที่ลบก่อนมีบันทึกเวลาลบ ไว้ท้าย · ใช้ร่วมกับแบบอื่นไม่ได้ (ไม่กรองวัน/ร้าน)
+  if (query.deleted !== undefined) {
+    if (String(query.deleted) !== '1') fail('รายการไม่ถูกต้อง');
+    if (OTHER_LIST_KEYS.some(key => query[key] !== undefined)) fail('รายการที่ลบแล้วใช้ร่วมกับตัวกรองอื่นไม่ได้');
+    const [rows] = await db.query(`${SELECT_BILL} WHERE b.status = 'void'${hideTest(actor, 'b.is_test')}
+      ORDER BY b.voided_at IS NULL, b.voided_at DESC, b.id DESC LIMIT ${DELETED_LIMIT}`);
+    return { items: rows.map(row => view(row, [], actor)) };
+  }
   // ล่าสุด (เจ้าของ 14 ธ.ค. 69 "ต้องขึ้นเป็นการ์ดแบบประวัติเลย"): บิลที่เพิ่งถ่าย ใหม่สุดก่อน ไม่ว่าวันที่บนบิลเป็นวันไหน
   if (query.recent !== undefined) {
     if (String(query.recent) !== '1') fail('รายการไม่ถูกต้อง');
-    const [rows] = await db.query(`${selectBills(actor)} WHERE b.status <> 'void' ORDER BY b.id DESC LIMIT ${RECENT_LIMIT}`);
+    const [rows] = await db.query(`${SELECT_BILL} WHERE b.status <> 'void'${hideTest(actor, 'b.is_test')} ORDER BY b.id DESC LIMIT ${RECENT_LIMIT}`);
     return { items: rows.map(row => view(row, [], actor)) };
   }
   const params = [];
-  let where = `b.status <> 'void'`;
+  // คนทั่วไปไม่เห็นบิลทดสอบ (ต่อท้ายเงื่อนไขแรก แบบเดียวกันทุกแบบรายการ)
+  let where = `b.status <> 'void'${hideTest(actor, 'b.is_test')}`;
   const range = rangeOf(query);
   if (range) {
     where += ' AND b.doc_date BETWEEN ? AND ?'; params.push(...range);
@@ -466,8 +574,19 @@ export async function listBills(db, { query = {}, actor = null }) {
     where += ' AND b.period = ?'; params.push(query.period);
   }
   if (query.supplier_key) { where += ' AND b.supplier_key = ?'; params.push(parseKey(query.supplier_key).key); }
-  const [rows] = await db.query(`${selectBills(actor)} WHERE ${where} ORDER BY b.doc_date DESC, b.id DESC LIMIT ${range ? 2000 : 500}`, params);
+  const [rows] = await db.query(`${SELECT_BILL} WHERE ${where} ORDER BY b.doc_date DESC, b.id DESC LIMIT ${range ? 2000 : 500}`, params);
   return { items: rows.map(row => view(row, [], actor)) };
+}
+
+// ประวัติของบิล ใหม่สุดก่อน: เห็นได้เท่าที่เห็นบิล (บิลทดสอบ = Claude เท่านั้น) รวมบิลที่ลบแล้ว
+export const HISTORY_LIMIT = 200;
+export async function billHistory(db, { id, actor = null }) {
+  const billId = positiveId(id);
+  await loadRow(db, billId, actor);
+  const [rows] = await db.query(`SELECT e.id, e.created_at, e.actor_name, e.actor_kind, e.action, e.changes_json FROM receiving_payable_bill_events e
+    JOIN receiving_payable_bills b ON b.id = e.bill_id WHERE e.bill_id = ?${hideTest(actor, 'b.is_test')} ORDER BY e.id DESC LIMIT ${HISTORY_LIMIT}`, [billId]);
+  return { items: rows.map(row => ({ id: Number(row.id), created_at: row.created_at, actor_name: row.actor_name || null, actor_kind: row.actor_kind,
+    action: row.action, changes: json(row.changes_json, null) })) };
 }
 
 // ร้านสำหรับเลือก: ไม่พิมพ์ = ร้านที่วางบิลล่าสุด + รายชื่อร้านทั้งหมด (เปิดมาก็เลือกได้เลย); พิมพ์ = ค้นทะเบียนซัพ + กลุ่มสินค้าเดิม
@@ -532,6 +651,7 @@ export async function createLineBill(db, { sender, messageId, image, now = new D
   // เข้าคิวหลังมีรูปแล้วเท่านั้น (ตัวอ่านจะไม่เจอบิลที่ยังไม่มีหน้า)
   await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'queued', read_keep_date = ?, read_auto_save = ?, ocr_claim = NULL, ocr_claimed_at = NULL,
       ocr_queued_at = NOW(), ocr_attempts = 0, ocr_error = NULL WHERE id = ?`, [0, 1, billId]);
+  await recordEvent(db, billId, { kind: 'line', name: by }, 'create', { source: 'line', queued: true });
   return { id: billId, duplicate: false };
 }
 // account link: หน้า /payables/line-link (PIN บัญชี → LINE Login เดียวกับ HRMS) สร้าง nonce → LINE ส่ง accountLink กลับมาที่ webhook พร้อม nonce

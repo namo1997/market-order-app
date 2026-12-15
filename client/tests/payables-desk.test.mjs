@@ -306,3 +306,90 @@ test('payables desk Claude test mode: badge and test-bill tag only when the serv
   const css = await read('../src/pages/payables/payables-desk.css');
   assert.match(css, /\.solao \.pbd-agent \{/); assert.match(css, /\.solao \.pbd-test \{/);
 });
+
+// เจ้าของ 15 ธ.ค. 2569: บิลที่ลบดูและกู้คืนได้ + ประวัติของแต่ละบิล
+test('payables desk deleted bills: when/who labels (old deletions have neither), restore messages say what each bill came back as', async () => {
+  const { DELETED_LIMIT, deletedBy, deletedWhen, restoreNote, restoreReport } = await import('../src/pages/payables/payables-desk-logic.js');
+  assert.equal(DELETED_LIMIT, 500, 'same cap as the server');
+  assert.equal(deletedWhen({ voided_at: '2026-12-15T07:05:00.000Z' }, '2026-12-15'), 'วันนี้ 14:05', 'Bangkok time');
+  assert.equal(deletedWhen({ voided_at: null }, '2026-12-15'), 'ไม่มีบันทึกเวลา', 'deleted before this was recorded');
+  assert.equal(deletedBy({ voided_by_name: 'บัญชี (PIN)' }), 'บัญชี (PIN)');
+  assert.equal(deletedBy({}), 'ไม่ทราบ');
+  assert.equal(restoreNote({ id: 3, supplier_name: 'ผัก', status: 'saved' }), 'กู้คืนแล้ว · ผัก กลับเป็นบันทึกแล้ว');
+  assert.equal(restoreNote({ id: 3, status: 'draft' }), 'กู้คืนแล้ว · บิล #3 กลับเป็นร่าง');
+  assert.equal(restoreReport({ saved: 2, draft: 1 }), 'กู้คืนแล้ว 3 ใบ (บันทึกแล้ว 2 · ร่าง 1)');
+  assert.equal(restoreReport({ draft: 1, failed: 2, left: 3 }), 'กู้คืนแล้ว 1 ใบ (ร่าง 1) · ไม่สำเร็จ 2 ใบ · ยังไม่ได้ทำ 3 ใบ (ต้องใส่ PIN ใหม่)');
+  assert.equal(restoreReport({ failed: 1 }), 'กู้คืนแล้ว 0 ใบ · ไม่สำเร็จ 1 ใบ', 'honest when nothing came back');
+  // หน้า "ที่ลบ" ไม่ถูกจำเป็นมุมมอง: เปิดใหม่กลับไปมุมมองก่อนหน้า
+  const base = { preset: 'round', range: { from: '2026-12-01', to: '2026-12-15' }, filters: EMPTY_FILTERS, sort: { key: 'doc_date', dir: 'desc' } };
+  assert.equal(viewToStore({ ...base, view: 'deleted' }), null);
+  assert.equal(readView(JSON.stringify({ view: 'deleted' }), '2026-12-15').view, 'bills');
+  assert.equal(readView(viewToStore({ ...base, view: 'shops' }), '2026-12-15').view, 'shops');
+});
+
+test('payables desk history: one short Thai line per event in Bangkok time; unknown actions and fields still read sensibly', async () => {
+  const { historyLine } = await import('../src/pages/payables/payables-desk-logic.js');
+  const today = '2026-12-15';
+  const line = (action, changes, extra = {}) => historyLine({ id: 1, created_at: '2026-12-15T07:05:00.000Z', actor_kind: 'pin', actor_name: 'บัญชี (PIN)', action, changes, ...extra }, today);
+  assert.deepEqual(line('void', { status: 'saved' }), { when: 'วันนี้ 14:05', full: '15 ธ.ค. 2569 14:05 น.', who: 'บัญชี (PIN)', what: 'ลบบิล' });
+  assert.equal(line('update', { total: [1200, 1250] }).what, 'แก้ยอดรวม 1,200.00 → 1,250.00');
+  assert.equal(line('update', { doc_date: ['2026-12-09', '2026-12-10'], doc_ref: [null, 'R-9'] }).what, 'แก้วันที่บนบิล 9 ธ.ค. 2569 → 10 ธ.ค. 2569 · แก้เลขที่บิล — → R-9');
+  assert.equal(line('update', { status: ['draft', 'saved'], shop: ['ก', 'ข'] }).what, 'บันทึกบิล · แก้ร้าน ก → ข');
+  assert.equal(line('update', { status: ['saved', 'draft'] }).what, 'ย้ายกลับเป็นร่าง');
+  assert.equal(line('update', { note: [null, 'x'.repeat(80)] }).what, `แก้หมายเหตุ — → ${'x'.repeat(39)}…`, 'long notes are shortened');
+  assert.equal(line('update', { colour: ['red', 'blue'] }).what, 'แก้colour red → blue', 'an unknown field still shows');
+  assert.equal(line('update', null).what, 'แก้บิล');
+  assert.equal(line('create', { source: 'app', shop: 'พิสมัย', doc_date: '2026-12-10' }).what, 'สร้างบิล · พิสมัย · 10 ธ.ค. 2569');
+  assert.equal(line('create', { source: 'line' }, { actor_kind: 'line', actor_name: 'LINE · แอน' }).who, 'LINE · แอน');
+  assert.equal(line('page', { page_no: 2 }).what, 'แนบรูปหน้า 2');
+  assert.equal(line('read_request', { auto_save: true }).what, 'ขอให้ AI อ่าน (ครบแล้วบันทึกเอง)');
+  const ai = line('ai_result', { set: { total: 1200, doc_ref: 'R-9' }, auto_saved: true }, { actor_kind: 'ai', actor_name: 'AI' });
+  assert.equal(ai.who, 'AI'); assert.equal(ai.what, 'AI อ่านเสร็จ บันทึกอัตโนมัติ · ยอด 1,200.00 · เลขที่ R-9');
+  assert.equal(line('ai_result', { set: {}, auto_saved: false }).what, 'AI อ่านเสร็จ · อ่านยอดไม่ได้');
+  assert.equal(line('ai_result', { lines_only: true }).what, 'AI อ่านเสร็จ (บิลบันทึกไปแล้ว เก็บแค่รายการ)');
+  assert.equal(line('read_failed', { gave_up: false }).what, 'AI อ่านไม่สำเร็จ จะลองใหม่');
+  assert.equal(line('read_failed', { gave_up: true }).what, 'AI อ่านไม่ได้ ต้องกรอกเอง');
+  assert.equal(line('restore', { status: 'saved' }).what, 'กู้คืน กลับเป็นบันทึกแล้ว');
+  assert.equal(line('restore', { status: 'draft', wanted: 'saved', read: 'queued' }).what, 'กู้คืน กลับเป็นร่าง (ข้อมูลไม่ครบ บันทึกไม่ได้) · เข้าคิว AI อ่านใหม่');
+  assert.equal(line('restore', { status: 'draft', read: 'none' }).what, 'กู้คืน กลับเป็นร่าง · กด "ให้ AI อ่านใหม่" ได้');
+  assert.equal(line('merge', null).what, 'ทำรายการ (merge)', 'an unknown action still shows');
+  const odd = historyLine({ id: 9, created_at: null, actor_kind: 'robot', actor_name: '', action: undefined, changes: 'x' }, today);
+  assert.deepEqual(odd, { when: '—', full: '', who: 'ไม่ทราบ', what: 'ทำรายการ' });
+  assert.equal(historyLine({ actor_kind: 'pin', action: 'void' }, today).who, 'บัญชี (PIN)');
+  assert.equal(historyLine({ actor_kind: 'system', action: 'void' }, today).who, 'ระบบ');
+});
+
+test('payables desk deleted view and history wiring: own API calls, filters hidden, one restore at a time, 401/403 go through fail, nothing extra prints', async () => {
+  const page = await read('../src/pages/payables/PayablesDesk.jsx');
+  const api = await read('../src/api/payables.js');
+  assert.match(api, /deleted: \(\) => data\(apiClient\.get\(`\$\{base\}\/bills`, config\(\{ params: \{ deleted: 1 \} \}\)\)\)/);
+  assert.match(api, /restore: id => data\(apiClient\.post\(`\$\{bill\(id\)\}\/restore`, \{\}, config\(\)\)\)/);
+  assert.match(api, /history: id => data\(apiClient\.get\(`\$\{bill\(id\)\}\/history`, config\(\)\)\)/);
+  assert.match(page, /aria-pressed=\{view === 'deleted'\} onClick=\{\(\) => setView\('deleted'\)\}>ที่ลบ<\/button>/);
+  assert.match(page, /\{view !== 'deleted' && <section className="pbd-filters"/, 'date range and filters do not apply to deleted bills: hidden');
+  assert.match(page, /\{view !== 'deleted' && <section className="pbd-stats"/);
+  assert.match(page, /disabled=\{!filtered\.length \|\| view === 'deleted'\} onClick=\{exportCsv\}/);
+  assert.match(page, /view === 'deleted' \? <DeletedView today=\{today\} onFail=\{fail\} onDone=\{setDone\} onRestored=\{load\} \/>/, 'after a restore the normal list reloads');
+  assert.match(page, /for \(const \[index, row\] of targets\.entries\(\)\) \{\n\s+let bill;\n\s+try \{\n\s+bill = await payablesAPI\.restore\(row\.id\);/, 'one request at a time');
+  assert.match(page, /if \(needsPin\(failure\)\) \{ tally\.left = targets\.length - index; .*onFail\(failure\); break; \}/);
+  assert.match(page, /setError\(`กู้คืนไม่สำเร็จ \$\{failed\.length\} ใบ: \$\{failed\.join\(' · '\)\}`\)/);
+  assert.match(page, /onDone\(targets\.length === 1 && last \? restoreNote\(last\) : restoreReport\(/, 'the toast says what each bill came back as');
+  assert.match(page, /setRows\(current => current && current\.filter\(item => item\.id !== row\.id\)\);/);
+  assert.match(page, />กู้คืนที่เลือก<\/button>/);
+  assert.match(page, /setDone\('ลบบิลแล้ว · กู้คืนได้ที่ "ที่ลบ"'\)/, 'after a delete, say where to get it back');
+  assert.match(page, /action === 'remove' && ok \? ' · กู้คืนได้ที่ "ที่ลบ"' : ''/);
+  assert.match(page, /<details className="pbd-history" onToggle=\{toggleHistory\}>/);
+  assert.match(page, /if \(open\) loadHistory\(\);/, 'history loads when opened');
+  assert.match(page, /historyLine\(event, today\)/);
+  assert.match(page, /if \(needsPin\(failure\)\) onFail\(failure\); else setHistoryError\(message\(failure\)\);/, 'PIN expiry goes through fail; other errors show in the section');
+  // ของเดิมยังอยู่
+  assert.match(page, /confirmDelete \? 'กดอีกครั้งเพื่อลบ' : 'ลบบิล'/);
+  assert.match(page, /if \(view !== 'bills' \|\| !filtered\.length/, 'arrow keys still only move through bills');
+  const css = await read('../src/pages/payables/payables-desk.css');
+  assert.match(css, /@media print \{[\s\S]*\.solao \.pbd-noprint, \.solao \.pbd-history \{ display: none !important; \}/);
+  assert.match(css, /\.solao \.pbd-deleted \.pbd-table tbody tr \{ cursor: default; \}/);
+  for (const [name, text] of [['PayablesDesk.jsx', page], ['payables-desk-logic.js', await read('../src/pages/payables/payables-desk-logic.js')]]) {
+    assert.doesNotMatch(text, /\uFEFF/u, `${name}: no literal BOM`);
+    assert.doesNotMatch(text, /[\u00A0\u2000-\u200B\u2028\u2029\u202F\u205F\u3000]/u, `${name}: no irregular whitespace`);
+  }
+});

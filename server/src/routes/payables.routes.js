@@ -64,7 +64,7 @@ const agentKid = token => crypto.createHash('sha256').update(`payables-agent:${t
 const routeNotFound = res => res.status(404).json({ success: false, message: 'Route not found' }); // เหมือน notFoundHandler ของทั้งระบบ
 const agentPath = req => `${req.baseUrl || ''}${req.path || ''}`.slice(0, 200);
 // ชื่อ query ที่บันทึกได้; ค่าเก็บเฉพาะที่เป็นวันที่/เดือน/รหัสสั้นๆ (คำค้น q เก็บแค่ชื่อ) ชื่ออื่นนับเป็นจำนวน
-const LOG_QUERY_KEYS = ['period', 'date', 'from', 'to', 'recent', 'supplier_key', 'limit', 'q'];
+const LOG_QUERY_KEYS = ['period', 'date', 'from', 'to', 'recent', 'deleted', 'supplier_key', 'limit', 'q'];
 export const querySummary = query => {
   const keys = Object.keys(query || {});
   const parts = keys.filter(key => LOG_QUERY_KEYS.includes(key))
@@ -85,11 +85,11 @@ export function agentSession(req, res) {
   const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   const result = pinAttempt(`agent:${clientKey(req)}`, Boolean(given) && samePin(given, expected), Date.now(), 'agent:*');
   const entry = { method: req.method, path: agentPath(req), query_summary: querySummary(req.query) };
+  // ถูกล็อก = ไม่เขียนบันทึก: ทางนี้ไม่ต้องล็อกอิน ถ้าเขียนทุกครั้ง ใครก็ยิงให้ตารางบันทึกโตไม่สิ้นสุดได้ (ผิด = เขียน แต่ตัวล็อกจำกัดจำนวนไว้แล้ว)
+  if (result === 'locked') return res.status(429).json({ success: false, code: 'RATE_LIMITED', message: 'ลองผิดหลายครั้ง รอ 10 นาที' });
   if (result !== 'ok') {
-    const locked = result === 'locked';
-    logAgent({ ...entry, sid: null, status_code: locked ? 429 : 401, action: locked ? 'session.locked' : 'session.failed' }); // ไม่เก็บ token ที่ส่งมา
-    return locked ? res.status(429).json({ success: false, code: 'RATE_LIMITED', message: 'ลองผิดหลายครั้ง รอ 10 นาที' })
-      : res.status(401).json({ success: false, code: 'UNAUTHORIZED', message: 'token ไม่ถูกต้อง' });
+    logAgent({ ...entry, sid: null, status_code: 401, action: 'session.failed' }); // ไม่เก็บ token ที่ส่งมา
+    return res.status(401).json({ success: false, code: 'UNAUTHORIZED', message: 'token ไม่ถูกต้อง' });
   }
   const sid = crypto.randomUUID();
   const token = signScopedToken({ scope: 'payables', sid, agent: true, kid: agentKid(expected) }, AGENT_TTL);
@@ -232,6 +232,9 @@ router.post('/bills/:id/pages', express.json({ limit: '6mb' }), endpoint(req => 
 router.post('/bills/:id/read', express.json({ limit: '1kb' }), endpoint(req => model.readBill(pool, { ...ctx(req), options: req.body || {} })));
 router.put('/bills/:id', express.json({ limit: '8kb' }), endpoint(req => model.updateBill(pool, { ...ctx(req), body: req.body })));
 router.delete('/bills/:id', endpoint(req => model.voidBill(pool, ctx(req))));
+// กู้คืนบิลที่ลบ + ประวัติบิล (15 ธ.ค. 2569) — ด่านของ Claude ใช้กติกาเดิม: กู้คืนได้เฉพาะบิลทดสอบ
+router.post('/bills/:id/restore', endpoint(req => model.restoreBill(pool, ctx(req))));
+router.get('/bills/:id/history', endpoint(req => model.billHistory(pool, ctx(req))));
 router.get('/bills/:id/pages/:page', async (req, res, next) => {
   try {
     await model.ensurePayablesTables(pool);

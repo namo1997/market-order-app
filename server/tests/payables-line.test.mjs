@@ -68,6 +68,7 @@ function fakeDb() {
       const id = nextId++; bills.set(id, { id, supplier_key, supplier_name, period, status: 'draft', doc_date, total: null, ocr_status: 'none', created_by_name, source: 'line', line_message_id, lines_json: null, warnings_json: null });
       return [{ insertId: id }];
     }
+    if (s.startsWith('INSERT INTO receiving_payable_bill_events')) return [{ insertId: 1 }];
     if (s.startsWith('INSERT INTO receiving_payable_bill_images')) { images.push({ id: images.length + 1, bill_id: params[0], page_no: params[1], mime_type: params[2], size_bytes: params[3], image_data: params[5] }); return [{}]; }
     if (s.startsWith("UPDATE receiving_payable_bills SET ocr_status = 'queued', read_keep_date")) { Object.assign(bills.get(params[2]), { ocr_status: 'queued', read_keep_date: params[0], read_auto_save: params[1], ocr_claim: null, ocr_attempts: 0 }); return [{}]; }
     if (s.startsWith("UPDATE receiving_payable_bills SET ocr_status = 'reading', ocr_claim = ?")) {

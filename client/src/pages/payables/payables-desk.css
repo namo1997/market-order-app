@@ -133,6 +133,18 @@
 .solao .pbd-leave { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3); border: 1px solid var(--sg-review); border-radius: var(--sg-radius-sm); background: var(--sg-review-bg); color: var(--sg-text); }
 .solao .pbd-range-error { padding: var(--sg-space-5); border: 1px solid var(--sg-error); border-radius: var(--sg-radius-md); background: var(--sg-error-bg); color: var(--sg-error); font-weight: 600; }
 .solao .pbd-print-head { display: none; }
+/* หน้า "ที่ลบ" (15 ธ.ค. 69): แถวไม่เปิดแผงแก้ · ปุ่มกู้คืนต่อแถว */
+.solao .pbd-deleted { display: grid; gap: var(--sg-space-2); }
+.solao .pbd-deleted-bar { justify-content: space-between; }
+.solao .pbd-deleted .pbd-table tbody tr { cursor: default; }
+.solao .pbd-deleted .pbd-btn { min-height: 32px; }
+/* ประวัติบิลในแผงขวา: เหตุการณ์ละบรรทัด เวลา · ใคร · ทำอะไร */
+.solao .pbd-history summary { cursor: pointer; font-weight: 600; }
+.solao .pbd-history-list { display: grid; gap: 6px; margin: var(--sg-space-2) 0 0; padding: 0; list-style: none; font-size: 13px; }
+.solao .pbd-history-list li { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 8px; align-items: baseline; padding-bottom: 6px; border-bottom: 1px solid var(--sg-line); }
+.solao .pbd-history-list time { color: var(--sg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.solao .pbd-history-who { font-weight: 600; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.solao .pbd-history-pin { margin: var(--sg-space-2) 0 0; font-size: 12px; }
 
 @media (max-width: 1100px) {
   .solao.pbd[data-panel] .pbd-work { grid-template-columns: minmax(0, 1fr); }
@@ -145,6 +157,7 @@
   .solao.pbd { padding: 0; background: #fff; color: #000; }
   .solao .pbd-top .pbd-row, .solao .pbd-filters, .solao .pbd-listbar, .solao .pbd-panel, .solao .pbd-keys, .solao .pbd-check, .solao .sg-toast { display: none !important; }
   .solao .pbd-bulkedit, .solao .pbd-col-sent { display: none !important; }
+  .solao .pbd-noprint, .solao .pbd-history { display: none !important; }
   .solao .pbd-warn { border: 1px solid currentColor; }
   .solao .pbd-top { position: static; }
   .solao .pbd-print-head { display: block; margin: 4px 0 8px; font-size: 13px; }

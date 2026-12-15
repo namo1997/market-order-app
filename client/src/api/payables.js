@@ -33,6 +33,10 @@ export const payablesAPI = {
   read: (id, options = {}) => data(apiClient.post(`${bill(id)}/read`, options, config({ timeout: 150000 }))),
   update: (id, body) => data(apiClient.put(bill(id), body, config())),
   remove: id => data(apiClient.delete(bill(id), config())),
+  // บิลที่ลบ (ลบล่าสุดก่อน) / กู้คืน / ประวัติบิล (15 ธ.ค. 69)
+  deleted: () => data(apiClient.get(`${base}/bills`, config({ params: { deleted: 1 } }))),
+  restore: id => data(apiClient.post(`${bill(id)}/restore`, {}, config())),
+  history: id => data(apiClient.get(`${bill(id)}/history`, config())),
   // ใครเข้าอยู่ ({ name, agent }) — agent = session ทดสอบของ Claude (15 ธ.ค. 69) ไม่มีทางเข้าจากหน้าเว็บ
   whoami: () => data(apiClient.get(`${base}/whoami`, config())),
   page: async (id, pageNo) => (await apiClient.get(`${bill(id)}/pages/${encodeURIComponent(pageNo)}`, config({ responseType: 'blob' }))).data,
