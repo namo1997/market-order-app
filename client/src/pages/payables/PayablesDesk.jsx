@@ -4,7 +4,7 @@ import { payablesAPI, payablesSession } from '../../api/payables';
 import { compressImage } from '../receiving/image-utils';
 import { Icon, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, bangkokToday, billState, canSave, formBody, formOf, hasNote, message, needsPin, NOTE_MAX, NOTE_SHORTCUTS,
-  PENDING_SHOP_KEY, pickable, thaiDay, toggleNote, validDay } from './payables-logic';
+  PENDING_SHOP_KEY, pickable, thaiDay, toggleNote } from './payables-logic';
 import { LIST_LIMIT, RANGE_PRESETS, SOURCE_FILTERS, STATUS_FILTERS, baht, bulkSavable, csvName, deskStatus, deskTotals, draftOk, filterRows, filterSummary, presetRange, rangeError,
   rangeLabel, shopOptions, shopSummary, sortRows, toCsv, uploadNote } from './payables-desk-logic';
 import '../receiving/receiving.css';
@@ -93,7 +93,7 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
   const load = useCallback(async () => {
     try { const next = await payablesAPI.get(id); setBill(next); setForm(formOf(next)); setError(''); } catch (failure) { if (needsPin(failure)) onFail(failure); else setError(message(failure)); }
   }, [id, onFail]);
-  useEffect(() => { setBill(null); setConfirmDelete(false); load(); }, [load]);
+  useEffect(() => { load(); }, [load]); // แผงนี้สร้างใหม่ทุกครั้งที่เปลี่ยนบิล (key = id) จึงไม่ต้องล้างค่าเอง
   const dirty = Boolean(bill) && JSON.stringify(form) !== JSON.stringify(formOf(bill));
   // ที่แก้ค้างยังไม่บันทึก: หน้าแม่ใช้กันไม่ให้เปลี่ยนบิล/ปิดแผง/ปิดแท็บแล้วที่พิมพ์หายเงียบ
   useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
@@ -261,7 +261,7 @@ export function PayablesDesk() {
   const [leave, setLeave] = useState(null);
   const onDirty = useCallback(value => { dirtyRef.current = value; if (!value) setLeave(null); }, []);
   const activeRef = useRef(null);
-  activeRef.current = activeId;
+  useEffect(() => { activeRef.current = activeId; }, [activeId]);
   const openBill = useCallback(id => {
     if (activeRef.current === id) return;
     if (activeRef.current && dirtyRef.current) { setLeave({ to: id }); return; }
@@ -356,7 +356,7 @@ export function PayablesDesk() {
   // คีย์ลัด: ↑/↓ เลื่อนบิลที่เปิด, Esc ปิดแผง, / ไปช่องค้นหา (ไม่ทำงานตอนพิมพ์ในช่อง)
   const searchRef = useRef(null);
   const keys = useRef(null);
-  keys.current = event => {
+  useEffect(() => { keys.current = event => {
     const typing = event.target.closest?.('input, textarea, select, dialog');
     if (event.key === 'Escape' && activeId && !event.target.closest?.('dialog')) { openBill(null); return; }
     if (typing) return;
@@ -368,7 +368,7 @@ export function PayablesDesk() {
     const next = filtered[Math.max(0, Math.min(filtered.length - 1, index < 0 ? 0 : index + step))];
     openBill(next.id);
     document.getElementById(`pbd-row-${next.id}`)?.scrollIntoView({ block: 'nearest' });
-  };
+  }; });
   useEffect(() => {
     const handler = event => keys.current(event);
     window.addEventListener('keydown', handler);

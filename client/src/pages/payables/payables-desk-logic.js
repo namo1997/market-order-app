@@ -123,7 +123,7 @@ export function toCsv(rows = []) {
   const head = ['วันที่บนบิล', 'ร้าน', 'เลขที่บิล', 'ยอดรวม', 'สถานะ', 'ช่องทาง', 'หมายเหตุ', 'รหัสบิล'];
   const body = rows.map(row => [row.doc_date || '', row.supplier_name, row.doc_ref || '', row.total == null ? '' : Number(row.total).toFixed(2),
     STATUS_TEXT[deskStatus(row)], sourceOf(row) === 'line' ? 'LINE' : 'แอป', row.note || '', row.id]);
-  return `﻿${[head, ...body].map(line => line.map(cell).join(',')).join('\r\n')}\r\n`;
+  return `\uFEFF${[head, ...body].map(line => line.map(cell).join(',')).join('\r\n')}\r\n`;
 }
 export const csvName = (from, to) => `วางบิลเจ้าหนี้_${from}_${to}.csv`;
 

@@ -50,7 +50,7 @@ test('payables desk: filter, search, sort, totals and per-shop summary', () => {
 test('payables desk: bulk save only takes bills that are complete; CSV opens in Excel with Thai', () => {
   assert.deepEqual(rows.filter(bulkSavable).map(row => row.id), [3], 'saved, reading, no-shop (LINE) and deleted bills are skipped');
   const csv = toCsv(filterRows(rows));
-  assert.ok(csv.startsWith('﻿วันที่บนบิล,ร้าน,เลขที่บิล,ยอดรวม,สถานะ,ช่องทาง,หมายเหตุ,รหัสบิล\r\n'));
+  assert.ok(csv.startsWith('\uFEFFวันที่บนบิล,ร้าน,เลขที่บิล,ยอดรวม,สถานะ,ช่องทาง,หมายเหตุ,รหัสบิล\r\n'));
   assert.match(csv, /2026-12-03,ผัก,V-9,1500\.50,ต้องตรวจ,LINE,ยอดไม่ตรงบิล,3\r\n/);
   assert.match(toCsv([{ ...rows[0], note: 'ขาด "2" ลัง, ทอน' }]), /"ขาด ""2"" ลัง, ทอน"/, 'quotes and commas are escaped');
   assert.equal(csvName('2026-12-01', '2026-12-15'), 'วางบิลเจ้าหนี้_2026-12-01_2026-12-15.csv');
