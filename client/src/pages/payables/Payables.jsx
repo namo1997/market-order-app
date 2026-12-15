@@ -137,7 +137,8 @@ function ShopSheet({ date, many, today, minDate, onDate, source, onSource, onPic
   }, [q]);
   // ไม่พิมพ์: ร้านที่วางล่าสุดก่อน แล้วตามด้วยร้านทั้งหมด
   const rows = result && (q.trim() ? result.items : [...(result.recent || []), ...(result.items || [])]);
-  return <ReceivingDialog title={many ? 'ถ่ายหลายบิล' : 'เลือกร้าน'} onClose={onClose}>
+  // ชีตสูงคงที่ (pb-shops): พิมพ์ค้นแล้วจำนวนร้านเปลี่ยน ชีตต้องไม่ยืดหด (เจ้าของ 15 ธ.ค. 69 "จังหวะพิมพ์ชื่อซัพ มันเด้งขึ้นลง")
+  return <ReceivingDialog title={many ? 'ถ่ายหลายบิล' : 'เลือกร้าน'} className="pb-shops" onClose={onClose}>
     <div className="rc-stack">
       {/* หลายบิล (เจ้าของ 15 ธ.ค. 69 "ต้องเริ่มจากการเลือกวันที่ก่อน"): 1 วันที่ → 2 ร้าน → กล้องเปิด */}
       {many && <div className="pb-field"><span className="pb-step-label"><b>1</b>วันที่บนบิล</span>

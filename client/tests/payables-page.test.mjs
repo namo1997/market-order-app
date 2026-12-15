@@ -185,6 +185,9 @@ test('payables history cards: home lists the latest bills, batch shows the same 
   assert.doesNotMatch(page, /payablesAPI\.bills\(\{ date \}\)/, 'a back-dated bill must not vanish from home');
   assert.match(page, /<h2 className="pb-recent-title">ล่าสุด<\/h2>/);
   assert.equal((page.match(/<BillCard /g) || []).length, 2, 'home and batch share one card');
+  // เจ้าของ 15 ธ.ค. 69: "จังหวะพิมพ์ชื่อซัพ มันเด้งขึ้นลง" → ชีตเลือกร้านสูงคงที่
+  assert.match(page, /className="pb-shops" onClose=\{onClose\}>/);
+  assert.match(await read('../src/pages/payables/payables.css'), /\.solao \.pb-shops \{ height: 90vh; height: 90dvh; \}\n\.solao \.pb-shops \.sg-sheet-body \{ flex: 1 1 auto; \}\n\.solao \.pb-shops \.rc-search-results \{ max-height: none; overflow: visible; \}/, 'the shop sheet keeps one height while the list changes');
   // เจ้าของ 15 ธ.ค. 69: "การ์ดสามารถกดเลื่อนซ้ายขึ้นแท็บลบ"
   assert.match(page, /<div className="pb-swipe" data-open=\{shown \|\| undefined\} data-dragging=\{drag != null \|\| undefined\} onTouchStart=\{start\} onTouchMove=\{move\} onTouchEnd=\{end\} onTouchCancel=\{end\}>/, 'cards swipe');
   assert.match(page, /className="pb-swipe-delete" tabIndex=\{shown \? 0 : -1\} aria-hidden=\{!shown\}/, 'the delete tab is reachable only once swiped open');

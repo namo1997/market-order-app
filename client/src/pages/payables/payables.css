@@ -32,6 +32,10 @@
 .solao .pb-day:focus-visible, .solao .pb-chip:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
 
 /* ชีตเลือกร้าน */
+/* ชีตเลือกร้าน: สูงคงที่ ช่องค้นอยู่กับที่ตอนพิมพ์ (เดิมชีตยืดหดตามจำนวนร้านที่ค้นเจอ เลยเด้งขึ้นลง) · รายการร้านเลื่อนในตัวชีต ไม่ซ้อนกรอบเลื่อน */
+.solao .pb-shops { height: 90vh; height: 90dvh; }
+.solao .pb-shops .sg-sheet-body { flex: 1 1 auto; }
+.solao .pb-shops .rc-search-results { max-height: none; overflow: visible; }
 .solao .pb-sheet-date { display: flex; align-items: center; gap: var(--sg-space-2); color: var(--sg-muted); }
 
 /* หน้าตรวจบิล */
