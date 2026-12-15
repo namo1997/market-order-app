@@ -37,8 +37,8 @@ function DayStepper({ value, today, minDate, onChange, label }) {
   const pick = next => { if (pickable(next, today) && next !== value) onChange(next); };
   return <div className="pb-stepper" role="group" aria-label={label}>
     <button type="button" className="pb-step sg-press" aria-label="วันก่อนหน้า" disabled={Boolean(value) && value <= minDate} onClick={() => pick(stepDay(value, -1, today))}><Icon name="back" /></button>
-    <span className="pb-date-pick"><Icon name="calendar" />
-      <span className="pb-date-text"><strong>{thaiDay(value)}</strong><small>{dayTag(value, today)}</small></span>
+    <span className="pb-date-pick" data-empty={!value || undefined}><Icon name="calendar" />
+      <span className="pb-date-text"><strong>{value ? thaiDay(value) : 'ยังไม่ได้เลือกวันที่'}</strong><small>{dayTag(value, today)}</small></span>
       <input type="date" aria-label={`${label} ตอนนี้ ${thaiDay(value)} แตะเพื่อเปิดปฏิทิน`} min={minDate} max={today} value={value || ''} onChange={event => pick(event.target.value)} />
     </span>
     <button type="button" className="pb-step pb-next sg-press" aria-label="วันถัดไป" disabled={!value || value >= today} onClick={() => pick(stepDay(value, 1, today))}><Icon name="back" /></button>
@@ -96,15 +96,20 @@ function ShopSheet({ date, many, today, minDate, onDate, source, onSource, onPic
     <div className="rc-stack">
       {/* หลายบิล (เจ้าของ 15 ธ.ค. 69 "ต้องเริ่มจากการเลือกวันที่ก่อน"): 1 วันที่ → 2 ร้าน → กล้องเปิด */}
       {many && <div className="pb-field"><span className="pb-step-label"><b>1</b>วันที่บนบิล</span>
-        <DayStepper label="วันที่บนบิล" value={date} today={today} minDate={minDate} onChange={onDate} /></div>}
-      <label>{many ? <span className="pb-step-label"><b>2</b>เลือกร้าน · แตะแล้ว{source === 'album' ? 'เลือกรูป' : 'กล้องเปิด'}ทันที</span> : 'ร้าน'}<input type="search" maxLength={100} value={q} autoFocus={!many} placeholder="ค้นหาชื่อร้านหรือรหัสซัพ" onChange={event => setQ(event.target.value)} /></label>
+        <DayStepper label="วันที่บนบิล" value={date} today={today} minDate={minDate} onChange={onDate} />
+        {/* บิลแรกต้องเลือกวันที่เองเสมอ ระบบไม่ตั้งเป็นวันนี้ให้ (เจ้าของ 15 ธ.ค. 69 กันถ่ายบิลย้อนหลังแล้วลืมเปลี่ยนวัน) */}
+        {!date && <div className="pb-chips" role="group" aria-label="เลือกวันที่เร็ว">
+          <button type="button" className="pb-chip" onClick={() => onDate(today)}>วันนี้</button>
+          <button type="button" className="pb-chip" onClick={() => onDate(addDays(today, -1))}>เมื่อวาน</button>
+        </div>}</div>}
+      <label>{many ? <span className="pb-step-label"><b>2</b>{date ? `เลือกร้าน · แตะแล้ว${source === 'album' ? 'เลือกรูป' : 'กล้องเปิด'}ทันที` : 'เลือกร้าน · เลือกวันที่ข้อ 1 ก่อน'}</span> : 'ร้าน'}<input type="search" maxLength={100} value={q} autoFocus={!many} placeholder="ค้นหาชื่อร้านหรือรหัสซัพ" onChange={event => setQ(event.target.value)} /></label>
       {/* แตะร้าน = เปิดกล้องทันที หรือเปิดรูปในเครื่อง (รูปบิลที่มีคนส่งมาให้) ตามที่เลือกตรงนี้ */}
       {onSource && <Segmented label="รูปบิลมาจาก" value={source} onChange={onSource}
         options={[{ value: 'camera', label: 'ถ่ายรูป', icon: 'camera' }, { value: 'album', label: 'รูปในเครื่อง', icon: 'receipt' }]} />}
       {!many && date && <p className="pb-sheet-date"><Icon name="calendar" />{thaiDay(date)}{onSource && ` · แตะร้านแล้ว${source === 'album' ? 'เลือกรูป' : 'กล้องเปิด'}ทันที`}</p>}
       {error && <Toast status="error">{error}</Toast>}
       {rows && <div className="rc-search-results" aria-label="ร้าน">
-        {rows.map(row => <button key={row.supplier_key} type="button" className="rc-option-card" onClick={() => onPick(row)}>
+        {rows.map(row => <button key={row.supplier_key} type="button" className="rc-option-card" disabled={many && !date} onClick={() => onPick(row)}>
           <span>{row.name}</span>{(row.code || row.inactive) && <small>{[row.code, row.inactive && 'ปิดใช้ในระบบสั่งของ'].filter(Boolean).join(' · ')}</small>}
         </button>)}
         {!rows.length && <p className="rc-muted">{q.trim() ? 'ไม่พบร้าน' : 'ยังไม่มีร้านในทะเบียน'}</p>}
@@ -227,6 +232,7 @@ export function Payables() {
   const [batch, setBatch] = useState(null);
   const [round, setRound] = useState(null); // หน้ารอบจ่ายที่เปิดอยู่ (null = ไม่ได้เปิด)
   const [zoom, setZoom] = useState(null); // รูปบิลที่เปิดดูเต็มจอ { url, page }
+  const [batchDate, setBatchDate] = useState(''); // หลายบิล: วันที่ของบิลแรก — ว่างไว้ให้คนเลือกเอง ไม่ตั้งเป็นวันนี้
   const [askDay, setAskDay] = useState(false); // หลายบิล: หน้าต่างถามวันที่ก่อนถ่ายใบต่อไป
   // รูปบิลมาจากกล้อง หรือรูปในเครื่อง (15 ธ.ค. 69) — เลือกในชีตเลือกร้าน ใช้ต่อกับใบถัดไป/เพิ่มหน้าจนกว่าจะเปลี่ยน
   const [source, setSource] = useState('camera');
@@ -400,11 +406,12 @@ export function Payables() {
   };
   // เลือกวันที่ในชีตแล้วแตะร้าน = กล้องเปิดทันที; ถ่ายแล้วส่งเลยด้วยวันที่ที่เลือกไว้
   const startBatch = shop => {
+    if (!pickable(batchDate, today)) return;
     const filePromise = capture();
     const target = { supplier_key: shop.supplier_key, name: shop.name };
     setShowShops(false); setDone(''); setError('');
-    setBatch({ shop: target, date, items: [] });
-    filePromise.then(file => { if (file) send(target, file, date); });
+    setBatch({ shop: target, date: batchDate, items: [] });
+    filePromise.then(file => { if (file) send(target, file, batchDate); });
   };
   // "ถ่ายบิล" → หน้าต่างถามวันที่ (ค้างวันของใบก่อน) → ปุ่มถ่ายในหน้าต่าง = ช่องรับรูปจริงของเครื่อง (นิ้วแตะช่องนั้นเอง ไม่ได้สั่งเปิดด้วยโค้ด)
   // 15 ธ.ค. 69 iPhone: สั่งเปิดกล้องด้วยโค้ด (input.click()) ซ้ำหลายใบ พอใบที่ 5–6 "กดแล้วกล้องไม่เปิด" — แตะช่องตรงๆ เบราว์เซอร์เปิดให้เสมอ
@@ -535,7 +542,7 @@ export function Payables() {
           disabled={busy} onOpen={() => openBill(row.id)} />)}
         <GlassBar label="วางบิล" className="rc-receiving-actions">
           <IconButton icon="retry" label="โหลดใหม่" disabled={busy} onClick={() => { setError(''); load(); }} />
-          <IconButton icon="list" showLabel label="หลายบิล" disabled={busy} onClick={() => { setDone(''); setShowShops('many'); }} />
+          <IconButton icon="list" showLabel label="หลายบิล" disabled={busy} onClick={() => { setDone(''); setBatchDate(''); setShowShops('many'); }} />
           <PrimaryAction icon="scan" disabled={busy} onClick={() => { setDone(''); setShowShops('one'); }}>สแกนบิล</PrimaryAction>
         </GlassBar>
       </>}
@@ -549,6 +556,6 @@ export function Payables() {
         </label>
       </div>
     </ReceivingDialog>}
-    {showShops && <ShopSheet date={showShops === 'set' ? null : date} many={showShops === 'many'} today={today} minDate={minDate} onDate={setDate} source={source} onSource={showShops === 'set' ? null : pickSource} onPick={showShops === 'many' ? startBatch : showShops === 'set' ? setShop : pickShop} onClose={() => setShowShops(false)} />}
+    {showShops && <ShopSheet date={showShops === 'set' ? null : showShops === 'many' ? batchDate : date} many={showShops === 'many'} today={today} minDate={minDate} onDate={setBatchDate} source={source} onSource={showShops === 'set' ? null : pickSource} onPick={showShops === 'many' ? startBatch : showShops === 'set' ? setShop : pickShop} onClose={() => setShowShops(false)} />}
   </div>;
 }

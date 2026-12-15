@@ -13,6 +13,9 @@
 .solao .pb-date-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .solao .pb-date-text strong { font-size: var(--sg-type-title); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .solao .pb-date-text small { font-size: var(--sg-type-caption); color: var(--sg-muted); }
+.solao .pb-date-pick[data-empty] { border-color: var(--sg-warning, #b45309); border-width: 2px; }
+.solao .pb-date-pick[data-empty] strong { color: var(--sg-warning, #b45309); }
+.solao .rc-option-card:disabled { opacity: .45; cursor: default; }
 .solao .pb-date-pick:focus-within { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
 .solao .pb-date-pick input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .solao .pb-date-pick input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }

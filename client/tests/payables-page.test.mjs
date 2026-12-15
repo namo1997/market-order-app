@@ -78,8 +78,13 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   // เจ้าของ 15 ธ.ค. 69: "มันต้องเริ่มจากการเลือกวันที่ก่อนถ้ากดหลายบิล"
   assert.match(page, /\{many && <div className="pb-field"><span className="pb-step-label"><b>1<\/b>วันที่บนบิล<\/span>\s*<DayStepper label="วันที่บนบิล" value=\{date\} today=\{today\} minDate=\{minDate\} onChange=\{onDate\} \/>/, 'many bills: the day comes first, on the shop sheet');
   assert.match(page, /<b>2<\/b>เลือกร้าน/, 'then the shop');
-  assert.match(page, /const startBatch = shop => \{\s*const filePromise = capture\(\);/, 'and the camera opens within the shop tap');
-  assert.match(page, /filePromise\.then\(file => \{ if \(file\) send\(target, file, date\); \}\)/, 'the photo is sent at once with the day picked first');
+  assert.match(page, /const startBatch = shop => \{\s*if \(!pickable\(batchDate, today\)\) return;\s*const filePromise = capture\(\);/, 'and the camera opens within the shop tap, only once a day is picked');
+  // เจ้าของ 15 ธ.ค. 69: "ต้องบังคับเลือกวันที่บิลแรกก่อน ระบบจะไม่เลือกวันนี้โดยอัตโนมัติ"
+  assert.match(page, /const \[batchDate, setBatchDate\] = useState\(''\);/, 'the first bill of many has no day until the person picks one');
+  assert.match(page, /setDone\(''\); setBatchDate\(''\); setShowShops\('many'\);/, 'every many-bills run starts with no day');
+  assert.match(page, /className="rc-option-card" disabled=\{many && !date\}/, 'shops cannot be tapped before the day');
+  assert.match(page, /\{value \? thaiDay\(value\) : 'ยังไม่ได้เลือกวันที่'\}/);
+  assert.match(page, /filePromise\.then\(file => \{ if \(file\) send\(target, file, batchDate\); \}\)/, 'the photo is sent at once with the day picked first');
   assert.match(page, /if \(!file \|\| !batch\) return;\s*setAskDay\(false\);\s*send\(batch\.shop, file, batch\.date\);/, 'later photos use the day just confirmed; the day sheet stays until the photo is back');
   // เจ้าของ 15 ธ.ค. 69 (หน้าจริง): "พอกดถ่ายหลายอันมันไม่ตอบสนองอันที่ 5 หรือ 6"
   assert.match(page, /waitingInputs\.add\(input\);\s*const finish = file => \{ waitingInputs\.delete\(input\); input\.remove\(\); resolve\(file\); \};/, 'a file input waiting for the camera is never garbage collected');
