@@ -80,7 +80,9 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.match(page, /<b>2<\/b>เลือกร้าน/, 'then the shop');
   assert.match(page, /const startBatch = shop => \{\s*const filePromise = capture\(\);/, 'and the camera opens within the shop tap');
   assert.match(page, /filePromise\.then\(file => \{ if \(file\) send\(target, file, date\); \}\)/, 'the photo is sent at once with the day picked first');
-  assert.match(page, /const \{ shop, date: docDate \} = batch;\s*setAskDay\(false\);\s*filePromise\.then\(file => \{ if \(file\) send\(shop, file, docDate\); \}\)/, 'later photos use the day just confirmed');
+  assert.match(page, /const \{ shop, date: docDate \} = batch;\s*filePromise\.then\(file => \{ if \(!file\) return; setAskDay\(false\); send\(shop, file, docDate\); \}\)/, 'later photos use the day just confirmed; the day sheet (which holds the file input) stays until the photo is back');
+  // เจ้าของ 15 ธ.ค. 69 (หน้าจริง): "พอกดถ่ายหลายอันมันไม่ตอบสนองอันที่ 5 หรือ 6"
+  assert.match(page, /waitingInputs\.add\(input\);\s*const finish = file => \{ waitingInputs\.delete\(input\); input\.remove\(\); resolve\(file\); \};/, 'a file input waiting for the camera is never garbage collected');
   // เจ้าของ 15 ธ.ค. 69: "กดถ่ายบิลระบบจะเด้งขึ้นเลยให้เลือกวันก่อนเพื่อกันพลาด"
   assert.match(page, /onNext=\{\(\) => \{ setError\(''\); setAskDay\(true\); \}\}/, 'the photo button asks for the day first, every time');
   assert.match(page, /\{askDay && batch && !bill && <ReceivingDialog title=\{`วันที่ของบิลที่ /);
