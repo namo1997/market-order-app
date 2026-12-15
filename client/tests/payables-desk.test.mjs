@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { MAX_RANGE_DAYS, bulkSavable, csvName, deskStatus, deskTotals, filterRows, presetRange, rangeError, shopOptions, shopSummary, sortRows, toCsv } from '../src/pages/payables/payables-desk-logic.js';
+import { LIST_LIMIT, MAX_RANGE_DAYS, draftOk, filterSummary, uploadNote, bulkSavable, csvName, deskStatus, deskTotals, filterRows, presetRange, rangeError, shopOptions, shopSummary, sortRows, toCsv } from '../src/pages/payables/payables-desk-logic.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const rows = [
@@ -85,4 +85,35 @@ test('payables desk page: route, PIN, table, edit panel, bulk actions, upload, e
   assert.match(deskCss, /@media print/);
   assert.match(deskCss, /\.solao\.pbd \.pbd-filters select, \.solao\.pbd \.pbd-inline input \{ width: auto; \}/, 'filters sit on one line on a computer');
   assert.match(page, /const \[open, setOpen\] = useState\(autoFocus\);/, 'the add-bill box lists shops right away');
+});
+
+test('payables desk review (15 Dec 2026): typed edits are never lost silently, and messages say what really happened', async () => {
+  assert.equal(draftOk({ doc_date: '2026-12-01', total: '' }), true, 'a draft may have no total yet');
+  assert.equal(draftOk({ doc_date: '2026-12-01', total: '1,234.50' }), true);
+  assert.equal(draftOk({ doc_date: '2026-12-01', total: '12o' }), false, 'a mistyped total must not be sent: the server would store it as no total');
+  assert.equal(draftOk({ doc_date: '', total: '10' }), false);
+  assert.equal(uploadNote(3), 'ส่งแล้ว 3 บิล · AI กำลังอ่าน');
+  assert.match(uploadNote(3, 1), /1 ใบยังไม่ได้เข้าคิวอ่าน/);
+  assert.equal(LIST_LIMIT, 2000, 'same cap as listBills on the server');
+  assert.equal(filterSummary({ status: 'check', source: 'line', shop: 'sm:2', q: ' ปลา ' }, [{ key: 'sm:2', name: 'ผัก' }]), 'ร้าน ผัก · ต้องตรวจ · LINE · ค้น "ปลา"');
+  assert.equal(filterSummary({}), '');
+  const page = await read('../src/pages/payables/PayablesDesk.jsx');
+  assert.match(page, /if \(activeRef\.current && dirtyRef\.current\) \{ setLeave\(\{ to: id \}\); return; \}/, 'switching or closing a bill with unsaved edits asks first');
+  assert.match(page, /useEffect\(\(\) => \{ onDirty\(dirty\); return \(\) => onDirty\(false\); \}, \[dirty, onDirty\]\);/);
+  assert.match(page, /onClick=\{onStay\}>แก้ต่อ<\/button>/);
+  assert.match(page, /onClick=\{onDiscard\}>ทิ้งที่แก้<\/button>/);
+  assert.match(page, /window\.addEventListener\('beforeunload', warn\)/, 'closing the tab with unsaved edits warns');
+  assert.doesNotMatch(page, /onClick=\{\(\) => setActiveId\(row\.id\)\}/, 'rows open through the guard');
+  assert.match(page, /if \(event\.key === 'Escape' && open\) \{ event\.stopPropagation\(\); setOpen\(false\); \}/, 'Esc in the shop list closes only the list');
+  assert.match(page, /disabled=\{busy \|\| !draftOk\(form\) \|\| !dirty && bill\.status !== 'saved'\}/);
+  assert.match(page, /if \(seq === loadSeq\.current\) \{ setRows\(items\); setError\(''\); \}/, 'a slow answer for an old date range never replaces the new one');
+  assert.match(page, /if \(rangeError\(range\.from, range\.to\)\) \{ setRows\(null\); return; \}/, 'a bad range does not keep showing the old table');
+  assert.match(page, /catch \(second\) \{ if \(needsPin\(second\)\) throw second; unread \+= 1; \}/);
+  assert.match(page, /onDone\(uploadNote\(sent, unread\), true\)/);
+  assert.match(page, /rows\.length >= LIST_LIMIT && <Toast status="error">/);
+  assert.match(page, /className="pbd-print-head"/);
+  assert.match(page, /view === 'bills' && pickedRows\.length > 0 &&/);
+  const css = await read('../src/pages/payables/payables-desk.css');
+  assert.match(css, /\.solao \.pbd-print-head \{ display: none; \}/);
+  assert.match(css, /\.solao \.pbd-print-head \{ display: block;/);
 });

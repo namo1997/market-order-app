@@ -5,8 +5,8 @@ import { compressImage } from '../receiving/image-utils';
 import { Icon, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, bangkokToday, billState, canSave, formBody, formOf, hasNote, message, needsPin, NOTE_MAX, NOTE_SHORTCUTS,
   PENDING_SHOP_KEY, pickable, thaiDay, toggleNote, validDay } from './payables-logic';
-import { RANGE_PRESETS, SOURCE_FILTERS, STATUS_FILTERS, baht, bulkSavable, csvName, deskStatus, deskTotals, filterRows, presetRange, rangeError,
-  rangeLabel, shopOptions, shopSummary, sortRows, toCsv } from './payables-desk-logic';
+import { LIST_LIMIT, RANGE_PRESETS, SOURCE_FILTERS, STATUS_FILTERS, baht, bulkSavable, csvName, deskStatus, deskTotals, draftOk, filterRows, filterSummary, presetRange, rangeError,
+  rangeLabel, shopOptions, shopSummary, sortRows, toCsv, uploadNote } from './payables-desk-logic';
 import '../receiving/receiving.css';
 import './payables.css';
 import './payables-desk.css';
@@ -62,7 +62,7 @@ function ShopSearch({ value, onPick, autoFocus = false }) {
   return <div className="pbd-shop-search">
     <input type="search" maxLength={100} autoFocus={autoFocus} placeholder={value ? `ร้านตอนนี้: ${value} · พิมพ์เพื่อเปลี่ยน` : 'พิมพ์ชื่อร้านหรือรหัสซัพ'} value={q}
       onFocus={() => setOpen(true)} onChange={event => { setQ(event.target.value); setOpen(true); }}
-      onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }} aria-label="ค้นหาร้าน" />
+      onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); } }} aria-label="ค้นหาร้าน" />
     {open && <ul className="pbd-shop-list" role="listbox">
       {rows.map(row => <li key={row.supplier_key}><button type="button" onClick={() => { onPick({ supplier_key: row.supplier_key, name: row.name }); setQ(''); setOpen(false); }}>
         {row.name}{row.code && <small>{row.code}</small>}{row.inactive && <small>ปิดใช้</small>}</button></li>)}
@@ -84,7 +84,7 @@ function SortHead({ label, field, sort, onSort, className = '' }) {
 }
 
 // แผงขวา: แก้บิลใบที่เลือก
-function BillPanel({ id, today, onClose, onChanged, onRemoved, onFail }) {
+function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, onDirty, onDiscard, onStay }) {
   const [bill, setBill] = useState(null);
   const [form, setForm] = useState(formOf(null));
   const [busy, setBusy] = useState(false);
@@ -94,7 +94,9 @@ function BillPanel({ id, today, onClose, onChanged, onRemoved, onFail }) {
     try { const next = await payablesAPI.get(id); setBill(next); setForm(formOf(next)); setError(''); } catch (failure) { if (needsPin(failure)) onFail(failure); else setError(message(failure)); }
   }, [id, onFail]);
   useEffect(() => { setBill(null); setConfirmDelete(false); load(); }, [load]);
-  const dirty = bill && JSON.stringify(form) !== JSON.stringify(formOf(bill));
+  const dirty = Boolean(bill) && JSON.stringify(form) !== JSON.stringify(formOf(bill));
+  // ที่แก้ค้างยังไม่บันทึก: หน้าแม่ใช้กันไม่ให้เปลี่ยนบิล/ปิดแผง/ปิดแท็บแล้วที่พิมพ์หายเงียบ
+  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
   // AI ยังอ่าน: ถามซ้ำทุก 5 วิ พออ่านเสร็จเติมช่องให้ถ้ายังไม่ได้แก้
   useEffect(() => {
     if (!bill || !['queued', 'reading', 'pending'].includes(bill.ocr_status) || bill.status === 'saved') return undefined;
@@ -132,6 +134,13 @@ function BillPanel({ id, today, onClose, onChanged, onRemoved, onFail }) {
       <button type="button" className="pbd-icon" aria-label="ปิดแผง (Esc)" title="ปิด (Esc)" onClick={onClose}><Icon name="close" /></button>
     </header>
     {error && <Toast status="error">{error}</Toast>}
+    {leave && <div className="pbd-leave" role="alertdialog" aria-label="ยังไม่ได้บันทึก">
+      <strong>ยังไม่ได้บันทึกที่แก้ในบิลนี้</strong>
+      <div className="pbd-row">
+        <button type="button" className="pbd-btn pbd-primary" autoFocus onClick={onStay}>แก้ต่อ</button>
+        <button type="button" className="pbd-btn pbd-danger" onClick={onDiscard}>ทิ้งที่แก้</button>
+      </div>
+    </div>}
     {bill && <div className="pbd-panel-body">
       <p className="pbd-muted">บิล #{bill.id} · <StatusTag row={bill} /> · {bill.source === 'line' ? 'ส่งทาง LINE' : 'ถ่ายในแอป'}{bill.created_by_name ? ` · ${bill.created_by_name}` : ''}</p>
       {bill.pages?.length > 0 ? <div className="pbd-pages">{bill.pages.map(page => <DeskPage key={page.id} id={bill.id} page={page.page_no} />)}</div>
@@ -162,12 +171,12 @@ function BillPanel({ id, today, onClose, onChanged, onRemoved, onFail }) {
       </details>}
       <div className="pbd-row pbd-panel-actions">
         <button type="button" className="pbd-btn pbd-primary" disabled={busy || !canSave(form)} onClick={() => save('saved')} title="บันทึก (Ctrl/⌘ + Enter)">{busy ? 'กำลังทำ…' : 'บันทึก'}</button>
-        <button type="button" className="pbd-btn" disabled={busy || !validDay(form.doc_date) || !dirty && bill.status !== 'saved'} onClick={() => save('draft')}
+        <button type="button" className="pbd-btn" disabled={busy || !draftOk(form) || !dirty && bill.status !== 'saved'} onClick={() => save('draft')}
           title="เก็บที่แก้ไว้ แต่ยังไม่นับเข้ายอด">{bill.status === 'saved' ? 'ย้ายกลับเป็นร่าง' : 'เก็บร่าง'}</button>
         {['none', 'failed'].includes(bill.ocr_status) && bill.pages?.length > 0 && <button type="button" className="pbd-btn" disabled={busy} onClick={readAgain}>ให้ AI อ่านใหม่</button>}
         <button type="button" className="pbd-btn pbd-danger" disabled={busy} onClick={remove}>{confirmDelete ? 'กดอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
       </div>
-      {!canSave(form) && <p className="pbd-muted">{pendingShop ? 'เลือกร้านก่อนบันทึก' : 'ใส่วันที่และยอดรวมก่อนบันทึก'}</p>}
+      {!canSave(form) && <p className="pbd-muted">{pendingShop ? 'เลือกร้านก่อนบันทึก' : form.total.trim() && !draftOk(form) ? 'ยอดรวมต้องเป็นตัวเลข เช่น 1,234.50' : 'ใส่วันที่และยอดรวมก่อนบันทึก'}</p>}
     </div>}
   </aside>;
 }
@@ -183,7 +192,7 @@ function UploadBox({ today, onClose, onDone, onFail }) {
   useEffect(() => { dialog.current?.showModal(); }, []);
   const ready = shop && pickable(date, today) && files.length > 0 && !progress;
   const send = async () => {
-    setError(''); let sent = 0; const failed = [];
+    setError(''); let sent = 0, unread = 0; const failed = []; const sentIds = new Set();
     for (const [index, file] of files.entries()) {
       setProgress({ at: index + 1, of: files.length });
       let created = null;
@@ -191,17 +200,23 @@ function UploadBox({ today, onClose, onDone, onFail }) {
         const image = await compressImage(file);
         created = await payablesAPI.create(shop.supplier_key, date);
         await payablesAPI.uploadPage(created.id, 1, image.dataUrl);
-        try { await payablesAPI.read(created.id, { keep_date: true, auto_save: true }); } catch { await sleep(1000); }
-        sent += 1;
+        // รูปขึ้นแล้ว = บิลอยู่ในรายการแล้ว; ขออ่านไม่สำเร็จ ลองอีกครั้งเดียว แล้วนับเป็น "ยังไม่ได้เข้าคิวอ่าน" (กด "ให้ AI อ่านใหม่" ในบิลได้)
+        sent += 1; sentIds.add(created.id);
+        try { await payablesAPI.read(created.id, { keep_date: true, auto_save: true }); }
+        catch (first) {
+          if (needsPin(first)) throw first;
+          await sleep(1500);
+          try { await payablesAPI.read(created.id, { keep_date: true, auto_save: true }); } catch (second) { if (needsPin(second)) throw second; unread += 1; }
+        }
       } catch (failure) {
-        if (created) await payablesAPI.remove(created.id).catch(() => {});
         if (needsPin(failure)) { onFail(failure); return; }
+        if (created && !sentIds.has(created.id)) await payablesAPI.remove(created.id).catch(() => {});
         failed.push(`${file.name}: ${message(failure)}`);
       }
     }
     setProgress(null);
-    if (failed.length) { setError(`ส่งไม่สำเร็จ ${failed.length} ไฟล์ — ${failed.join(' · ')}`); setFiles([]); if (sent) onDone(sent, false); return; }
-    onDone(sent, true);
+    if (failed.length) { setError(`ส่งไม่สำเร็จ ${failed.length} ไฟล์ — ${failed.join(' · ')}`); setFiles([]); if (sent) onDone(uploadNote(sent, unread), false); return; }
+    onDone(uploadNote(sent, unread), true);
   };
   return <dialog ref={dialog} className="pbd-dialog" aria-labelledby="pbd-upload-title" onCancel={event => { event.preventDefault(); if (!progress) onClose(); }}>
     <h2 id="pbd-upload-title">เพิ่มบิลจากไฟล์</h2>
@@ -241,16 +256,38 @@ export function PayablesDesk() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [confirmBulk, setConfirmBulk] = useState(false);
   const [upload, setUpload] = useState(false);
+  // บิลที่เปิดอยู่มีที่แก้ค้าง: จะเปลี่ยนบิล/ปิดแผง ต้องถามก่อน (leave = { to: บิลถัดไป หรือ null = ปิดแผง })
+  const dirtyRef = useRef(false);
+  const [leave, setLeave] = useState(null);
+  const onDirty = useCallback(value => { dirtyRef.current = value; if (!value) setLeave(null); }, []);
+  const activeRef = useRef(null);
+  activeRef.current = activeId;
+  const openBill = useCallback(id => {
+    if (activeRef.current === id) return;
+    if (activeRef.current && dirtyRef.current) { setLeave({ to: id }); return; }
+    setActiveId(id);
+  }, []);
+  const discard = () => { dirtyRef.current = false; setActiveId(leave?.to ?? null); setLeave(null); };
+  useEffect(() => {
+    const warn = event => { if (dirtyRef.current) { event.preventDefault(); event.returnValue = ''; } };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
 
   const fail = useCallback(failure => {
     if (needsPin(failure)) { payablesSession.clear(); setAuthed(false); return; }
     setError(message(failure));
   }, []);
   const badRange = rangeError(range.from, range.to);
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
-    if (rangeError(range.from, range.to)) return;
+    const seq = ++loadSeq.current; // เปลี่ยนช่วงเร็วๆ: คำตอบของช่วงเก่าที่มาช้ากว่า ไม่ทับช่วงใหม่
+    if (rangeError(range.from, range.to)) { setRows(null); return; }
     setLoading(true);
-    try { setRows((await payablesAPI.bills({ from: range.from, to: range.to })).items); setError(''); } catch (failure) { fail(failure); } finally { setLoading(false); }
+    try {
+      const items = (await payablesAPI.bills({ from: range.from, to: range.to })).items;
+      if (seq === loadSeq.current) { setRows(items); setError(''); }
+    } catch (failure) { if (seq === loadSeq.current) fail(failure); } finally { if (seq === loadSeq.current) setLoading(false); }
   }, [range, fail]);
   useEffect(() => { if (authed) load(); }, [authed, load]);
   // บิลที่ AI ยังอ่าน: โหลดใหม่ทุก 10 วิจนเสร็จ
@@ -321,7 +358,7 @@ export function PayablesDesk() {
   const keys = useRef(null);
   keys.current = event => {
     const typing = event.target.closest?.('input, textarea, select, dialog');
-    if (event.key === 'Escape' && activeId && !event.target.closest?.('dialog')) { setActiveId(null); return; }
+    if (event.key === 'Escape' && activeId && !event.target.closest?.('dialog')) { openBill(null); return; }
     if (typing) return;
     if (event.key === '/') { event.preventDefault(); searchRef.current?.focus(); return; }
     if (view !== 'bills' || !filtered.length || !['ArrowDown', 'ArrowUp', 'j', 'k'].includes(event.key)) return;
@@ -329,7 +366,7 @@ export function PayablesDesk() {
     const index = filtered.findIndex(row => row.id === activeId);
     const step = event.key === 'ArrowDown' || event.key === 'j' ? 1 : -1;
     const next = filtered[Math.max(0, Math.min(filtered.length - 1, index < 0 ? 0 : index + step))];
-    setActiveId(next.id);
+    openBill(next.id);
     document.getElementById(`pbd-row-${next.id}`)?.scrollIntoView({ block: 'nearest' });
   };
   useEffect(() => {
@@ -382,6 +419,8 @@ export function PayablesDesk() {
       <div><span>ทั้งหมด</span><strong>{totals.count}</strong><small>{rows ? `จาก ${rows.length} บิลในช่วงนี้` : ''}</small></div>
     </section>
 
+    <p className="pbd-print-head">{rangeLabel(range.from, range.to)}{filterSummary(filters, shopList) && ` · ${filterSummary(filters, shopList)}`} · พิมพ์ {thaiDay(today)}</p>
+    {rows && rows.length >= LIST_LIMIT && <Toast status="error">ช่วงนี้มีบิลเกิน {LIST_LIMIT.toLocaleString('th-TH')} ใบ รายการและยอดรวมจึงไม่ครบ เลือกช่วงวันที่ให้สั้นลง</Toast>}
     {done && <Toast onDismiss={() => setDone('')}>{done}</Toast>}
     {error && <Toast status="error" onDismiss={() => setError('')}>{error}</Toast>}
 
@@ -392,7 +431,7 @@ export function PayablesDesk() {
             <button type="button" className="pbd-chip" aria-pressed={view === 'bills'} onClick={() => setView('bills')}>รายบิล</button>
             <button type="button" className="pbd-chip" aria-pressed={view === 'shops'} onClick={() => setView('shops')}>รวมตามร้าน</button>
           </div>
-          {view === 'bills' && picked.size > 0 && <div className="pbd-row pbd-bulk" role="group" aria-label="ทำกับบิลที่เลือก">
+          {view === 'bills' && pickedRows.length > 0 && <div className="pbd-row pbd-bulk" role="group" aria-label="ทำกับบิลที่เลือก">
             <strong>เลือก {pickedRows.length} ใบ</strong>
             <button type="button" className="pbd-btn pbd-primary" disabled={bulkBusy || !savable.length} onClick={() => bulk('save')}
               title="บันทึกเฉพาะใบที่มีร้าน วันที่ และยอดแล้ว">บันทึก {savable.length} ใบ</button>
@@ -401,7 +440,7 @@ export function PayablesDesk() {
             {bulkBusy && <span className="sg-spinner" aria-hidden="true" />}
           </div>}
         </div>
-        {rows === null ? <p className="pbd-muted">{badRange || 'กำลังโหลด…'}</p> : view === 'bills' ? <div className="pbd-table-wrap"><table className="pbd-table">
+        {rows === null ? <p className={badRange ? 'pbd-range-error' : 'pbd-muted'} role={badRange ? 'alert' : undefined}>{badRange || 'กำลังโหลด…'}</p> : view === 'bills' ? <div className="pbd-table-wrap"><table className="pbd-table">
           <thead><tr>
             <th className="pbd-check"><input type="checkbox" aria-label="เลือกทั้งหมด" checked={allPicked} onChange={toggleAll} disabled={!filtered.length} /></th>
             <SortHead label="วันที่บนบิล" field="doc_date" sort={sort} onSort={onSort} />
@@ -412,10 +451,10 @@ export function PayablesDesk() {
             <th>หมายเหตุ</th>
           </tr></thead>
           <tbody>
-            {filtered.map(row => <tr key={row.id} id={`pbd-row-${row.id}`} aria-selected={row.id === activeId} data-picked={picked.has(row.id) || undefined} onClick={event => { if (!event.target.closest('input')) setActiveId(row.id); }}>
+            {filtered.map(row => <tr key={row.id} id={`pbd-row-${row.id}`} aria-selected={row.id === activeId} data-picked={picked.has(row.id) || undefined} onClick={event => { if (!event.target.closest('input')) openBill(row.id); }}>
               <td className="pbd-check"><input type="checkbox" aria-label={`เลือกบิล ${row.supplier_name} ${thaiDay(row.doc_date)}`} checked={picked.has(row.id)} onChange={() => toggle(row.id)} /></td>
               <td className="pbd-date">{thaiDay(row.doc_date)}</td>
-              <td><button type="button" className="pbd-open" onClick={() => setActiveId(row.id)}>{row.supplier_name}</button>{row.source === 'line' && <span className="pbd-src">LINE</span>}</td>
+              <td><button type="button" className="pbd-open" onClick={event => { event.stopPropagation(); openBill(row.id); }}>{row.supplier_name}</button>{row.source === 'line' && <span className="pbd-src">LINE</span>}</td>
               <td>{row.doc_ref || <span className="pbd-muted">—</span>}</td>
               <td className="pbd-num">{row.total == null ? <span className="pbd-muted">—</span> : baht(row.total)}</td>
               <td><StatusTag row={row} /></td>
@@ -442,9 +481,10 @@ export function PayablesDesk() {
         </table></div>}
         <p className="pbd-muted pbd-keys">คีย์ลัด: ↑ ↓ เลื่อนบิล · Esc ปิดแผง · / ค้นหา · Ctrl/⌘ + Enter บันทึก</p>
       </section>
-      {activeId && <BillPanel key={activeId} id={activeId} today={today} onClose={() => setActiveId(null)} onChanged={changed} onRemoved={removed} onFail={fail} />}
+      {activeId && <BillPanel key={activeId} id={activeId} today={today} leave={leave} onClose={() => openBill(null)} onChanged={changed} onRemoved={removed} onFail={fail}
+        onDirty={onDirty} onDiscard={discard} onStay={() => setLeave(null)} />}
     </div>
     {upload && <UploadBox today={today} onClose={() => setUpload(false)} onFail={fail}
-      onDone={(sent, close) => { setDone(`ส่งแล้ว ${sent} บิล · AI กำลังอ่าน`); if (close) setUpload(false); load(); }} />}
+      onDone={(note, close) => { setDone(note); if (close) setUpload(false); load(); }} />}
   </div>;
 }

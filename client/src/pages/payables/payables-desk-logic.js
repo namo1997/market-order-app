@@ -129,5 +129,22 @@ export const csvName = (from, to) => `วางบิลเจ้าหนี้
 
 // ยอดในฟอร์มแบบคอม: พิมพ์ได้ทั้ง 1,234.50 และ 1234.5 (ใช้ตัวแปลงเดียวกับมือถือ)
 export const moneyOk = value => Number.isFinite(parseMoney(value));
+// เก็บร่าง: ต้องมีวันที่ และยอดต้องว่างหรือเป็นตัวเลข — ยอดที่พิมพ์ผิดรูปแบบ (เช่น "12o") ห้ามส่ง เพราะ server จะเก็บเป็น "ไม่มียอด" ทับยอดเดิม
+export const draftOk = form => validDay(form.doc_date) && (String(form.total ?? '').trim() === '' || moneyOk(form.total));
+// server ส่งรายการช่วงวันที่ได้ไม่เกิน 2000 ใบ (listBills) — ชนเพดาน = ยอดรวมไม่ครบ ต้องเตือน
+export const LIST_LIMIT = 2000;
+// ข้อความหลังเพิ่มบิลจากไฟล์: ใบที่ขอให้ AI อ่านไม่สำเร็จต้องบอก ไม่รวมไปกับ "AI กำลังอ่าน"
+export const uploadNote = (sent, unread = 0) => (unread
+  ? `ส่งแล้ว ${sent} บิล · ${unread} ใบยังไม่ได้เข้าคิวอ่าน เปิดบิลแล้วกด "ให้ AI อ่านใหม่"`
+  : `ส่งแล้ว ${sent} บิล · AI กำลังอ่าน`);
+// ตัวกรองที่ใช้อยู่ เป็นข้อความสั้นๆ สำหรับหัวกระดาษตอนพิมพ์
+export function filterSummary({ status = 'all', source = 'all', shop = '', q = '' } = {}, shops = []) {
+  const parts = [];
+  if (shop) parts.push(`ร้าน ${shops.find(item => item.key === shop)?.name || shop}`);
+  if (status !== 'all') parts.push(STATUS_FILTERS.find(item => item.value === status)?.label || status);
+  if (source !== 'all') parts.push(SOURCE_FILTERS.find(item => item.value === source)?.label || source);
+  if (String(q).trim()) parts.push(`ค้น "${String(q).trim()}"`);
+  return parts.join(' · ');
+}
 export const rangeLabel = (from, to) => (from === to ? thaiDay(from) : `${thaiDay(from)} – ${thaiDay(to)}`);
 export { baht };
