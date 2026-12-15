@@ -29,6 +29,20 @@ export const dayLabel = (iso, today) => {
   const { d, weekday } = parts(iso);
   return `${WEEKDAY[weekday]} ${d}`;
 };
+// ป้ายใต้วันที่ในตัวเลื่อนวัน (15 ธ.ค. 69 "เลือกวันที่ให้ง่ายกว่านี้"): "จันทร์ · วันนี้" / "อาทิตย์ · เมื่อวาน" / "เสาร์ · 2 วันก่อน"
+const WEEKDAY_FULL = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+export const dayTag = (iso, today) => {
+  if (!validDay(iso)) return 'แตะเพื่อเลือกวัน';
+  const back = daysBefore(iso, today);
+  const ago = back === 0 ? 'วันนี้' : back === 1 ? 'เมื่อวาน' : back > 1 ? `${back} วันก่อน` : '';
+  return [WEEKDAY_FULL[parts(iso).weekday], ago].filter(Boolean).join(' · ');
+};
+// เลื่อนวันทีละวันด้วยลูกศร: ไม่เกินวันนี้ และย้อนได้ไม่เกินที่ server รับ; ยังไม่มีวัน = เริ่มจากวันนี้
+export const stepDay = (iso, step, today) => {
+  if (!validDay(iso)) return today;
+  const next = addDays(iso, step);
+  return pickable(next, today) ? next : iso;
+};
 // เดือนกำกับใต้ปุ่มวันที่อยู่คนละเดือนกับวันนี้ (ปีไทยเมื่อข้ามปี) เช่น "พ.ย." / "ธ.ค. 2568"
 const otherMonth = (date, today) => {
   if (periodOf(date) === periodOf(today)) return null;

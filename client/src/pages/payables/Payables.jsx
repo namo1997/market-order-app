@@ -4,9 +4,9 @@ import { payablesAPI, payablesSession } from '../../api/payables';
 import { createWebBack } from '../receiving/web-back-guard';
 import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
-import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast } from '../../design';
+import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast, Segmented } from '../../design';
 import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchDayChips, batchState, billDateChoices, billState, canSave, dayStrip, formBody, formOf,
-  inQueue, message, needsPin, pickable, rateLimited, thaiDay, PENDING_SHOP_KEY } from './payables-logic';
+  inQueue, message, needsPin, pickable, rateLimited, thaiDay, dayTag, stepDay, PENDING_SHOP_KEY } from './payables-logic';
 import '../receiving/receiving.css';
 import './payables.css';
 
@@ -17,15 +17,29 @@ const MAX_PAGES = 5;
 const DATE_WARNINGS = ['NO_DATE', 'DATE_ODD', 'DATE_DIFFERS'];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function BillPage({ id, page }) {
+function BillPage({ id, page, onZoom }) {
   const [url, setUrl] = useState('');
   useEffect(() => {
     let alive = true; let made = '';
     payablesAPI.page(id, page).then(blob => { if (!alive) return; made = URL.createObjectURL(blob); setUrl(made); }).catch(() => {});
     return () => { alive = false; if (made) URL.revokeObjectURL(made); };
   }, [id, page]);
-  return url ? <a className="pb-page" href={url} target="_blank" rel="noreferrer"><img src={url} alt={`บิลหน้า ${page}`} /></a>
+  // แตะรูป = ดูเต็มจอในหน้าเดิม (เดิมเปิดแท็บใหม่ กลับมายากบนมือถือ)
+  return url ? <button type="button" className="pb-page" aria-label={`ดูบิลหน้า ${page} เต็มจอ`} onClick={() => onZoom({ url, page })}><img src={url} alt={`บิลหน้า ${page}`} /></button>
     : <span className="pb-page pb-page-empty">หน้า {page}</span>;
+}
+
+// ตัวเลื่อนวัน (เจ้าของ 15 ธ.ค. 69 "เลือกวันที่ ให้ใช้งานง่ายกว่านี้"): ลูกศรใหญ่ซ้าย/ขวา = ทีละวัน · แตะตรงกลาง = ปฏิทินของเครื่อง
+function DayStepper({ value, today, minDate, onChange, label }) {
+  const pick = next => { if (pickable(next, today) && next !== value) onChange(next); };
+  return <div className="pb-stepper" role="group" aria-label={label}>
+    <button type="button" className="pb-step sg-press" aria-label="วันก่อนหน้า" disabled={Boolean(value) && value <= minDate} onClick={() => pick(stepDay(value, -1, today))}><Icon name="back" /></button>
+    <span className="pb-date-pick"><Icon name="calendar" />
+      <span className="pb-date-text"><strong>{thaiDay(value)}</strong><small>{dayTag(value, today)}</small></span>
+      <input type="date" aria-label={`${label} ตอนนี้ ${thaiDay(value)} แตะเพื่อเปิดปฏิทิน`} min={minDate} max={today} value={value || ''} onChange={event => pick(event.target.value)} />
+    </span>
+    <button type="button" className="pb-step pb-next sg-press" aria-label="วันถัดไป" disabled={!value || value >= today} onClick={() => pick(stepDay(value, 1, today))}><Icon name="back" /></button>
+  </div>;
 }
 
 // การ์ดแบบประวัติ (เจ้าของ 14 ธ.ค. 69 "ต้องขึ้นเป็นการ์ดแบบประวัติเลย"): บิลที่ถ่ายขึ้นการ์ดทันที แบบเดียวกันทั้งหน้าแรกและถ่ายหลายบิล
@@ -61,7 +75,7 @@ function PinGate({ onDone, onBack }) {
   </form>;
 }
 
-function ShopSheet({ date, many, onPick, onClose }) {
+function ShopSheet({ date, many, source, onSource, onPick, onClose }) {
   const [q, setQ] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -78,7 +92,10 @@ function ShopSheet({ date, many, onPick, onClose }) {
   return <ReceivingDialog title={many ? 'เลือกร้าน · หลายบิล' : 'เลือกร้าน'} onClose={onClose}>
     <div className="rc-stack">
       <label>ร้าน<input type="search" maxLength={100} value={q} autoFocus placeholder="ค้นหาชื่อร้านหรือรหัสซัพ" onChange={event => setQ(event.target.value)} /></label>
-      {!many && date && <p className="pb-sheet-date"><Icon name="calendar" />{thaiDay(date)}</p>}
+      {/* แตะร้าน = เปิดกล้องทันที หรือเปิดรูปในเครื่อง (รูปบิลที่มีคนส่งมาให้) ตามที่เลือกตรงนี้ */}
+      {onSource && <Segmented label="รูปบิลมาจาก" value={source} onChange={onSource}
+        options={[{ value: 'camera', label: 'ถ่ายรูป', icon: 'camera' }, { value: 'album', label: 'รูปในเครื่อง', icon: 'receipt' }]} />}
+      {!many && date && <p className="pb-sheet-date"><Icon name="calendar" />{thaiDay(date)}{onSource && ` · แตะร้านแล้ว${source === 'album' ? 'เลือกรูป' : 'กล้องเปิด'}ทันที`}</p>}
       {error && <Toast status="error">{error}</Toast>}
       {rows && <div className="rc-search-results" aria-label="ร้าน">
         {rows.map(row => <button key={row.supplier_key} type="button" className="rc-option-card" onClick={() => onPick(row)}>
@@ -107,14 +124,11 @@ function BatchView({ batch, today, minDate, onDate, onNext, onFinish, onClose, o
       <div className="pb-field">
         {/* แตะวัน = ใช้กับบิลนี้แล้วถ่ายใบต่อไปทันที */}
         <span className="pb-label">แตะวันที่ของบิลที่ {sent + 1}</span>
-        <strong className="pb-date">{thaiDay(batch.date)}</strong>
+        <DayStepper label="วันที่บิลนี้" value={batch.date} today={today} minDate={minDate} onChange={onDate} />
         <div className="pb-chips" role="group" aria-label="วันที่บิลนี้ แตะแล้วถ่ายใบต่อไป">
           {batchDayChips(today, batch.date).map(day => <button key={day.date} type="button" className="pb-chip" aria-pressed={day.date === batch.date} onClick={() => onNext(day.date)}>
             {day.label}{day.month && <small>{day.month}</small>}
           </button>)}
-          <span className="pb-chip pb-chip-calendar"><Icon name="calendar" />เลือกวัน
-            <input type="date" aria-label="เลือกวันที่บิลนี้" min={minDate} max={today} value={batch.date} onChange={event => { if (pickable(event.target.value, today)) onDate(event.target.value); }} />
-          </span>
         </div>
       </div>
     </div>}
@@ -216,6 +230,11 @@ export function Payables() {
   // ถ่ายหลายบิลของร้านเดียว (เจ้าของ 11 ธ.ค. 69): { shop, date, pending: {file,url}|null, items: [] }
   const [batch, setBatch] = useState(null);
   const [round, setRound] = useState(null); // หน้ารอบจ่ายที่เปิดอยู่ (null = ไม่ได้เปิด)
+  const [zoom, setZoom] = useState(null); // รูปบิลที่เปิดดูเต็มจอ { url, page }
+  // รูปบิลมาจากกล้อง หรือรูปในเครื่อง (15 ธ.ค. 69) — เลือกในชีตเลือกร้าน ใช้ต่อกับใบถัดไป/เพิ่มหน้าจนกว่าจะเปลี่ยน
+  const [source, setSource] = useState('camera');
+  const sourceRef = useRef('camera');
+  const pickSource = value => { sourceRef.current = value; setSource(value); };
   const navigate = useNavigate();
   const freshBill = useRef(null);
   const [tick, setTick] = useState(0);
@@ -241,9 +260,10 @@ export function Payables() {
 
   // เปิดกล้องต้องเรียกในจังหวะที่แตะ (เบราว์เซอร์มือถือบล็อกถ้าเรียกทีหลัง). input ต้องอยู่ในหน้า และอยู่ในชีตที่เปิดอยู่
   // (นอกชีต modal = inert) แบบเดียวกับหน้ารับสินค้า; ปิดกล้องโดยไม่ถ่าย = ไม่มีรูป; ระหว่างรอรูปไม่ล็อกหน้าจอ
-  const capture = () => new Promise(resolve => {
+  const capture = (from = sourceRef.current) => new Promise(resolve => {
     const input = document.createElement('input');
-    input.type = 'file'; input.accept = 'image/*'; input.setAttribute('capture', 'environment'); input.tabIndex = -1;
+    input.type = 'file'; input.accept = 'image/*'; input.tabIndex = -1;
+    if (from !== 'album') input.setAttribute('capture', 'environment');
     input.className = 'pb-file';
     const finish = file => { input.remove(); resolve(file); };
     input.addEventListener('change', () => finish(input.files?.[0] || null), { once: true });
@@ -258,7 +278,7 @@ export function Payables() {
   };
   // บิลจากชุดถ่ายหลายบิล: อ่านใหม่/เพิ่มหน้า ยังใช้วันที่ที่คนระบุ
   const readOptions = batch ? { keep_date: true } : {};
-  const showBill = next => { setBill(next); setForm(formOf(next)); setConfirmDelete(false); };
+  const showBill = next => { setBill(next); setForm(formOf(next)); setConfirmDelete(false); setZoom(null); };
   // AI บน iMac อ่านจากคิว: ถามผลซ้ำทุก 5 วิ จนอ่านเสร็จ (ไม่เกิน 30 นาที หรือจนออกจากหน้า)
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -325,9 +345,9 @@ export function Payables() {
     })();
     filePromise?.then(async file => { const saved = await saving; if (file && saved) startBill(saved.supplier_key, file); });
   };
-  const withPhoto = fn => { const target = bill; capture().then(file => { if (file) run(() => fn(target, file)); }); };
-  const addPage = () => withPhoto((target, file) => sendAndRead(target, (target.pages?.length || 0) + 1, file));
-  const retake = () => withPhoto((target, file) => sendAndRead(target, 1, file));
+  const withPhoto = (from, fn) => { const target = bill; capture(from).then(file => { if (file) run(() => fn(target, file)); }); };
+  const addPage = from => withPhoto(from, (target, file) => sendAndRead(target, (target.pages?.length || 0) + 1, file));
+  const retake = from => withPhoto(from, (target, file) => sendAndRead(target, 1, file));
   const readAgain = () => run(async () => { setReading(true); try { showBill(await payablesAPI.read(bill.id, readOptions)); } finally { setReading(false); } });
   const remove = () => {
     if (!confirmDelete) { setConfirmDelete(true); return; }
@@ -339,7 +359,7 @@ export function Payables() {
     const target = bill;
     const fresh = target && freshBill.current === target.id && target.status !== 'saved';
     freshBill.current = null;
-    setBill(null); setError(''); setConfirmDelete(false);
+    setBill(null); setError(''); setConfirmDelete(false); setZoom(null);
     if (fresh) { payablesAPI.remove(target.id).catch(() => {}); setDone('ยกเลิกบิลแล้ว'); }
   };
   const openBill = id => run(async () => { setDone(''); showBill(await payablesAPI.get(id)); });
@@ -416,13 +436,13 @@ export function Payables() {
   };
   // ปุ่ม Back ของมือถือ/เบราว์เซอร์ = ปุ่มย้อนกลับบนจอ (กลไกเดียวกับหน้ารับสินค้า); หน้าแรกปล่อยให้ออกตามปกติ
   const backAction = useRef(null);
-  backAction.current = showShops ? () => setShowShops(false) : bill ? cancelBill : batch ? closeBatch : round ? () => setRound(null) : null;
+  backAction.current = zoom ? () => setZoom(null) : showShops ? () => setShowShops(false) : bill ? cancelBill : batch ? closeBatch : round ? () => setRound(null) : null;
   const webBack = useRef(null);
   useEffect(() => {
     webBack.current = createWebBack(window, () => { if (!busy && !reading) backAction.current?.(); });
     return () => { webBack.current.dispose(); webBack.current = null; };
   }, []);
-  useEffect(() => { webBack.current?.want(Boolean(showShops || bill || batch || round)); }, [showShops, bill, batch, round]);
+  useEffect(() => { webBack.current?.want(Boolean(zoom || showShops || bill || batch || round)); }, [zoom, showShops, bill, batch, round]);
   const goLogin = () => navigate('/login');
   // คีย์บอร์ดมือถือ (กติกาเจ้าของ 24 ต.ค. 69): ยกแถบล่างขึ้นเหนือคีย์บอร์ด และเลื่อนช่องที่กำลังพิมพ์ให้อยู่เหนือแถบ
   const rootRef = useRef(null);
@@ -469,7 +489,14 @@ export function Payables() {
         </div>
         {error && <Toast status="error">{error}</Toast>}
         {reading || !bill ? <p className="pb-reading" role="status" aria-busy="true"><span className="sg-spinner" aria-hidden="true" />กำลังอ่านบิล</p> : <>
-          {bill.pages?.length > 0 && <div className="pb-pages">{bill.pages.map(page => <BillPage key={page.id} id={bill.id} page={page.page_no} />)}</div>}
+          {/* รูปบิลใหญ่พอเห็นว่าชัดไหม แตะดูเต็มจอ · ช่องท้ายแถว = ถ่ายเพิ่มหน้า */}
+          <div className="pb-pages">{(bill.pages || []).map(page => <BillPage key={page.id} id={bill.id} page={page.page_no} onZoom={setZoom} />)}
+            {(bill.pages?.length || 0) < MAX_PAGES && <button type="button" className="pb-page pb-page-add" disabled={busy} onClick={() => addPage('camera')}><Icon name="camera" />{bill.pages?.length ? 'ถ่ายเพิ่มหน้า' : 'ถ่ายบิล'}</button>}
+          </div>
+          <div className="pb-photo-actions">
+            <button type="button" className="pb-photo-button sg-press" disabled={busy || !bill.pages?.length} onClick={() => retake('camera')}><Icon name="retry" />ถ่ายใหม่</button>
+            <button type="button" className="pb-photo-button sg-press" disabled={busy || (bill.pages?.length || 0) >= MAX_PAGES} onClick={() => addPage('album')}><Icon name="plus" />รูปในเครื่อง</button>
+          </div>
           {inQueue(bill) && <p className="pb-queue" role="status"><span className="sg-spinner" aria-hidden="true" />{bill.ocr_status === 'reading' ? 'AI บน iMac กำลังอ่าน' : 'รอ AI บน iMac อ่าน'} · กลับไปถ่ายใบอื่นได้</p>}
           {/* เลือกร้านแล้ว (บิลจาก LINE) = เตือน "ไม่รู้ร้าน" หายทันที ไม่ต้องรอบันทึก */}
           {(() => { const shown = (bill.warnings || []).filter(warning => warning.code !== 'NO_SHOP' || form.supplier_key === PENDING_SHOP_KEY);
@@ -479,13 +506,10 @@ export function Payables() {
           </button>}
           <div className="pb-field">
             <span className="pb-label">วันที่บนบิล</span>
-            <strong className="pb-date">{thaiDay(form.doc_date)}</strong>
+            <DayStepper label="วันที่บนบิล" value={form.doc_date} today={today} minDate={minDate} onChange={value => setForm(current => ({ ...current, doc_date: value }))} />
             <div className="pb-chips" role="group" aria-label="เลือกวันที่บิล">
               {billDateChoices(readDate, today).map(choice => <button key={choice.date} type="button" className="pb-chip" aria-pressed={form.doc_date === choice.date}
                 onClick={() => setForm({ ...form, doc_date: choice.date })}>{choice.label}</button>)}
-              <span className="pb-chip pb-chip-calendar"><Icon name="calendar" />เลือกวัน
-                <input type="date" aria-label="เลือกวันที่บิล" min={minDate} max={today} value={form.doc_date || ''} onChange={event => { if (pickable(event.target.value, today)) setForm({ ...form, doc_date: event.target.value }); }} />
-              </span>
             </div>
           </div>
           <label className="pb-field">ยอดรวม (บาท)<input className="pb-amount" inputMode="decimal" value={form.total} onChange={event => setForm({ ...form, total: event.target.value })} /></label>
@@ -495,8 +519,6 @@ export function Payables() {
           </details>}
           <div className="pb-more">
             {['none', 'failed'].includes(bill.ocr_status) && bill.pages?.length > 0 && <button type="button" className="rc-text-action" disabled={busy} onClick={readAgain}>อ่านบิล</button>}
-            <button type="button" className="rc-text-action" disabled={busy || (bill.pages?.length || 0) >= MAX_PAGES} onClick={addPage}>เพิ่มหน้า</button>
-            <button type="button" className="rc-text-action" disabled={busy} onClick={retake}>ถ่ายใหม่</button>
             <button type="button" className="rc-text-action pb-delete" disabled={busy} onClick={remove}>{confirmDelete ? 'แตะอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
           </div>
           <GlassBar label="บันทึกบิล" className="pb-actions">
@@ -512,10 +534,8 @@ export function Payables() {
         <div className="rc-morning"><div className="pb-bill-head"><IconButton icon="back" label="ย้อนกลับ" onClick={goLogin} /><h1>วางบิลเจ้าหนี้</h1>
           {/* รอบจ่ายแยกเป็นอีกหน้า (เจ้าของ 14 ธ.ค. 69) เปิดที่รอบของวันที่เลือก */}
           <button type="button" className="pb-round-link" onClick={() => { setDone(''); setRound(roundOf(date)); }}><Icon name="calendar" />รอบจ่าย</button></div>
-          {/* แตะวันที่ = ปฏิทินของเครื่อง (ย้อนได้ 400 วัน); แถบด้านล่าง = ย้อน 14 วันแตะเดียว */}
-          <span className="pb-date-pick"><Icon name="calendar" /><strong>{thaiDay(date)}</strong>
-            <input type="date" aria-label={`เลือกวันที่ ตอนนี้ ${thaiDay(date)}`} min={minDate} max={today} value={date} onChange={event => { if (pickable(event.target.value, today)) setDate(event.target.value); }} />
-          </span>
+          {/* ลูกศร = เลื่อนทีละวัน · แตะวันที่ = ปฏิทินของเครื่อง (ย้อนได้ 400 วัน) · แถบด้านล่าง = ย้อน 14 วันแตะเดียว */}
+          <DayStepper label="วันที่บิล" value={date} today={today} minDate={minDate} onChange={setDate} />
         </div>
         <div className="pb-days" role="group" aria-label="วันที่บิล">
           {dayStrip(today, date).map(day => <button key={day.date} type="button" className="pb-day" aria-pressed={day.date === date} onClick={() => setDate(day.date)}>
@@ -536,6 +556,7 @@ export function Payables() {
         </GlassBar>
       </>}
     </main>
-    {showShops && <ShopSheet date={showShops === 'set' ? null : date} many={showShops === 'many'} onPick={showShops === 'many' ? startBatch : showShops === 'set' ? setShop : pickShop} onClose={() => setShowShops(false)} />}
+    {zoom && <ReceivingDialog title={`บิลหน้า ${zoom.page}`} className="pb-zoom" onClose={() => setZoom(null)}><img src={zoom.url} alt={`บิลหน้า ${zoom.page} เต็มจอ`} /></ReceivingDialog>}
+    {showShops && <ShopSheet date={showShops === 'set' ? null : date} many={showShops === 'many'} source={source} onSource={showShops === 'set' ? null : pickSource} onPick={showShops === 'many' ? startBatch : showShops === 'set' ? setShop : pickShop} onClose={() => setShowShops(false)} />}
   </div>;
 }
