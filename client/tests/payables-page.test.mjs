@@ -74,9 +74,16 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.equal(batchBusy([{ state: 'saved' }, { state: 'reading' }]), true); assert.equal(batchBusy([{ state: 'saved' }, { state: 'check' }]), false);
   const page = await read('../src/pages/payables/Payables.jsx');
   assert.match(page, /label="หลายบิล"[^\n]*setShowShops\('many'\)/, 'its own button on the home bar');
-  assert.match(page, /onClick=\{\(\) => onNext\(batch\.date\)\}>\{batch\.pending \? 'ถ่ายใบต่อไป' : 'ถ่ายบิล'\}/, 'the bar button sends the photo with the day on the stepper');
+  assert.match(page, /<PrimaryAction icon="camera" disabled=\{busy\} onClick=\{onNext\}>ถ่ายบิล<\/PrimaryAction>/);
+  // เจ้าของ 15 ธ.ค. 69: "มันต้องเริ่มจากการเลือกวันที่ก่อนถ้ากดหลายบิล"
+  assert.match(page, /\{many && <div className="pb-field"><span className="pb-step-label"><b>1<\/b>วันที่บนบิล<\/span>\s*<DayStepper label="วันที่บนบิล" value=\{date\} today=\{today\} minDate=\{minDate\} onChange=\{onDate\} \/>/, 'many bills: the day comes first, on the shop sheet');
+  assert.match(page, /<b>2<\/b>เลือกร้าน/, 'then the shop');
+  assert.match(page, /const startBatch = shop => \{\s*const filePromise = capture\(\);/, 'and the camera opens within the shop tap');
+  assert.match(page, /filePromise\.then\(file => \{ if \(file\) send\(target, file, date\); \}\)/, 'the photo is sent at once with the day picked first');
+  assert.match(page, /const \{ shop, date: docDate \} = batch;\s*filePromise\.then\(file => \{ if \(file\) send\(shop, file, docDate\); \}\)/, 'later photos use the day on the stepper when the button was tapped');
+  assert.doesNotMatch(page, /batch\.pending|holdPhoto/, 'no photo waits for a day any more');
   assert.doesNotMatch(page, /onNext\(day\.date\)/, 'no day chips that open the camera by surprise (owner 15 Dec 69)');
-  assert.match(page, /const nextPhoto = docDate => \{\s*const filePromise = capture\(\);/, 'and opens the camera within the tap');
+  assert.match(page, /const nextPhoto = \(\) => \{\s*const filePromise = capture\(\);/, 'and opens the camera within the tap');
   assert.match(page, /payablesAPI\.read\(id, \{ keep_date: true, auto_save: true \}\)/);
   assert.match(page, /payablesAPI\.create\(shop\.supplier_key, docDate\)/, 'each bill is created with its own day');
   assert.match(page, /if \(rateLimited\(failure\) && attempt < 3\)/, 'reads wait for the AI quota instead of failing');
@@ -149,8 +156,8 @@ test('payables UX pass: keyboard keeps the field above the bar, batch says what 
   assert.match(page, /root\.addEventListener\('focusin', onFocus\)/);
   assert.match(page, /if \(box\.bottom > visibleBottom\) window\.scrollBy/);
   assert.match(page, /--pb-keyboard/);
-  assert.match(page, /วันที่ของบิลที่ \{sent \+ 1\}/);
-  assert.match(page, /วันที่ถูกแล้ว กด "ถ่ายใบต่อไป" · หมดแล้วกด "เสร็จ"/, 'the batch screen says what to press next');
+  assert.match(page, /วันที่ของบิลใบต่อไป \(บิลที่ \{sent \+ 1\}\)/);
+  assert.match(page, /เลือกวันที่ แล้วกด "ถ่ายบิล" · หมดแล้วกด "เสร็จ"/, 'the batch screen says what to press next');
   assert.match(page, /ส่งแล้ว \{sent\} บิล/);
   assert.match(page, /const readDate = differs \? differs\.bill_date/);
   const css = await read('../src/pages/payables/payables.css');
@@ -232,7 +239,7 @@ test('payables mobile UX: big arrows step one day (never past today), the middle
   assert.match(page, /function DayStepper\(\{ value, today, minDate, onChange, label \}\)/);
   assert.match(page, /aria-label="วันก่อนหน้า"[^\n]*stepDay\(value, -1, today\)/);
   assert.match(page, /aria-label="วันถัดไป" disabled=\{!value \|\| value >= today\}/);
-  assert.equal(page.match(/<DayStepper /g).length, 3, 'home, bill review and many-bills use the same picker');
+  assert.equal(page.match(/<DayStepper /g).length, 4, 'home, bill review, the many-bills sheet and the many-bills screen use the same picker');
   assert.doesNotMatch(page, /pb-chip-calendar/, 'the small "pick a day" chip is gone');
   const css = await read('../src/pages/payables/payables.css');
   assert.match(css, /\.solao \.pb-step \{[^}]*width: 56px; min-height: 60px/, 'arrows are big enough for a thumb');

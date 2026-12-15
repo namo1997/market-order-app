@@ -75,7 +75,7 @@ function PinGate({ onDone, onBack }) {
   </form>;
 }
 
-function ShopSheet({ date, many, source, onSource, onPick, onClose }) {
+function ShopSheet({ date, many, today, minDate, onDate, source, onSource, onPick, onClose }) {
   const [q, setQ] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -89,9 +89,12 @@ function ShopSheet({ date, many, source, onSource, onPick, onClose }) {
   }, [q]);
   // ไม่พิมพ์: ร้านที่วางล่าสุดก่อน แล้วตามด้วยร้านทั้งหมด
   const rows = result && (q.trim() ? result.items : [...(result.recent || []), ...(result.items || [])]);
-  return <ReceivingDialog title={many ? 'เลือกร้าน · หลายบิล' : 'เลือกร้าน'} onClose={onClose}>
+  return <ReceivingDialog title={many ? 'ถ่ายหลายบิล' : 'เลือกร้าน'} onClose={onClose}>
     <div className="rc-stack">
-      <label>ร้าน<input type="search" maxLength={100} value={q} autoFocus placeholder="ค้นหาชื่อร้านหรือรหัสซัพ" onChange={event => setQ(event.target.value)} /></label>
+      {/* หลายบิล (เจ้าของ 15 ธ.ค. 69 "ต้องเริ่มจากการเลือกวันที่ก่อน"): 1 วันที่ → 2 ร้าน → กล้องเปิด */}
+      {many && <div className="pb-field"><span className="pb-step-label"><b>1</b>วันที่บนบิล</span>
+        <DayStepper label="วันที่บนบิล" value={date} today={today} minDate={minDate} onChange={onDate} /></div>}
+      <label>{many ? <span className="pb-step-label"><b>2</b>เลือกร้าน · แตะแล้ว{source === 'album' ? 'เลือกรูป' : 'กล้องเปิด'}ทันที</span> : 'ร้าน'}<input type="search" maxLength={100} value={q} autoFocus={!many} placeholder="ค้นหาชื่อร้านหรือรหัสซัพ" onChange={event => setQ(event.target.value)} /></label>
       {/* แตะร้าน = เปิดกล้องทันที หรือเปิดรูปในเครื่อง (รูปบิลที่มีคนส่งมาให้) ตามที่เลือกตรงนี้ */}
       {onSource && <Segmented label="รูปบิลมาจาก" value={source} onChange={onSource}
         options={[{ value: 'camera', label: 'ถ่ายรูป', icon: 'camera' }, { value: 'album', label: 'รูปในเครื่อง', icon: 'receipt' }]} />}
@@ -107,8 +110,8 @@ function ShopSheet({ date, many, source, onSource, onPick, onClose }) {
   </ReceivingDialog>;
 }
 
-// ถ่ายหลายบิลของร้านเดียว: รูปที่เพิ่งถ่าย + ตัวเลื่อนวันของใบนั้น + บอกว่ากดอะไรต่อ + รายการที่ส่งแล้ว
-// (15 ธ.ค. 69 เจ้าของลองแล้ว "งง ไม่รู้ต้องกดอะไรต่อ ปุ่มเยอะเกิน เรื่องวันที่": เอาปุ่มวัน 7 ปุ่มที่แตะแล้วกล้องเด้งออก เหลือตัวเลื่อนวัน + ปุ่มล่าง 2 ปุ่ม)
+// ถ่ายหลายบิลของร้านเดียว (เจ้าของ 15 ธ.ค. 69 "ต้องเริ่มจากการเลือกวันที่ก่อน"): วันที่ของใบต่อไป → กด "ถ่ายบิล" → ส่งทันทีด้วยวันนั้น ขึ้นเป็นการ์ด
+// วันที่ค้างไว้ให้ใบถัดไป เปลี่ยนเมื่อบิลเป็นคนละวัน · ไม่มีรูปค้างรอ ไม่มีปุ่มวันที่แตะแล้วกล้องเด้ง
 function BatchView({ batch, today, minDate, onDate, onNext, onFinish, onClose, onOpen, busy, error }) {
   const saved = batch.items.filter(item => item.state === 'saved').length;
   const sent = batch.items.filter(item => item.state !== 'deleted').length;
@@ -120,21 +123,18 @@ function BatchView({ batch, today, minDate, onDate, onNext, onFinish, onClose, o
     </div>
     <p className="rc-muted">ส่งแล้ว {sent} บิล · บันทึกแล้ว {saved}{working ? ' · AI กำลังอ่าน' : ''}</p>
     {error && <Toast status="error">{error}</Toast>}
-    {batch.pending ? <div className="pb-batch-photo">
-      <img src={batch.pending.url} alt={`บิลที่ ${sent + 1}`} />
-      <div className="pb-field">
-        <span className="pb-label">วันที่ของบิลที่ {sent + 1}</span>
-        <DayStepper label="วันที่บิลนี้" value={batch.date} today={today} minDate={minDate} onChange={onDate} />
-      </div>
-      <p className="pb-next-step"><Icon name="check" />วันที่ถูกแล้ว กด "ถ่ายใบต่อไป" · หมดแล้วกด "เสร็จ"</p>
-    </div> : <p className="pb-next-step"><Icon name="camera" />กด "ถ่ายบิล" เพื่อถ่ายใบต่อไป · หมดแล้วกด "เสร็จ"</p>}
+    <div className="pb-field">
+      <span className="pb-label">วันที่ของบิลใบต่อไป (บิลที่ {sent + 1})</span>
+      <DayStepper label="วันที่ของบิลใบต่อไป" value={batch.date} today={today} minDate={minDate} onChange={onDate} />
+    </div>
+    <p className="pb-next-step"><Icon name="camera" />เลือกวันที่ แล้วกด "ถ่ายบิล" · หมดแล้วกด "เสร็จ"</p>
     {[...batch.items].reverse().map((item, index) => <BillCard key={item.key} title={batch.shop.name}
       detail={`บิลที่ ${batch.items.length - index} · ${thaiDay(item.date)}${item.bill?.doc_ref ? ` · ${item.bill.doc_ref}` : ''}`}
       state={batchState(item)} tone={itemTone(item)} total={item.bill?.total}
       disabled={!item.id || ['sending', 'deleted'].includes(item.state)} onOpen={() => onOpen(item.id)} />)}
     <GlassBar label="ถ่ายหลายบิล" className="pb-actions">
       <IconButton icon="check" showLabel label="เสร็จ" disabled={busy} onClick={onFinish} />
-      <PrimaryAction icon="camera" disabled={busy} onClick={() => onNext(batch.date)}>{batch.pending ? 'ถ่ายใบต่อไป' : 'ถ่ายบิล'}</PrimaryAction>
+      <PrimaryAction icon="camera" disabled={busy} onClick={onNext}>ถ่ายบิล</PrimaryAction>
     </GlassBar>
   </section>;
 }
@@ -223,7 +223,7 @@ export function Payables() {
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  // ถ่ายหลายบิลของร้านเดียว (เจ้าของ 11 ธ.ค. 69): { shop, date, pending: {file,url}|null, items: [] }
+  // ถ่ายหลายบิลของร้านเดียว (เจ้าของ 11 ธ.ค. 69): { shop, date (วันที่ของใบต่อไป), items: [] }
   const [batch, setBatch] = useState(null);
   const [round, setRound] = useState(null); // หน้ารอบจ่ายที่เปิดอยู่ (null = ไม่ได้เปิด)
   const [zoom, setZoom] = useState(null); // รูปบิลที่เปิดดูเต็มจอ { url, page }
@@ -359,7 +359,6 @@ export function Payables() {
   // วันที่ = ที่คนระบุ (บิลเขียนวันอื่น = เตือน); อ่านยอดได้และไม่มีเตือน = บันทึกเอง; ใบอื่นค้าง "ต้องตรวจ"
   const patchItem = (key, patch) => setBatch(current => current && { ...current, items: current.items.map(item => item.key === key ? { ...item, ...patch } : item) });
   const patchById = (id, patch) => setBatch(current => current && { ...current, items: current.items.map(item => item.id === id ? { ...item, ...patch } : item) });
-  const holdPhoto = file => setBatch(current => current && { ...current, pending: { file, url: URL.createObjectURL(file) } });
   // ขออ่าน (AI บน iMac = เข้าคิว ตอบทันที) ทีละใบ แล้วรอผลแต่ละใบแยกกัน
   const readLater = (key, id) => {
     reads.current = reads.current.then(async () => {
@@ -397,32 +396,26 @@ export function Payables() {
       }
     });
   };
+  // เลือกวันที่ในชีตแล้วแตะร้าน = กล้องเปิดทันที; ถ่ายแล้วส่งเลยด้วยวันที่ที่เลือกไว้
   const startBatch = shop => {
     const filePromise = capture();
+    const target = { supplier_key: shop.supplier_key, name: shop.name };
     setShowShops(false); setDone(''); setError('');
-    setBatch({ shop: { supplier_key: shop.supplier_key, name: shop.name }, date, pending: null, items: [] });
-    filePromise.then(file => { if (file) holdPhoto(file); });
+    setBatch({ shop: target, date, items: [] });
+    filePromise.then(file => { if (file) send(target, file, date); });
   };
-  // แตะวันที่ (หรือ "ถ่ายใบต่อไป"): ใบที่ถือไว้ได้วันนี้ แล้วกล้องเปิดใบต่อไปทันที
-  const nextPhoto = docDate => {
+  // "ถ่ายบิล": กล้องเปิดทันที รูปที่ได้ส่งด้วยวันที่บนตัวเลื่อนวันตอนกด
+  const nextPhoto = () => {
     const filePromise = capture();
-    if (batch.pending) { send(batch.shop, batch.pending.file, docDate); URL.revokeObjectURL(batch.pending.url); }
-    setBatch(current => current && { ...current, date: docDate, pending: null });
-    filePromise.then(file => { if (file) holdPhoto(file); });
+    const { shop, date: docDate } = batch;
+    filePromise.then(file => { if (file) send(shop, file, docDate); });
   };
-  // "เสร็จ" = ส่งใบที่ถืออยู่แล้วกลับหน้าแรกเลย: บิลทุกใบขึ้นเป็นการ์ดใน "ล่าสุด" และยอดขึ้นเองเมื่อ AI อ่านเสร็จ
+  // "เสร็จ" / ย้อนกลับ = กลับหน้าแรก: บิลทุกใบส่งไปแล้ว ขึ้นเป็นการ์ดใน "ล่าสุด" และยอดขึ้นเองเมื่อ AI อ่านเสร็จ (ลบได้จากรายการ)
   const finishBatch = () => {
-    const held = batch.pending;
-    if (held) { send(batch.shop, held.file, batch.date); URL.revokeObjectURL(held.url); }
-    const sent = batch.items.filter(item => !['deleted', 'failed'].includes(item.state)).length + (held ? 1 : 0);
+    const sent = (batch?.items || []).filter(item => !['deleted', 'failed'].includes(item.state)).length;
     setBatch(null); setDone(sent ? `ส่งแล้ว ${sent} บิล` : '');
   };
-  // ย้อนกลับจากถ่ายหลายบิล = ยกเลิกรูปที่ถืออยู่ (ยังไม่ส่ง); บิลที่ส่งแล้วยังอยู่ (ลบได้จากรายการ)
-  const closeBatch = () => {
-    if (batch?.pending) URL.revokeObjectURL(batch.pending.url);
-    const sent = (batch?.items || []).filter(item => item.state !== 'deleted' && item.state !== 'failed').length;
-    setBatch(null); setDone(sent ? `ส่งแล้ว ${sent} บิล` : '');
-  };
+  const closeBatch = finishBatch;
   // ปุ่ม Back ของมือถือ/เบราว์เซอร์ = ปุ่มย้อนกลับบนจอ (กลไกเดียวกับหน้ารับสินค้า); หน้าแรกปล่อยให้ออกตามปกติ
   const backAction = useRef(null);
   backAction.current = zoom ? () => setZoom(null) : showShops ? () => setShowShops(false) : bill ? cancelBill : batch ? closeBatch : round ? () => setRound(null) : null;
@@ -542,6 +535,6 @@ export function Payables() {
       </>}
     </main>
     {zoom && <ReceivingDialog title={`บิลหน้า ${zoom.page}`} className="pb-zoom" onClose={() => setZoom(null)}><img src={zoom.url} alt={`บิลหน้า ${zoom.page} เต็มจอ`} /></ReceivingDialog>}
-    {showShops && <ShopSheet date={showShops === 'set' ? null : date} many={showShops === 'many'} source={source} onSource={showShops === 'set' ? null : pickSource} onPick={showShops === 'many' ? startBatch : showShops === 'set' ? setShop : pickShop} onClose={() => setShowShops(false)} />}
+    {showShops && <ShopSheet date={showShops === 'set' ? null : date} many={showShops === 'many'} today={today} minDate={minDate} onDate={setDate} source={source} onSource={showShops === 'set' ? null : pickSource} onPick={showShops === 'many' ? startBatch : showShops === 'set' ? setShop : pickShop} onClose={() => setShowShops(false)} />}
   </div>;
 }

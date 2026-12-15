@@ -72,8 +72,9 @@
 .pb-file { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
 /* ถ่ายหลายบิล */
-.solao .pb-batch-photo { display: grid; gap: var(--sg-space-3); }
-.solao .pb-batch-photo img { width: 100%; max-height: 30vh; object-fit: contain; border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface-secondary); }
+/* เลขขั้นตอนในชีตหลายบิล: 1 วันที่ → 2 ร้าน */
+.solao .pb-step-label { display: flex; align-items: center; gap: var(--sg-space-2); font-weight: 600; }
+.solao .pb-step-label b { display: grid; place-items: center; flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--sg-action); color: var(--sg-on-action); font-size: var(--sg-type-label); }
 .solao .pb-chip small { font-size: 11px; }
 .solao .pb-chip[aria-pressed='true'] small { color: inherit; }
 /* การ์ดแบบประวัติ (หน้าแรก + ถ่ายหลายบิล): ชื่อร้าน+ยอด บรรทัดบน · วันที่+ป้ายสถานะ บรรทัดล่าง */
