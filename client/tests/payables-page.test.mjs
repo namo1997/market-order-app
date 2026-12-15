@@ -84,6 +84,7 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.match(page, /setDone\(''\); setBatchDate\(''\); setShowShops\('many'\);/, 'every many-bills run starts with no day');
   assert.match(page, /className="rc-option-card" disabled=\{many && !date\}/, 'shops cannot be tapped before the day');
   assert.match(page, /\{value \? thaiDay\(value\) : 'ยังไม่ได้เลือกวันที่'\}/);
+  assert.match(page, /aria-label="วันก่อนหน้า" disabled=\{!value \|\| value <= minDate\}/, 'the arrows do nothing until a day is picked');
   assert.match(page, /filePromise\.then\(file => \{ if \(file\) send\(target, file, batchDate\); \}\)/, 'the photo is sent at once with the day picked first');
   assert.match(page, /if \(!file \|\| !batch\) return;\s*setAskDay\(false\);\s*send\(batch\.shop, file, batch\.date\);/, 'later photos use the day just confirmed; the day sheet stays until the photo is back');
   // เจ้าของ 15 ธ.ค. 69 (หน้าจริง): "พอกดถ่ายหลายอันมันไม่ตอบสนองอันที่ 5 หรือ 6"

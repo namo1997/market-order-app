@@ -36,10 +36,10 @@ function BillPage({ id, page, onZoom }) {
 function DayStepper({ value, today, minDate, onChange, label }) {
   const pick = next => { if (pickable(next, today) && next !== value) onChange(next); };
   return <div className="pb-stepper" role="group" aria-label={label}>
-    <button type="button" className="pb-step sg-press" aria-label="วันก่อนหน้า" disabled={Boolean(value) && value <= minDate} onClick={() => pick(stepDay(value, -1, today))}><Icon name="back" /></button>
+    <button type="button" className="pb-step sg-press" aria-label="วันก่อนหน้า" disabled={!value || value <= minDate} onClick={() => pick(stepDay(value, -1, today))}><Icon name="back" /></button>
     <span className="pb-date-pick" data-empty={!value || undefined}><Icon name="calendar" />
       <span className="pb-date-text"><strong>{value ? thaiDay(value) : 'ยังไม่ได้เลือกวันที่'}</strong><small>{dayTag(value, today)}</small></span>
-      <input type="date" aria-label={`${label} ตอนนี้ ${thaiDay(value)} แตะเพื่อเปิดปฏิทิน`} min={minDate} max={today} value={value || ''} onChange={event => pick(event.target.value)} />
+      <input type="date" aria-label={value ? `${label} ตอนนี้ ${thaiDay(value)} แตะเพื่อเปิดปฏิทิน` : `${label} ยังไม่ได้เลือก แตะเพื่อเปิดปฏิทิน`} min={minDate} max={today} value={value || ''} onChange={event => pick(event.target.value)} />
     </span>
     <button type="button" className="pb-step pb-next sg-press" aria-label="วันถัดไป" disabled={!value || value >= today} onClick={() => pick(stepDay(value, 1, today))}><Icon name="back" /></button>
   </div>;
