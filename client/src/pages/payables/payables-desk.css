@@ -34,7 +34,10 @@
 .solao.pbd textarea { resize: vertical; width: 100%; }
 .solao.pbd input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--sg-action); cursor: pointer; }
 .solao .pbd-inline { display: inline-flex; align-items: center; gap: 6px; }
-.solao .pbd-search { flex: 1 1 280px; min-width: 220px; }
+/* ช่องในหน้าแบบคอมไม่ยืดเต็มแถว (กติกากลางของ .solao ตั้ง input/select กว้าง 100% สำหรับมือถือ) */
+.solao.pbd .pbd-filters select, .solao.pbd .pbd-inline input { width: auto; }
+.solao.pbd .pbd-filters select { max-width: 280px; }
+.solao.pbd .pbd-search { flex: 1 1 280px; width: auto; min-width: 220px; }
 
 .solao .pbd-filters { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3) 0; }
 .solao .pbd-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sg-space-3); margin-bottom: var(--sg-space-3); }

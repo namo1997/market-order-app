@@ -52,7 +52,7 @@ function DeskPage({ id, page }) {
 function ShopSearch({ value, onPick, autoFocus = false }) {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState([]);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(autoFocus); // กล่องเพิ่มบิล: เปิดมาก็เห็นรายชื่อร้านเลย
   useEffect(() => {
     if (!open) return undefined;
     let alive = true;

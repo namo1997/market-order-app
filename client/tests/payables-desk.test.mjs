@@ -83,4 +83,6 @@ test('payables desk page: route, PIN, table, edit panel, bulk actions, upload, e
   assert.match(css, /\.solao \.pb-desk-link \{ display: none; \}/, 'the computer link is hidden on phones');
   const deskCss = await read('../src/pages/payables/payables-desk.css');
   assert.match(deskCss, /@media print/);
+  assert.match(deskCss, /\.solao\.pbd \.pbd-filters select, \.solao\.pbd \.pbd-inline input \{ width: auto; \}/, 'filters sit on one line on a computer');
+  assert.match(page, /const \[open, setOpen\] = useState\(autoFocus\);/, 'the add-bill box lists shops right away');
 });
