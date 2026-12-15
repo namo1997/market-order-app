@@ -4,6 +4,10 @@
 - ฝั่ง server ไม่เปลี่ยนโค้ด (ยังเป็น `GET /api/reports/cashier-daily-summary` ของ a959001) แก้เฉพาะเอกสาร: `AGENTS.md`, `docs/cashier-line-imac.md`
 - ตัวส่งย้ายไปเป็นขั้น `cashierSummaryRelay` ของ `~/line-booking-watch` บน iMac (นอก repo): กลุ่ม "แคชเชียรโซลาวคันคลอง" = KK, "แคชเชียร์ บ้านเจ๊" = SK (เจ้าของยืนยัน 15 ธ.ค.)
 - `scripts/cashier-line-sender.mjs` ไม่ได้ติดตั้งและไม่ใช้ เก็บไว้อ้างอิง
+- เทสต์บน iMac 15 ธ.ค. บนสำเนาในไดรฟ์ข้อมูล `/Volumes/ข้อมูล/ทดสอบระบบ/general-cashflow/4f09eb1/` (commit 4f09eb1 = a959001 + เอกสาร): server 470 ข้อ ผ่าน 461 / ไม่ผ่าน 0 / ข้าม 9 (ต้องใช้ MySQL จริงหรือไฟล์ PDF ตัวอย่างที่มีเฉพาะบน MacBook), Apps Script 17/17, client 63/63 + build ผ่าน
+  - รอบแรก server ไม่ผ่าน 2 ไฟล์ (`accountingExportReceivables.contract/phase4`) เพราะไดรฟ์ exFAT สร้างไฟล์ `._*.json` ในโฟลเดอร์ fixtures แล้วเทสต์อ่านเป็น JSON ลบไฟล์ `._*` ในสำเนาแล้วรันใหม่ผ่าน (log รอบแรกเก็บไว้ที่ `server-test-run1-appledouble.log`) ไม่เกี่ยวกับโค้ด
+- Production ก่อนปล่อย: deployment `7a9b54c0` commit 9359c0f (`/health`) ตรงกับ `cashflow/production-base`; งานนี้ต่างจากฐานแค่ a959001 + เอกสาร
+- ตัวเฝ้า iMac: `~/line-booking-watch` เทสต์ 38/38 บน `/Volumes/ข้อมูล/ทดสอบระบบ/line-booking-watch/cashier-summary-20261215/`
 
 # 14 ธันวาคม 2026 — สรุปขาด/เกินให้แคชเชียร์ทุกวัน 10:30 ผ่าน LINE ของ iMac (ยังไม่ deploy)
 
