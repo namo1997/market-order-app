@@ -105,6 +105,34 @@ export function groupByShop(items = []) {
     .sort((a, b) => b.total - a.total || a.supplier_name.localeCompare(b.supplier_name, 'th'));
 }
 
+// หน้าแรก "ล่าสุด" เป็นการ์ดละร้าน (เจ้าของ 15 ธ.ค. 69): รวมบิลร้านเดียวกัน เรียงตามบิลล่าสุดของร้าน (ลำดับเดิมของรายการ)
+// total = ยอดของใบที่มียอดแล้ว · missing = ใบที่ยังไม่มียอด · reading = AI ยังอ่าน · check = ยังไม่บันทึก (ต้องตรวจ)
+export function groupRecent(rows = []) {
+  const shops = new Map();
+  for (const row of rows) {
+    if (row.status === 'void') continue;
+    const shop = shops.get(row.supplier_key) || { supplier_key: row.supplier_key, supplier_name: row.supplier_name, bills: [], total: 0, counted: 0, missing: 0, reading: 0, check: 0, from: null, to: null };
+    shop.bills.push(row);
+    const value = row.total;
+    if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) shop.missing += 1;
+    else { shop.total = Math.round((shop.total + Number(value)) * 100) / 100; shop.counted += 1; }
+    if (['queued', 'reading', 'pending'].includes(row.ocr_status) && row.status !== 'saved') shop.reading += 1;
+    else if (row.status !== 'saved') shop.check += 1;
+    if (validDay(row.doc_date)) {
+      if (!shop.from || row.doc_date < shop.from) shop.from = row.doc_date;
+      if (!shop.to || row.doc_date > shop.to) shop.to = row.doc_date;
+    }
+    shops.set(row.supplier_key, shop);
+  }
+  return [...shops.values()].map(shop => ({ ...shop, total: shop.counted ? shop.total : null }));
+}
+// ช่วงวันที่สั้นๆ บนการ์ดร้าน: "4–8 พ.ย. 2569" (เดือนเดียวกัน) หรือ "30 ต.ค. 2569 – 2 พ.ย. 2569"
+export const dayRange = (from, to) => {
+  if (!validDay(from) || !validDay(to)) return thaiDay(from || to);
+  if (from === to) return thaiDay(from);
+  return from.slice(0, 7) === to.slice(0, 7) ? `${Number(from.slice(8))}–${thaiDay(to)}` : `${thaiDay(from)} – ${thaiDay(to)}`;
+};
+
 export const baht = value => value === null || value === undefined || value === '' ? '—'
   : Number(value).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // AI บน iMac (เจ้าของ 11 ธ.ค. 69): บิลรอคิว (queued) หรือกำลังอ่าน (reading) — หน้าเว็บรอผลแล้วเติมให้

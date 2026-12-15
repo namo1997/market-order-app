@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { dayTag, stepDay } from '../src/pages/payables/payables-logic.js';
-import { addDays, bangkokToday, batchBusy, batchTotal, groupByShop, payDue, roundOf, sharePercent, shiftRound, billState, inQueue, batchState, canSave, dayLabel, dayStrip, formBody, formOf, toggleNote, hasNote, NOTE_SHORTCUTS, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
+import { addDays, bangkokToday, batchBusy, batchTotal, groupRecent, dayRange, groupByShop, payDue, roundOf, sharePercent, shiftRound, billState, inQueue, batchState, canSave, dayLabel, dayStrip, formBody, formOf, toggleNote, hasNote, NOTE_SHORTCUTS, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
 
 // เจ้าของ 11 ธ.ค. 2569: "วางบิลอยากให้ทำคล้ายๆ /receiving แต่สามารถเลือกวันที่ย้อนหลังง่ายๆ"
 // เลือก: บิลทีละใบ · วันที่บนบิล (AI เติม แก้ด้วยปุ่มลัด) · PIN บัญชี · หน้าแรก = บิลตามวัน + ยอดเดือน
@@ -74,7 +74,7 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.equal(batchBusy([{ state: 'saved' }, { state: 'reading' }]), true); assert.equal(batchBusy([{ state: 'saved' }, { state: 'check' }]), false);
   const page = await read('../src/pages/payables/Payables.jsx');
   assert.match(page, /label="หลายบิล"[^\n]*setShowShops\('many'\)/, 'its own button on the home bar');
-  assert.match(page, /<PrimaryAction icon="camera" disabled=\{busy\} onClick=\{onNext\}>ถ่ายบิล<\/PrimaryAction>/);
+  assert.match(page, /<PrimaryAction icon="camera" disabled=\{busy\} onClick=\{onNext\}>บิลถัดไป<\/PrimaryAction>/);
   // เจ้าของ 15 ธ.ค. 69: "มันต้องเริ่มจากการเลือกวันที่ก่อนถ้ากดหลายบิล"
   assert.match(page, /\{many && <div className="pb-field"><span className="pb-step-label"><b>1<\/b>วันที่บนบิล<\/span>\s*<DayStepper label="วันที่บนบิล" value=\{date\} today=\{today\} minDate=\{minDate\} onChange=\{onDate\} \/>/, 'many bills: the day comes first, on the shop sheet');
   assert.match(page, /<b>2<\/b>\{date \? `เลือกร้าน · แตะแล้ว[^\n]*: 'เลือกร้าน · เลือกวันที่ข้อ 1 ก่อน'\}/, 'then the shop, which says to pick the day first');
@@ -170,7 +170,7 @@ test('payables UX pass: keyboard keeps the field above the bar, batch says what 
   assert.match(page, /root\.addEventListener\('focusin', onFocus\)/);
   assert.match(page, /if \(box\.bottom > visibleBottom\) window\.scrollBy/);
   assert.match(page, /--pb-keyboard/);
-  assert.match(page, /กด "ถ่ายบิล" แล้วเลือกวันที่ของใบนั้น · หมดแล้วกด "เสร็จ"/, 'the batch screen says what to press next');
+  assert.match(page, /กด "บิลถัดไป" แล้วเลือกวันที่ของใบนั้น · หมดแล้วกด "เสร็จ"/, 'the batch screen says what to press next');
   assert.match(page, /ยอดรวม \{sent\} บิล/);
   assert.match(page, /const readDate = differs \? differs\.bill_date/);
   const css = await read('../src/pages/payables/payables.css');
@@ -235,7 +235,7 @@ test('payables LINE channel: the review form picks a shop without the camera; ca
   assert.match(page, /bill\.source === 'line' && <button type="button" className="pb-field pb-shop-pick"/);
   assert.match(page, /onClick=\{\(\) => setShowShops\('set'\)\}/);
   assert.match(page, /showShops === 'set' \? setShop : pickShop/, 'picking a shop for a LINE bill does not open the camera');
-  assert.match(page, /row\.source === 'line' \? ' · LINE' : ''/);
+  assert.match(page, /row\.source === 'line' \? 'LINE' : ''/);
   assert.match(page, /warning\.code !== 'NO_SHOP' \|\| form\.supplier_key === PENDING_SHOP_KEY/, 'the no-shop warning goes once a shop is picked');
   // เจ้าของ 14 ธ.ค. 69 "ไม่ต้องใส่ pin เอาเป็นผมแค่คนเดียวก่อน": ไม่มีช่อง PIN หน้านี้บอกเหตุเมื่อยืนยันไม่สำเร็จเท่านั้น
   const link = await read('../src/pages/payables/PayablesLineLink.jsx');
@@ -300,7 +300,7 @@ test('payables note: a note field with shortcut chips, saved with the bill and s
   assert.match(page, /<textarea className="pb-note" rows=\{2\} maxLength=\{NOTE_MAX\}[^\n]*value=\{form\.note\} onChange=\{event => setForm\(\{ \.\.\.form, note: event\.target\.value \}\)\} \/>/);
   assert.match(page, /NOTE_SHORTCUTS\.map\(phrase => <button key=\{phrase\} type="button" className="pb-chip pb-note-chip" aria-pressed=\{hasNote\(form\.note, phrase\)\}/);
   assert.match(page, /onClick=\{\(\) => setForm\(\{ \.\.\.form, note: toggleNote\(form\.note, phrase\) \}\)\}/);
-  assert.match(page, /\$\{row\.note \? ` · หมายเหตุ: \$\{row\.note\}` : ''\}`\}/, 'the home card shows the note');
+  assert.match(page, /row\.note \? `หมายเหตุ: \$\{row\.note\}` : ''/, 'the home card shows the note');
 });
 
 test('payables batch total and dates after an edit (owner 15 Dec 2026)', async () => {
@@ -322,4 +322,31 @@ test('payables batch total and dates after an edit (owner 15 Dec 2026)', async (
   assert.match(page, /if \(sent && pickable\(batch\.date, today\)\) setDate\(batch\.date\);/, 'the home date follows the last batch date');
   const css = await read('../src/pages/payables/payables.css');
   assert.match(css, /\.pb-batch-sum \{/);
+});
+
+test('payables home: recent bills as one card per supplier (owner 15 Dec 2026)', async () => {
+  const rows = [
+    { id: 9, supplier_key: 'ice', supplier_name: 'น้ำแข็ง', doc_date: '2026-11-08', total: null, status: 'draft', ocr_status: 'queued' },
+    { id: 8, supplier_key: 'veg', supplier_name: 'ผัก', doc_date: '2026-12-14', total: '500', status: 'saved', ocr_status: 'done' },
+    { id: 7, supplier_key: 'ice', supplier_name: 'น้ำแข็ง', doc_date: '2026-11-04', total: '210', status: 'saved', ocr_status: 'done' },
+    { id: 6, supplier_key: 'ice', supplier_name: 'น้ำแข็ง', doc_date: '2026-11-06', total: 90.5, status: 'draft', ocr_status: 'done' },
+    { id: 5, supplier_key: 'ice', supplier_name: 'น้ำแข็ง', doc_date: '2026-11-05', total: 1, status: 'void', ocr_status: 'done' },
+  ];
+  const groups = groupRecent(rows);
+  assert.deepEqual(groups.map(group => group.supplier_key), ['ice', 'veg'], 'shops keep the order of their latest bill');
+  assert.deepEqual(groups[0].bills.map(row => row.id), [9, 7, 6]);
+  assert.equal(groups[0].total, 300.5);
+  assert.deepEqual([groups[0].counted, groups[0].missing, groups[0].reading, groups[0].check], [2, 1, 1, 1]);
+  assert.deepEqual([groups[0].from, groups[0].to], ['2026-11-04', '2026-11-08']);
+  assert.equal(groupRecent([{ id: 1, supplier_key: 'a', supplier_name: 'A', doc_date: '2026-12-01', total: null, status: 'draft', ocr_status: 'failed' }])[0].total, null);
+  assert.equal(dayRange('2026-11-04', '2026-11-08'), '4–8 พ.ย. 2569');
+  assert.equal(dayRange('2026-10-30', '2026-11-02'), '30 ต.ค. 2569 – 2 พ.ย. 2569');
+  assert.equal(dayRange('2026-11-04', '2026-11-04'), '4 พ.ย. 2569');
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /groupRecent\(bills\)\.map\(group => group\.bills\.length === 1 \? homeCard\(group\.bills\[0\], false\)/, 'a shop with one bill stays a plain bill card');
+  assert.match(page, /<ShopGroup key=\{`shop-\$\{group\.supplier_key\}`\} group=\{group\} renderBill=\{homeCard\} \/>/);
+  assert.match(page, /aria-expanded=\{open\} onClick=\{\(\) => setOpen\(value => !value\)\}/, 'tap the shop card to open or close its bills');
+  assert.match(page, /\{open && <div className="pb-group-bills">\{group\.bills\.map\(row => renderBill\(row, true\)\)\}<\/div>\}/);
+  assert.match(page, /onDelete=\{busy \? undefined : \(\) => removeCard\(row\.id\)\}/, 'bills inside a shop card can still be swiped to delete');
+  assert.match(page, /onClick=\{onNext\}>บิลถัดไป<\/PrimaryAction>/, 'the batch button is called next bill');
 });
