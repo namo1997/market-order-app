@@ -90,11 +90,11 @@ function BillCard({ title, detail, state, tone, total, disabled, onOpen, onDelet
     onOpen();
   };
   const shift = onDelete ? (drag ?? (shown ? -SWIPE_TAB : 0)) : 0;
-  return <div className="pb-swipe" data-open={shown || undefined} onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={end}>
+  return <div className="pb-swipe" data-open={shown || undefined} data-dragging={drag != null || undefined} onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={end}>
     {onDelete && <button type="button" className="pb-swipe-delete" tabIndex={shown ? 0 : -1} aria-hidden={!shown} aria-label={`ลบบิล ${title} ${detail}`}
       onClick={() => { setOpen(false); onDelete(); }}><Icon name="delete" />ลบ</button>}
     <button type="button" className="rc-document-card pb-card" data-tone={tone} disabled={disabled} onClick={tap} aria-label={`เปิดบิล ${title} ${detail} ${state}`}
-      style={shift ? { transform: `translateX(${shift}px)` } : undefined} data-dragging={drag != null || undefined}>
+      style={shift ? { transform: `translateX(${shift}px)` } : undefined}>
       <span className="pb-card-top"><strong className="pb-card-name">{title}</strong>
         <span className="pb-card-money" data-empty={total == null || undefined}>{total == null ? (busy ? '…' : 'ยังไม่มียอด') : baht(total)}</span></span>
       <span className="pb-card-sub"><span>{detail}</span>

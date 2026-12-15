@@ -103,10 +103,12 @@
 /* ปัดการ์ดไปทางซ้าย → แท็บ "ลบ" โผล่ทางขวา (การ์ดเลื่อนทับแท็บ) */
 .solao .pb-swipe { position: relative; overflow: hidden; border-radius: var(--sg-radius-md); touch-action: pan-y; }
 .solao .pb-swipe .pb-card { position: relative; transition: transform .18s ease; }
-.solao .pb-swipe .pb-card[data-dragging] { transition: none; }
+.solao .pb-swipe[data-dragging] .pb-card { transition: none; }
 .solao .pb-swipe-delete { position: absolute; top: 0; right: 0; bottom: 0; width: 88px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  border: 0; border-radius: 0 var(--sg-radius-md) var(--sg-radius-md) 0; background: var(--sg-error); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-.solao .pb-swipe:not([data-open]) .pb-swipe-delete { pointer-events: none; }
+  border: 0; border-radius: 0 var(--sg-radius-md) var(--sg-radius-md) 0; background: var(--sg-error); color: var(--sg-error-bg); font: inherit; font-weight: 600; cursor: pointer; }
+/* ปิดอยู่ = ซ่อนแท็บ (ไม่ให้สีโผล่ที่ขอบการ์ด) รอการ์ดเลื่อนกลับก่อนค่อยซ่อน */
+.solao .pb-swipe:not([data-open]) .pb-swipe-delete { pointer-events: none; visibility: hidden; transition: visibility 0s .18s; }
+.solao .pb-swipe[data-dragging] .pb-swipe-delete { visibility: visible; transition: none; }
 @media (prefers-reduced-motion: reduce) { .solao .pb-swipe .pb-card { transition: none; } }
 /* ปุ่มเปิดหน้ารอบจ่าย มุมขวาของหัวหน้าแรก */
 .solao .pb-round-link { margin-left: auto; flex-shrink: 0; display: inline-flex; align-items: center; gap: var(--sg-space-2); min-height: var(--sg-touch); padding: 0 var(--sg-space-4);
