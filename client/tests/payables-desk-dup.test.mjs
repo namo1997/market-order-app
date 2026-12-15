@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { DUPLICATE_CODES, EMPTY_FILTERS, INFO_WARNINGS, MAX_RANGE_DAYS, MAX_SHOP_RANGE_DAYS, RANGE_PRESETS, csvName, filterRows, isDuplicate, listQuery, longRangeShop, mergeShops,
+import { catalogShops, deskStateLabel, deskStatus, longRange, DUPLICATE_CODES, EMPTY_FILTERS, INFO_WARNINGS, MAX_RANGE_DAYS, MAX_SHOP_RANGE_DAYS, RANGE_PRESETS, csvName, filterRows, isDuplicate, listQuery, longRangeShop, mergeShops,
   presetRange, rangeError, readView, receivingDoc, rowWarnings, viewToStore, warnCounts, warningBillId } from '../src/pages/payables/payables-desk-logic.js';
 
 // 15 ธ.ค. 2569 รอบ 4: บิลซ้ำ 3 แบบ เปิดบิลอีกใบได้ · ใบรับของยอดไม่ตรง · "ทั้งปีของร้านนี้" (ร้านเดียวย้อนได้ 366 วัน)
@@ -33,8 +33,8 @@ test('payables desk duplicates: the other bill id and the receiving document lin
   for (const bad of [undefined, null, 0, -1, 1.5, 'x', '7; drop', Number.MAX_SAFE_INTEGER + 2]) assert.equal(warningBillId({ bill_id: bad }, 3), null, String(bad));
   assert.equal(warningBillId({ bill_id: 3 }, 3), null, 'never points at itself');
   assert.deepEqual(receivingDoc({ code: 'RECEIVED_DIFF', document_id: 812, doc_date: '2026-12-09', total: 980.5 }),
-    { id: 812, href: '/admin/receiving/812', label: 'ใบรับ #812 · 9 ธ.ค. 2569 · ยอด 980.50' });
-  assert.deepEqual(receivingDoc({ code: 'RECEIVED', document_id: 312 }), { id: 312, href: '/admin/receiving/312', label: 'ใบรับ #312' }, 'warnings saved before stage 4 only had the id');
+    { id: 812, href: '/admin/receiving/812', label: 'เปิดใบรับ #812 (9 ธ.ค. 2569 · ยอด 980.50) ในแท็บใหม่' });
+  assert.deepEqual(receivingDoc({ code: 'RECEIVED', document_id: 312 }), { id: 312, href: '/admin/receiving/312', label: 'เปิดใบรับ #312 ในแท็บใหม่' }, 'warnings saved before stage 4 only had the id');
   assert.equal(receivingDoc({ code: 'RECEIVED', document_id: '../x' }), null);
   assert.equal(receivingDoc({ code: 'DUPLICATE', document_id: 5 }), null);
 });
@@ -96,4 +96,38 @@ test('payables desk page wiring (stage 4): open the other bill through the guard
   for (const file of ['../src/pages/payables/PayablesDesk.jsx', '../src/pages/payables/payables-desk-logic.js']) {
     assert.doesNotMatch(await read(file), /[\uFEFF\u00A0\u2028\u2029]/, `${file} has no BOM or irregular whitespace`);
   }
+});
+
+// รอบ 5 (15 ธ.ค. 2569 ตรวจหน้าคอมกับหลังบ้านจำลอง): ตัวเลือกร้านตอนช่วงยาว · บิลที่ลบขึ้น "ลบแล้ว" · ลิงก์ใบรับไม่พูดซ้ำ
+test('payables desk stage 5: long-range shop choices come from the shop register; a deleted bill is "ลบแล้ว"', () => {
+  assert.equal(longRange(presetRange('shopYear', today)), true);
+  assert.equal(longRange({ from: '2026-10-01', to: '2026-12-02' }), false, '62 days is a normal range');
+  assert.equal(longRange({ from: '2026-10-01', to: '2026-12-03' }), true, 'long even without a shop (the error state still needs every shop)');
+  for (const bad of [null, {}, { from: '2026-12-05', to: '2026-12-01' }, { from: 'x', to: '2026-12-01' }]) assert.equal(longRange(bad), false, JSON.stringify(bad));
+  assert.deepEqual(catalogShops({ recent: [{ supplier_key: 'sm:2', name: ' ข ' }], items: [{ supplier_key: 'pg:9', name: 'ก' }, { supplier_key: 'none', name: 'ยังไม่รู้ร้าน' },
+    { supplier_key: "sm:1' OR 1", name: 'x' }, { supplier_key: 'sm:3', name: '' }, null] }), [{ key: 'sm:2', name: 'ข' }, { key: 'pg:9', name: 'ก' }]);
+  assert.deepEqual(catalogShops(null), []); assert.deepEqual(catalogShops({ items: 'x' }), []);
+  assert.deepEqual(mergeShops(mergeShops(catalogShops({ items: [{ supplier_key: 'sm:2', name: 'ข' }] }), [{ key: 'sm:7', name: 'ร้านเคยเห็น' }]), []).map(shop => shop.key), ['sm:2', 'sm:7'],
+    'the register and the shops seen are merged (the dropdown stays usable if the register fails)');
+  const gone = { id: 20, status: 'void', ocr_status: 'done', supplier_key: 'sm:1' };
+  assert.equal(deskStatus(gone), 'void');
+  assert.equal(deskStateLabel(gone, () => 'ยังไม่บันทึก'), 'ลบแล้ว');
+  assert.equal(deskStateLabel({ status: 'draft' }, () => 'ยังไม่บันทึก'), 'ยังไม่บันทึก');
+  assert.equal(deskStatus({ status: 'saved', ocr_status: 'done' }), 'saved');
+});
+
+test('payables desk stage 5 wiring: shop register in long ranges, deleted-bill chip, short receiving link', async () => {
+  const page = await read('../src/pages/payables/PayablesDesk.jsx');
+  assert.match(page, /const longMode = longRange\(range\);/);
+  assert.match(page, /if \(!authed \|\| !longMode \|\| catalog !== null\) return undefined;/, 'the register loads once, only when a long range is shown');
+  assert.match(page, /payablesAPI\.suppliers\(''\)\.then\(result => \{ if \(alive\) setCatalog\(catalogShops\(result\)\); \}\)/);
+  assert.match(page, /if \(needsPin\(failure\)\) \{ fail\(failure\); return; \} setCatalog\(\[\]\);/, '401/403 go through fail; other failures keep the shops seen');
+  assert.match(page, /longMode \? mergeShops\(mergeShops\(catalog \|\| \[\], knownShops\), shopOptions\(rows \|\| \[\]\)\) : shopOptions\(rows \|\| \[\]\)/, 'normal ranges keep the shops of the loaded rows');
+  assert.match(page, /<option value="">\{longMode \? 'ทุกร้าน \(ดูได้ไม่เกิน 62 วัน\)' : `ทุกร้าน \(\$\{shopList\.length\}\)`\}<\/option>/);
+  assert.match(page, /\{deskStateLabel\(row, billState\)\}<\/span>/);
+  assert.match(page, /aria-label=\{doc\.label\}/);
+  assert.match(page, />เปิดใบรับ ↗<\/a>/);
+  assert.doesNotMatch(page, /\{doc\.label\} ↗/, 'the link does not repeat the warning text');
+  const css = await read('../src/pages/payables/payables-desk.css');
+  assert.match(css, /\.solao \.pbd-tag\[data-status='void'\] \{/);
 });

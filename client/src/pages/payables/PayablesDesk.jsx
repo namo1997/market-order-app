@@ -8,7 +8,7 @@ import { MAX_BACK_DAYS, addDays, bangkokToday, billState, canSave, formBody, for
 import { DELETED_LIMIT, EMPTY_FILTERS, LIST_LIMIT, PAID_NOTE_MAX, PAY_FILTERS, PAY_METHODS, RANGE_PRESETS, SHOP_KEY_RE, SOURCE_FILTERS, STATUS_FILTERS, VIEW_KEY, WARN_FILTERS, baht, bulkEditOf,
   bulkEditProblem, bulkEditReport, bulkEditStep, bulkEditSummary, bulkPayReport, bulkPaySummary, bulkSavable, csvName, deletedBy, deletedWhen, deskStatus, deskTotals, draftOk, filterRows,
   filterSummary, filtersActive, firstDir, historyLine, isDuplicate, isPaid, mergeBill, paidInfo, payBody, payFormOf, payFormProblem, payLabel, payState, payStep, payTotals, pickedTotal,
-  listQuery, longRangeShop, mergeShops, presetRange, rangeError, rangeLabel, readView, receivingDoc, restoreNote, restoreReport, rowWarnings, sentFull, sentLabel, shopOptions, shopSummary, sortRows, toCsv, unpayReport, uploadNote, viewToStore, warningBillId,
+  catalogShops, deskStateLabel, listQuery, longRange, longRangeShop, mergeShops, presetRange, rangeError, rangeLabel, readView, receivingDoc, restoreNote, restoreReport, rowWarnings, sentFull, sentLabel, shopOptions, shopSummary, sortRows, toCsv, unpayReport, uploadNote, viewToStore, warningBillId,
   warnCounts, warningText } from './payables-desk-logic';
 import '../receiving/receiving.css';
 import './payables.css';
@@ -76,7 +76,7 @@ function ShopSearch({ value, onPick, autoFocus = false }) {
 
 function StatusTag({ row }) {
   const status = deskStatus(row);
-  return <span className="pbd-tag" data-status={status}>{status === 'reading' && <span className="sg-spinner" aria-hidden="true" />}{billState(row)}</span>;
+  return <span className="pbd-tag" data-status={status}>{status === 'reading' && <span className="sg-spinner" aria-hidden="true" />}{deskStateLabel(row, billState)}</span>;
 }
 
 // เครื่องหมายคำเตือนในแถว: ไอคอน + จำนวน ข้อความเต็มอยู่ใน title และ aria-label
@@ -196,8 +196,8 @@ function WarningItem({ warning, selfId, onOpenBill }) {
   const doc = receivingDoc(warning);
   return <li data-code={warning.code}><Icon name="warning" /><span>{warning.message}
     {other && onOpenBill && <> <button type="button" className="pbd-link" onClick={() => onOpenBill(other)}>เปิดบิล #{other}</button></>}
-    {doc && <> <a className="pbd-link" href={doc.href} target="_blank" rel="noopener noreferrer"
-      title="เปิดใบรับของในแท็บใหม่ (ต้องเข้าระบบสั่งของด้วยบัญชีแอดมินหรือบัญชี)">{doc.label} ↗</a></>}</span></li>;
+    {doc && <> <a className="pbd-link" href={doc.href} target="_blank" rel="noopener noreferrer" aria-label={doc.label}
+      title="เปิดใบรับของในแท็บใหม่ (ต้องเข้าระบบสั่งของด้วยบัญชีแอดมินหรือบัญชี)">เปิดใบรับ ↗</a></>}</span></li>;
 }
 
 // แผงขวา: แก้บิลใบที่เลือก
@@ -502,6 +502,8 @@ export function PayablesDesk() {
   const [loadedRows, setRows] = useState(null);
   const [loadedKey, setLoadedKey] = useState('');
   const [knownShops, setKnownShops] = useState([]); // ร้านที่เคยเห็นในรายการ: ใช้เลือกร้านอื่นตอนดูทั้งปีของร้านเดียว
+  // ทะเบียนร้าน (GET /suppliers ตัวเดียวกับช่องค้นร้านในแผง) โหลดครั้งเดียวเมื่อเข้าช่วงยาวครั้งแรก · null = ยังไม่โหลด · โหลดไม่ได้ = [] ใช้ร้านที่เคยเห็นแทน
+  const [catalog, setCatalog] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -584,8 +586,18 @@ export function PayablesDesk() {
   const totals = useMemo(() => deskTotals(filtered), [filtered]);
   const pays = useMemo(() => payTotals(filtered), [filtered]);
   const shops = useMemo(() => shopSummary(filterRows(rows || [], { ...filters, shop: '' })), [rows, filters]);
-  // ดูทั้งปีของร้านเดียว: รายการมีร้านเดียว ตัวเลือกร้านจึงใช้ร้านที่เคยเห็น (เปลี่ยนร้าน = โหลดปีของร้านนั้น)
-  const shopList = useMemo(() => (longShop ? mergeShops(knownShops, shopOptions(rows || [])) : shopOptions(rows || [])), [rows, longShop, knownShops]);
+  // ช่วงยาว (ดูทั้งปีของร้านเดียว หรือล้างร้านจนขึ้นข้อความเตือน): ตัวเลือกร้าน = ทะเบียนร้าน + ร้านที่เคยเห็น (เลือกแล้วโหลดปีของร้านนั้น)
+  // ช่วงปกติ: ร้านในรายการที่โหลด พร้อมจำนวน เหมือนเดิม
+  const longMode = longRange(range);
+  useEffect(() => {
+    if (!authed || !longMode || catalog !== null) return undefined;
+    let alive = true;
+    payablesAPI.suppliers('').then(result => { if (alive) setCatalog(catalogShops(result)); })
+      .catch(failure => { if (!alive) return; if (needsPin(failure)) { fail(failure); return; } setCatalog([]); }); // PIN หมด = ใส่ PIN ใหม่แล้วลองอีกครั้ง
+    return () => { alive = false; };
+  }, [authed, longMode, catalog, fail]);
+  const shopList = useMemo(() => (longMode ? mergeShops(mergeShops(catalog || [], knownShops), shopOptions(rows || [])) : shopOptions(rows || [])),
+    [rows, longMode, knownShops, catalog]);
   const pickedRows = filtered.filter(row => picked.has(row.id));
   const savable = pickedRows.filter(bulkSavable);
   const pickedSum = pickedTotal(pickedRows);
@@ -766,7 +778,7 @@ export function PayablesDesk() {
       <div className="pbd-row">
         <input ref={searchRef} type="search" className="pbd-search" placeholder="ค้นหา ร้าน เลขที่บิล ยอด หมายเหตุ  ( / )" value={filters.q} onChange={event => setFilters({ ...filters, q: event.target.value })} aria-label="ค้นหา" />
         <select value={filters.shop} onChange={event => setFilters({ ...filters, shop: event.target.value })} aria-label="ร้าน">
-          <option value="">{longShop ? 'ทุกร้าน (ดูได้ไม่เกิน 62 วัน)' : `ทุกร้าน (${shopList.length})`}</option>
+          <option value="">{longMode ? 'ทุกร้าน (ดูได้ไม่เกิน 62 วัน)' : `ทุกร้าน (${shopList.length})`}</option>
           {shopList.map(shop => <option key={shop.key} value={shop.key}>{shop.name}</option>)}
           {filters.shop && !shopList.some(shop => shop.key === filters.shop) && <option value={filters.shop}>ร้านที่เลือกไว้ (ไม่มีบิลในช่วงนี้)</option>}
         </select>

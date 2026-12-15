@@ -41,6 +41,11 @@ export function rangeError(from, to, shop = '') {
 }
 // ช่วงยาวเกิน 62 วันของร้านเดียว: โหลดเฉพาะร้านนั้นจาก server ('' = ช่วงปกติ โหลดทุกร้านแล้วกรองในหน้า หรือช่วงใช้ไม่ได้)
 export const longRangeShop = (range, shop) => (realShop(shop) && !rangeError(range?.from, range?.to, shop) && daysBefore(range.from, range.to) > MAX_RANGE_DAYS ? shop : '');
+// ช่วงยาวเกิน 62 วัน (ถูกต้องตามวันที่) ไม่ว่ามีร้านหรือยัง: ตัวเลือกร้านต้องเลือกได้ทุกร้าน (ทั้งตอนดูทั้งปี และตอนล้างร้านจนขึ้นข้อความเตือน)
+export const longRange = range => validDay(range?.from) && validDay(range?.to) && range.from <= range.to && daysBefore(range.from, range.to) > MAX_RANGE_DAYS;
+// รายชื่อร้านจาก /suppliers (ร้านที่วางบิลล่าสุด + ทะเบียนร้าน) → { key, name } เฉพาะรหัสร้านจริง
+export const catalogShops = result => [...(Array.isArray(result?.recent) ? result.recent : []), ...(Array.isArray(result?.items) ? result.items : [])]
+  .filter(row => row && realShop(row.supplier_key) && String(row.name || '').trim()).map(row => ({ key: row.supplier_key, name: String(row.name).trim() }));
 // คำขอรายการบิล: ช่วงปกติ = ทุกร้าน (เปลี่ยนร้านไม่ต้องโหลดใหม่) · ช่วงยาว = ใส่ supplier_key
 export const listQuery = (range, shop = '') => (shop ? { from: range.from, to: range.to, supplier_key: shop } : { from: range.from, to: range.to });
 // ร้านที่เคยเห็นในรายการ (ตัวเลือกร้านตอนดูทั้งปี ที่รายการมีแค่ร้านเดียว) เรียงชื่อ ไม่ซ้ำ
@@ -48,7 +53,10 @@ export const mergeShops = (known = [], more = []) => [...new Map([...known, ...m
   .sort((a, b) => a.name.localeCompare(b.name, 'th'));
 
 // สถานะสำหรับตัวกรอง: บันทึกแล้ว / AI กำลังอ่าน / ต้องตรวจ (ยังไม่บันทึก)
-export const deskStatus = row => row.status === 'saved' ? 'saved' : inQueue(row) || row.ocr_status === 'pending' ? 'reading' : 'check';
+// บิลที่ลบแล้ว (เปิดจากคำเตือน "บิลซ้ำ" ของอีกใบ) = 'void' ไม่ใช่ร่าง/บันทึกแล้ว · รายการปกติไม่มีบิลที่ลบ
+export const deskStatus = row => row.status === 'void' ? 'void' : row.status === 'saved' ? 'saved' : inQueue(row) || row.ocr_status === 'pending' ? 'reading' : 'check';
+// ป้ายสถานะ: บิลที่ลบขึ้น "ลบแล้ว" ที่เหลือใช้ป้ายเดียวกับหน้ามือถือ (billState)
+export const deskStateLabel = (row, billState) => (row?.status === 'void' ? 'ลบแล้ว' : billState(row));
 export const STATUS_FILTERS = [
   { value: 'all', label: 'ทั้งหมด' },
   { value: 'check', label: 'ต้องตรวจ' },
@@ -86,7 +94,8 @@ export function receivingDoc(warning) {
   const id = Number(warning.document_id);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const facts = [validDay(warning.doc_date) ? thaiDay(warning.doc_date) : '', warning.total != null && Number.isFinite(Number(warning.total)) ? `ยอด ${baht(warning.total)}` : ''].filter(Boolean);
-  return { id, href: `/admin/receiving/${id}`, label: `ใบรับ #${id}${facts.length ? ` · ${facts.join(' · ')}` : ''}` };
+  // ข้อความเตือนบอกเลขใบรับ วันที่ และยอดอยู่แล้ว ลิงก์จึงเป็นแค่ "เปิดใบรับ ↗" · label ใช้เป็นชื่อลิงก์สำหรับโปรแกรมอ่านจอ
+  return { id, href: `/admin/receiving/${id}`, label: `เปิดใบรับ #${id}${facts.length ? ` (${facts.join(' · ')})` : ''} ในแท็บใหม่` };
 }
 export const warningText = row => rowWarnings(row).map(warning => String(warning.message || warning.code || '').trim()).filter(Boolean).join(' · ');
 export const WARN_FILTERS = [

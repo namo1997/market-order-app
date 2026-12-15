@@ -77,6 +77,7 @@
 .solao .pbd-tag .sg-spinner { width: 12px; height: 12px; }
 .solao .pbd-tag[data-status='saved'] { background: var(--sg-ok-bg); color: var(--sg-ok); }
 .solao .pbd-tag[data-status='check'] { background: var(--sg-review-bg); color: var(--sg-review); }
+.solao .pbd-tag[data-status='void'] { background: var(--sg-error-bg); color: var(--sg-error); }
 .solao .pbd-keys { margin-top: var(--sg-space-2); font-size: 13px; }
 /* คำเตือนในแถว · บิลซ้ำเป็นสีแดง */
 .solao .pbd-warn { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; padding: 0 6px; border-radius: var(--sg-radius-pill); background: var(--sg-review-bg); color: var(--sg-review);
