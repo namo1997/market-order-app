@@ -2,7 +2,7 @@
 
 บันทึกประวัติการแก้ไข (ภาษาไทย) ตามกติกาใน `AGENTS.md`
 
-## 2026-12-15 — วางบิลเจ้าหนี้: เลือกวันที่และถ่ายรูปบนมือถือให้ง่ายขึ้น — สถานะ: **Local (ยังไม่ deploy) · branch `market/payables-mobile-ux-20261215` commit `598bb87`** (รอบก่อน `587cead`, `9ffbced`, `566151f`)
+## 2026-12-15 — วางบิลเจ้าหนี้: เลือกวันที่และถ่ายรูปบนมือถือให้ง่ายขึ้น — สถานะ: **Production 15 ธ.ค. 2569 11:50 (deployment `630ac8e3-b625-4f82-95ad-387b3c731dc2` จาก `ae4b2e3` ด้วย `railway up` จาก git archive สะอาด `~/market-order-releases/ae4b2e3`, log `~/market-order-releases/ae4b2e3-deploy.log`; ฐานก่อนหน้า `0134628c` = c9a50c8 ตรวจหลังถือกุญแจแล้วไม่มีใคร deploy ทับ; `/health/db` 200, `/payables` 200, `GET /api/payables/bills` ไม่มี PIN 401; chunk `Payables-feAqop2Q.js` ที่ให้บริการมีข้อความใหม่ "วันที่ถูกแล้ว · ถ่ายรูป" และไม่มี "ใบถัดไป"; log หลังขึ้นไม่มี error; กุญแจ market-order/production โดย claude iMac; ไม่ได้แก้ตัวแปร Railway)** · branch `market/payables-mobile-ux-20261215` (รอบก่อนปล่อย `587cead`, `9ffbced`, `566151f`, `598bb87`)
 
 - เจ้าของ: "แก้ไข ux ในมือถือ เลือกวันที่ ถ่ายรูป ให้ใช้งานง่ายกว่านี้หน่อย" — แก้เฉพาะหน้าเว็บ `/payables` ไม่แตะหลังบ้าน ตาราง หรือตัวแปร Railway
 - เลือกวันที่: ตัวเลื่อนวันแบบเดียวกันทั้ง 3 จอ (หน้าแรก, ตรวจบิล, ถ่ายหลายบิล) — ลูกศรใหญ่ซ้าย/ขวา (56×60px) เลื่อนทีละวัน ไม่เกินวันนี้ ย้อนได้ 400 วันตาม server; แตะตรงกลางเปิดปฏิทินของเครื่อง; ใต้วันที่บอกวันในสัปดาห์และ "วันนี้/เมื่อวาน/N วันก่อน"; ปุ่มลัดเดิม (แถบ 14 วัน, ตามบิล/วันนี้/เมื่อวาน/2 วันก่อน, ปุ่มวันของถ่ายหลายบิล) ยังอยู่; ปุ่มเล็ก "เลือกวัน" เอาออก
@@ -211,6 +211,8 @@
 - เจ้าของเลือก 9 ธ.ค.: คงหน้า "ขนาดลังตอนรับของ" (`product_purchase_packs`) แยกจากหน่วยซื้อของ PO คลังใน `product_supplier_master_links` (หน้า `/admin/settings/product-units`) ไม่รวมกัน
 - เทสต์ใหม่ `server/tests/beverage-stock-source.test.mjs`, `server/tests/beverage-close-count.test.mjs`, `client/tests/close-count-variance.test.mjs`, `client/tests/receiving-pack-count.test.mjs`; ปรับเทสต์ที่ตรวจลำดับพารามิเตอร์ SQL เดิม (fix-m, fix-n, round-p-ocr, supplier-products harness, receiving-fake-db)
 ## 2026-12-01 — ใส่กติกา "เทสต์ก่อน → ขึ้น GitHub → deploy" (เจ้าของสั่ง 30 พ.ย. 2569) ลง `AGENTS.md` — สถานะ: **Local รอรวมเข้า `market/production-base` พร้อม deploy รอบถัดไป**
+
+- 15 ธ.ค. 2569: รวมเข้า `market/production-base` แล้วพร้อมรอบปล่อย `ae4b2e3` (deployment `630ac8e3`)
 
 - กติกานี้เดิมอยู่แค่ใน `main` (commit `e210ec8`, `6621eff`) branch ฐานที่ใช้ทำงานและ deploy จึงไม่เห็น คัดลอกหัวข้อเดิมมาไว้บนสุดของ `AGENTS.md` ไม่แก้ถ้อยคำเดิม
 - เพิ่มหนึ่งบรรทัดสำหรับ Mac ร้าน: ใช้ไดรฟ์ข้อมูล `/Volumes/ข้อมูล/ทดสอบระบบ/` แทน SSD และเทียบผลกับ Production ว่าข้อมูลไม่เพี้ยน (เจ้าของสั่ง 1 ธ.ค. 2569)
