@@ -186,7 +186,7 @@ test('payables history cards: home lists the latest bills, batch shows the same 
   assert.match(page, /<h2 className="pb-recent-title">ล่าสุด<\/h2>/);
   assert.equal((page.match(/<BillCard /g) || []).length, 2, 'home and batch share one card');
   // เจ้าของ 15 ธ.ค. 69: "การ์ดสามารถกดเลื่อนซ้ายขึ้นแท็บลบ"
-  assert.match(page, /<div className="pb-swipe" data-open=\{shown \|\| undefined\} onTouchStart=\{start\} onTouchMove=\{move\} onTouchEnd=\{end\} onTouchCancel=\{end\}>/, 'cards swipe');
+  assert.match(page, /<div className="pb-swipe" data-open=\{shown \|\| undefined\} data-dragging=\{drag != null \|\| undefined\} onTouchStart=\{start\} onTouchMove=\{move\} onTouchEnd=\{end\} onTouchCancel=\{end\}>/, 'cards swipe');
   assert.match(page, /className="pb-swipe-delete" tabIndex=\{shown \? 0 : -1\} aria-hidden=\{!shown\}/, 'the delete tab is reachable only once swiped open');
   assert.match(page, /from\.way = Math\.abs\(dx\) > Math\.abs\(dy\) \? 'x' : 'y';/, 'only a sideways swipe moves the card, the page still scrolls');
   assert.match(page, /if \(shown\) \{ setOpen\(false\); return; \}\s*onOpen\(\);/, 'tapping an open card closes the tab instead of opening the bill');
