@@ -286,3 +286,23 @@ test('payables desk extras page wiring: marks, filter, picked sum, bulk edit, se
   assert.match(css, /@media print \{[\s\S]*\.solao \.pbd-bulkedit, \.solao \.pbd-col-sent \{ display: none !important; \}/, 'bulk edit box and sender columns do not print');
   assert.match(css, /\.solao\.pbd \.pbd-bulkedit input\[type=date\] \{ width: auto; \}/);
 });
+
+// เจ้าของ 15 ธ.ค. 2569 "ทำทางเข้าระบบที่เป็น Claude โดยตรง ไว้ใช้ทดสอบ ... แต่ผู้ใช้ต้องไม่เห็น": ป้ายขึ้นเฉพาะ session ของ Claude ไม่มีทางเข้าบนหน้าเว็บ
+test('payables desk Claude test mode: badge and test-bill tag only when the server says agent; no visible way in for people', async () => {
+  const page = await read('../src/pages/payables/PayablesDesk.jsx');
+  const api = await read('../src/api/payables.js');
+  assert.match(api, /whoami: \(\) => data\(apiClient\.get\(`\$\{base\}\/whoami`, config\(\)\)\)/, 'whoami sends the same session header as every call');
+  assert.match(page, /payablesAPI\.whoami\(\)\.then\(me => \{ if \(alive\) setWho\(\{ token, agent: me\?\.agent === true \}\); \}\)\.catch\(\(\) => \{ if \(alive\) setWho\(\{ token, agent: false \}\); \}\)/, 'only an explicit agent:true shows the badge; errors hide it');
+  assert.match(page, /const agent = authed && who\.agent && who\.token === payablesSession\.get\(\);/, 'logging out or a new PIN session hides the badge at once');
+  assert.match(page, /\{agent && <span className="pbd-agent" role="status">โหมดทดสอบ · Claude<\/span>\}/);
+  assert.match(page, /\{row\.is_test === true && <span className="pbd-src pbd-test">ทดสอบ<\/span>\}/);
+  // ไม่มีปุ่ม ลิงก์ หรือหน้าให้คนเข้าเป็น Claude: session ใส่ใน sessionStorage จากนอกหน้าเว็บเท่านั้น
+  const app = await read('../src/App.jsx');
+  for (const [name, text] of [['PayablesDesk.jsx', page], ['api/payables.js', api], ['App.jsx', app], ['Payables.jsx', await read('../src/pages/payables/Payables.jsx')]]) {
+    assert.doesNotMatch(text, /agent\/session|agent\/log|PAYABLES_AGENT/, `${name} has no way in`);
+  }
+  assert.doesNotMatch(app, /path="[^"]*(agent|claude)[^"]*"/i, 'no route for it');
+  assert.doesNotMatch(await read('../src/pages/payables/Payables.jsx'), /whoami|โหมดทดสอบ/, 'the phone page is unchanged');
+  const css = await read('../src/pages/payables/payables-desk.css');
+  assert.match(css, /\.solao \.pbd-agent \{/); assert.match(css, /\.solao \.pbd-test \{/);
+});

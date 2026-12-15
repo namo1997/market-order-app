@@ -28,6 +28,8 @@ const QUEUE_COLUMNS = {
   // ช่องทาง LINE OA (14 ธ.ค. 69): source = app | line; line_message_id กันบิลซ้ำเมื่อ LINE ส่ง webhook ซ้ำ
   source: "VARCHAR(10) NOT NULL DEFAULT 'app'",
   line_message_id: 'VARCHAR(40) NULL UNIQUE',
+  // บิลทดสอบของ Claude (เจ้าของสั่ง 15 ธ.ค. 2569): 1 = สร้างจาก session ของ Claude เท่านั้น คน/ตัวอ่าน iMac/LINE ไม่เห็น
+  is_test: 'TINYINT(1) NOT NULL DEFAULT 0',
 };
 async function createTables(db) {
   await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_bills (
@@ -94,6 +96,20 @@ ${Object.entries(QUEUE_COLUMNS).map(([name, type]) => `    ${name} ${type},`).jo
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     used_at DATETIME NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // บันทึกการเข้าของ Claude (เจ้าของสั่ง 15 ธ.ค. 2569 "บันทึกว่าเป็น Claude ที่เข้ามา แต่ผู้ใช้ต้องไม่เห็น"): ไม่มีหน้าให้ผู้ใช้ดู
+  // ไม่เก็บ token, ค่าใน query หรือ body — เก็บแค่ทาง ชื่อ query ที่อนุญาต ผลตอบ และเลขบิล
+  await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_agent_log (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    sid VARCHAR(40) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    method VARCHAR(8) NOT NULL,
+    path VARCHAR(200) NOT NULL,
+    query_summary VARCHAR(200) NULL,
+    status_code SMALLINT NULL,
+    bill_id BIGINT UNSIGNED NULL,
+    action VARCHAR(60) NOT NULL,
+    KEY idx_agent_log_sid (sid, id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 }
 
 const fail = (message, code = 'VALIDATION_FAILED') => { throw createReceivingError(code, message); };
@@ -113,27 +129,52 @@ const num = value => value === null || value === undefined ? null : Number(value
 // DATE อ่านเป็นข้อความจาก SQL เสมอ ไม่ขึ้นกับ timezone ของเครื่อง
 const SELECT_BILL = `SELECT b.*, DATE_FORMAT(b.doc_date, '%Y-%m-%d') AS doc_date_iso FROM receiving_payable_bills b`;
 
-const view = (row, images = []) => ({
+// ---- Claude เข้าทดสอบ (เจ้าของสั่ง 15 ธ.ค. 2569): อ่านได้ทุกบิล เขียนได้เฉพาะบิลทดสอบ (is_test = 1) ที่ตัวเองสร้าง
+// บิลทดสอบไม่มีให้ใครเห็นนอกจาก session ของ Claude: ไม่มี actor (ตัวอ่าน iMac, LINE) = ไม่ใช่ Claude = มองไม่เห็น
+export const AGENT_NAME = 'Claude (ทดสอบ)';
+export const AGENT_READ_ONLY_MESSAGE = 'Claude แก้ได้เฉพาะบิลทดสอบที่ตัวเองสร้าง บิลจริงอ่านได้อย่างเดียว';
+const isAgent = actor => actor?.agent === true;
+const isTest = row => Number(row?.is_test) === 1;
+// ต่อท้าย WHERE: คนทั่วไปไม่เห็นบิลทดสอบ
+const hideTest = (actor, column = 'is_test') => (isAgent(actor) ? '' : ` AND ${column} = 0`);
+// รายการบิลของคนทั่วไป: กรองบิลทดสอบในตารางย่อย (MySQL 8 รวมเข้ากับคำสั่งหลักเอง ใช้ index เดิม) WHERE ของแต่ละแบบคงเดิม
+const selectBills = actor => (isAgent(actor) ? SELECT_BILL
+  : "SELECT b.*, DATE_FORMAT(b.doc_date, '%Y-%m-%d') AS doc_date_iso FROM (SELECT * FROM receiving_payable_bills b WHERE b.is_test = 0) b");
+function writable(row, actor) {
+  if (isAgent(actor) && !isTest(row)) throw createReceivingError('AGENT_READ_ONLY', AGENT_READ_ONLY_MESSAGE, 403);
+  return row;
+}
+// ด่านในชั้น route ใช้ถามก่อนให้ Claude เขียน (เลขบิลไม่ถูกต้อง = ไม่ใช่บิลทดสอบ)
+export async function isTestBill(db, id) {
+  if (typeof id !== 'string' || !/^[1-9]\d{0,15}$/.test(id)) return false;
+  const [rows] = await db.query('SELECT is_test FROM receiving_payable_bills WHERE id = ?', [Number(id)]);
+  return rows.length > 0 && isTest(rows[0]);
+}
+
+const view = (row, images = [], actor = null) => ({
   id: Number(row.id), supplier_key: row.supplier_key, supplier_name: row.supplier_name, period: row.period, status: row.status,
   doc_ref: row.doc_ref || null, doc_date: row.doc_date_iso || null, total: num(row.total),
   total_source: row.total_source || null, shop_name_read: row.shop_name_read || null, doc_kind: row.doc_kind || null,
   lines: json(row.lines_json, []), warnings: json(row.warnings_json, []), ocr_status: row.ocr_status, ocr_error: row.ocr_error || null, note: row.note || null,
   created_by_name: row.created_by_name || null, created_at: row.created_at, updated_at: row.updated_at, source: row.source || 'app',
   pages: images.map(image => ({ id: Number(image.id), page_no: Number(image.page_no) })),
+  // ช่องนี้มีเฉพาะคำตอบของ Claude (คำตอบของคนทั่วไปเหมือนเดิมทุกตัวอักษร)
+  ...(isAgent(actor) ? { is_test: isTest(row) } : {}),
 });
 
-async function loadRow(db, id, lock = false) {
+// บิลทดสอบ + คนที่ไม่ใช่ Claude (รวมตัวอ่าน iMac ที่ไม่มี actor) = "ไม่พบบิล" แบบเดียวกับบิลที่ไม่มีอยู่
+async function loadRow(db, id, actor = null, lock = false) {
   const [rows] = await db.query(`${SELECT_BILL} WHERE b.id = ?${lock ? ' FOR UPDATE' : ''}`, [id]);
-  if (!rows.length) fail('ไม่พบบิล', 'NOT_FOUND');
+  if (!rows.length || (isTest(rows[0]) && !isAgent(actor))) fail('ไม่พบบิล', 'NOT_FOUND');
   return rows[0];
 }
 async function pagesOf(db, id) {
   const [rows] = await db.query('SELECT id, page_no FROM receiving_payable_bill_images WHERE bill_id = ? ORDER BY page_no', [id]);
   return rows;
 }
-export async function getBill(db, { id }) {
+export async function getBill(db, { id, actor = null }) {
   const billId = positiveId(id);
-  return view(await loadRow(db, billId), await pagesOf(db, billId));
+  return view(await loadRow(db, billId, actor), await pagesOf(db, billId), actor);
 }
 
 const chosenDate = (value, today) => {
@@ -157,14 +198,16 @@ export async function createBill(db, { actor, body = {}, now = new Date() }) {
   const parsed = parseKey(body?.supplier_key);
   const date = chosenDate(body?.doc_date, bangkokDate(now));
   const name = await supplierName(db, parsed);
-  const [result] = await db.query(`INSERT INTO receiving_payable_bills (supplier_key, supplier_name, period, status, doc_date, created_by, created_by_name)
-    VALUES (?, ?, ?, 'draft', ?, ?, ?)`, [parsed.key, name, periodOfDate(date), date, actor.userId, actor.name]);
-  return getBill(db, { id: String(result.insertId) });
+  // Claude สร้าง = บิลทดสอบเสมอ ชื่อผู้สร้างตายตัว (คำสั่งของคนทั่วไปเหมือนเดิม)
+  const agent = isAgent(actor);
+  const [result] = await db.query(`INSERT INTO receiving_payable_bills (supplier_key, supplier_name, period, status, doc_date, created_by, created_by_name${agent ? ', is_test' : ''})
+    VALUES (?, ?, ?, 'draft', ?, ?, ?${agent ? ', 1' : ''})`, [parsed.key, name, periodOfDate(date), date, actor.userId, agent ? AGENT_NAME : actor.name]);
+  return getBill(db, { id: String(result.insertId), actor });
 }
 
-export async function uploadPage(db, { id, body = {} }) {
+export async function uploadPage(db, { id, body = {}, actor = null }) {
   const billId = positiveId(id);
-  const row = await loadRow(db, billId);
+  const row = writable(await loadRow(db, billId, actor), actor);
   if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
   const pageNo = Number(body?.page_no);
   if (!Number.isInteger(pageNo) || pageNo < 1 || pageNo > MAX_PAYABLE_PAGES) fail(`หน้าบิลต้องอยู่ระหว่าง 1–${MAX_PAYABLE_PAGES}`);
@@ -177,8 +220,9 @@ export async function uploadPage(db, { id, body = {} }) {
 
 async function findDuplicates(db, row, docRef) {
   if (!docRef || isPendingShop(row.supplier_key)) return [];
+  // บิลจริงไม่ถูกเตือนว่าซ้ำกับบิลทดสอบ; บิลทดสอบเทียบกับบิลจริงได้ (ใช้ลองเรื่องบิลซ้ำ)
   const [rows] = await db.query(`SELECT id, doc_ref, DATE_FORMAT(doc_date, '%Y-%m-%d') AS doc_date, total FROM receiving_payable_bills
-    WHERE supplier_key = ? AND id <> ? AND status = 'saved' AND doc_ref IS NOT NULL`, [row.supplier_key, Number(row.id)]);
+    WHERE supplier_key = ? AND id <> ? AND status = 'saved' AND doc_ref IS NOT NULL${isTest(row) ? '' : ' AND is_test = 0'}`, [row.supplier_key, Number(row.id)]);
   return rows.filter(other => sameRef(other.doc_ref, docRef)).map(other => ({ id: Number(other.id), doc_date: other.doc_date || null, total: num(other.total) }));
 }
 async function findReceived(db, row, docRef) {
@@ -197,7 +241,7 @@ const warningsFor = async (db, row, bill, dateSource, keptDate = null) =>
 async function resolveShop(db, readName) {
   if (!readName) return null;
   const [learned] = await db.query(`SELECT supplier_key, supplier_name, shop_name_read FROM receiving_payable_bills
-    WHERE status = 'saved' AND supplier_key <> ? AND shop_name_read IS NOT NULL ORDER BY id DESC LIMIT 500`, [PENDING_SHOP.key]);
+    WHERE status = 'saved' AND supplier_key <> ? AND shop_name_read IS NOT NULL AND is_test = 0 ORDER BY id DESC LIMIT 500`, [PENDING_SHOP.key]);
   return matchShop(readName, { learned, catalog: await catalog(db, '', 1000) });
 }
 async function setShop(db, billId, shop) {
@@ -230,12 +274,14 @@ async function applyRead(db, row, result, { keepDate, autoSave, now }) {
     JSON.stringify(bill.lines), JSON.stringify(warnings), model, status, billId]);
   const saved = await getBill(db, { id: String(billId) });
   // บิลที่มาทาง LINE: ใส่คิวให้ iMac พิมพ์ผลตอบในแชท (ไม่ใช้ push)
-  if (row.source === 'line') await queueLineNotice(db, saved, { lineMessageId: row.line_message_id });
+  if (row.source === 'line' && !isTest(row)) await queueLineNotice(db, saved, { lineMessageId: row.line_message_id });
   return saved;
 }
 const readFlags = options => ({ keepDate: options?.keep_date === true, autoSave: options?.auto_save === true });
-async function readableRow(db, billId) {
-  const row = await loadRow(db, billId);
+async function readableRow(db, billId, actor) {
+  const row = writable(await loadRow(db, billId, actor), actor);
+  // บิลทดสอบไม่เข้าคิว iMac และไม่เรียก API (ไม่ให้กินโควตา/ไม่ให้ตัวอ่านเห็น) — ลองต่อด้วยการกรอกยอดเอง
+  if (isTest(row)) throw createReceivingError('AGENT_TEST_NO_READ', 'บิลทดสอบส่งให้ AI อ่านไม่ได้ (ไม่เข้าคิว iMac) กรอกยอดเองในฟอร์มแทน', 409);
   if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
   const [[{ pages }]] = await db.query('SELECT COUNT(*) AS pages FROM receiving_payable_bill_images WHERE bill_id = ?', [billId]);
   if (!Number(pages)) fail('ถ่ายรูปบิลก่อน');
@@ -248,12 +294,12 @@ export const payablesReader = (env = process.env) => (String(env.PAYABLES_AI_REA
 // ขออ่านบิล: แบบ iMac = เข้าคิวแล้วตอบทันที (ocr_status 'queued'); แบบ API = อ่านเลย
 export async function readBill(db, { actor, id, read = extractBillWithVision, now = new Date(), options = {}, reader = payablesReader() }) {
   const billId = positiveId(id);
-  const row = await readableRow(db, billId);
+  const row = await readableRow(db, billId, actor);
   const flags = readFlags(options);
   if (reader === 'imac') {
     await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'queued', read_keep_date = ?, read_auto_save = ?, ocr_claim = NULL, ocr_claimed_at = NULL,
       ocr_queued_at = NOW(), ocr_attempts = 0, ocr_error = NULL WHERE id = ?`, [flags.keepDate ? 1 : 0, flags.autoSave ? 1 : 0, billId]);
-    return getBill(db, { id: String(billId) });
+    return getBill(db, { id: String(billId), actor });
   }
   const [images] = await db.query('SELECT page_no, mime_type, size_bytes, image_data FROM receiving_payable_bill_images WHERE bill_id = ? ORDER BY page_no', [billId]);
   const rateKey = `payable:${actor.rateKey}`;
@@ -278,7 +324,7 @@ export async function readBill(db, { actor, id, read = extractBillWithVision, no
 const CLAIM_STALE_MINUTES = 15;
 const MAX_ATTEMPTS = 3;
 export async function runnerStatus(db) {
-  const [rows] = await db.query(`SELECT ocr_status, COUNT(*) AS n FROM receiving_payable_bills WHERE status <> 'void' AND ocr_status IN ('queued', 'reading') GROUP BY ocr_status`);
+  const [rows] = await db.query(`SELECT ocr_status, COUNT(*) AS n FROM receiving_payable_bills WHERE status <> 'void' AND is_test = 0 AND ocr_status IN ('queued', 'reading') GROUP BY ocr_status`);
   const count = name => Number(rows.find(row => row.ocr_status === name)?.n || 0);
   return { queued: count('queued'), reading: count('reading') };
 }
@@ -292,7 +338,7 @@ export const PAYABLE_REF_HINT = `กติกาเพิ่มสำหรั�
 export async function runnerClaim(db, { now = new Date() } = {}) {
   const claim = crypto.randomUUID();
   const [result] = await db.query(`UPDATE receiving_payable_bills SET ocr_status = 'reading', ocr_claim = ?, ocr_claimed_at = NOW(), ocr_attempts = ocr_attempts + 1
-    WHERE status <> 'void' AND (ocr_status = 'queued' OR (ocr_status = 'reading' AND ocr_claimed_at < NOW() - INTERVAL ${CLAIM_STALE_MINUTES} MINUTE))
+    WHERE status <> 'void' AND is_test = 0 AND (ocr_status = 'queued' OR (ocr_status = 'reading' AND ocr_claimed_at < NOW() - INTERVAL ${CLAIM_STALE_MINUTES} MINUTE))
     ORDER BY ocr_queued_at, id LIMIT 1`, [claim]);
   if (!result.affectedRows) return { task: null };
   const [rows] = await db.query(`${SELECT_BILL} WHERE b.ocr_claim = ? LIMIT 1`, [claim]);
@@ -341,9 +387,9 @@ export async function runnerRelease(db, { id, body = {} }) {
 }
 
 // แก้/บันทึกจากฟอร์มตรวจ: เปลี่ยนวันที่ = ย้ายเดือนที่นับยอดตามไปด้วย; บันทึกต้องมีวันที่และยอดรวม
-export async function updateBill(db, { id, body, now = new Date() }) {
+export async function updateBill(db, { id, body, now = new Date(), actor = null }) {
   const billId = positiveId(id);
-  let row = await loadRow(db, billId);
+  let row = writable(await loadRow(db, billId, actor), actor);
   if (row.status === 'void') fail('บิลนี้ถูกลบแล้ว', 'NOT_DRAFT');
   const edits = validation(() => editsFromBody(body, { today: bangkokDate(now) }));
   // เลือกร้าน (บิลจาก LINE ที่ AI จับคู่ร้านไม่ได้ หรือเปลี่ยนร้าน): ต้องเป็นร้านในทะเบียน
@@ -364,12 +410,12 @@ export async function updateBill(db, { id, body, now = new Date() }) {
   const warnings = [...kept, ...await warningsFor(db, row, bill, null)];
   await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?, total_source = ?, note = ?, status = ?, warnings_json = ? WHERE id = ?`,
     [bill.doc_ref, bill.doc_date, bill.doc_date ? periodOfDate(bill.doc_date) : row.period, bill.total, bill.total_source, bill.note, bill.status, JSON.stringify(warnings), billId]);
-  return getBill(db, { id: String(billId) });
+  return getBill(db, { id: String(billId), actor });
 }
 
-export async function voidBill(db, { id }) {
+export async function voidBill(db, { id, actor = null }) {
   const billId = positiveId(id);
-  await loadRow(db, billId);
+  writable(await loadRow(db, billId, actor), actor);
   await db.query(`UPDATE receiving_payable_bills SET status = 'void' WHERE id = ?`, [billId]);
   return { id: billId, status: 'void' };
 }
@@ -387,25 +433,25 @@ const rangeOf = query => {
   if ((Date.parse(`${query.to}T00:00:00Z`) - Date.parse(`${query.from}T00:00:00Z`)) / 86400000 > 62) fail('ช่วงวันที่ยาวเกิน 62 วัน');
   return [query.from, query.to];
 };
-export async function summary(db, { query = {}, now = new Date() }) {
+export async function summary(db, { query = {}, now = new Date(), actor = null }) {
   const range = rangeOf(query);
   if (range) {
-    const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total FROM receiving_payable_bills WHERE doc_date BETWEEN ? AND ? AND status <> 'void'`, range);
+    const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total FROM receiving_payable_bills WHERE doc_date BETWEEN ? AND ? AND status <> 'void'${hideTest(actor)}`, range);
     return { from: range[0], to: range[1], ...summarize(rows) };
   }
   const period = periodOf(query.period, now);
-  const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total FROM receiving_payable_bills WHERE period = ? AND status <> 'void'`, [period]);
+  const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total FROM receiving_payable_bills WHERE period = ? AND status <> 'void'${hideTest(actor)}`, [period]);
   return { period, ...summarize(rows) };
 }
 
 // บิลของวันที่เลือก / ช่วงวัน (หน้ารวม) ตามวันที่บนบิล หรือของร้านในเดือน
 export const RECENT_LIMIT = 30;
-export async function listBills(db, { query = {} }) {
+export async function listBills(db, { query = {}, actor = null }) {
   // ล่าสุด (เจ้าของ 14 ธ.ค. 69 "ต้องขึ้นเป็นการ์ดแบบประวัติเลย"): บิลที่เพิ่งถ่าย ใหม่สุดก่อน ไม่ว่าวันที่บนบิลเป็นวันไหน
   if (query.recent !== undefined) {
     if (String(query.recent) !== '1') fail('รายการไม่ถูกต้อง');
-    const [rows] = await db.query(`${SELECT_BILL} WHERE b.status <> 'void' ORDER BY b.id DESC LIMIT ${RECENT_LIMIT}`);
-    return { items: rows.map(row => view(row)) };
+    const [rows] = await db.query(`${selectBills(actor)} WHERE b.status <> 'void' ORDER BY b.id DESC LIMIT ${RECENT_LIMIT}`);
+    return { items: rows.map(row => view(row, [], actor)) };
   }
   const params = [];
   let where = `b.status <> 'void'`;
@@ -420,8 +466,8 @@ export async function listBills(db, { query = {} }) {
     where += ' AND b.period = ?'; params.push(query.period);
   }
   if (query.supplier_key) { where += ' AND b.supplier_key = ?'; params.push(parseKey(query.supplier_key).key); }
-  const [rows] = await db.query(`${SELECT_BILL} WHERE ${where} ORDER BY b.doc_date DESC, b.id DESC LIMIT ${range ? 2000 : 500}`, params);
-  return { items: rows.map(row => view(row)) };
+  const [rows] = await db.query(`${selectBills(actor)} WHERE ${where} ORDER BY b.doc_date DESC, b.id DESC LIMIT ${range ? 2000 : 500}`, params);
+  return { items: rows.map(row => view(row, [], actor)) };
 }
 
 // ร้านสำหรับเลือก: ไม่พิมพ์ = ร้านที่วางบิลล่าสุด + รายชื่อร้านทั้งหมด (เปิดมาก็เลือกได้เลย); พิมพ์ = ค้นทะเบียนซัพ + กลุ่มสินค้าเดิม
@@ -445,7 +491,7 @@ export async function searchSuppliers(db, { query = {} }) {
   if (q.length > 100) fail('คำค้นร้านยาวเกินกำหนด');
   if (q) return { recent: [], items: await catalog(db, q, 30) };
   const [recent] = await db.query(`SELECT supplier_key, supplier_name AS name, MAX(id) AS last_id FROM receiving_payable_bills
-    WHERE status <> 'void' AND supplier_key <> '${PENDING_SHOP.key}' GROUP BY supplier_key, supplier_name ORDER BY last_id DESC LIMIT 8`);
+    WHERE status <> 'void' AND is_test = 0 AND supplier_key <> '${PENDING_SHOP.key}' GROUP BY supplier_key, supplier_name ORDER BY last_id DESC LIMIT 8`);
   const recentKeys = new Set(recent.map(row => row.supplier_key));
   return { recent: recent.map(row => ({ supplier_key: row.supplier_key, name: row.name, code: null })),
     items: (await catalog(db, '', 200)).filter(row => !recentKeys.has(row.supplier_key)) };
@@ -508,11 +554,35 @@ export async function finishLineLink(db, { lineUserId, nonce }) {
   return { display_name: rows[0].display_name || null };
 }
 
-export async function pageImage(db, { id, page }) {
+// รูปของบิลทดสอบ: คนทั่วไปและตัวอ่าน iMac ได้ "ไม่พบหน้าบิล" (ต่อตารางด้วยเลขบิลตัวเลข ไม่มีเรื่อง collation)
+export async function pageImage(db, { id, page, actor = null }) {
   const billId = positiveId(id);
   const pageNo = Number(page);
   if (!Number.isInteger(pageNo) || pageNo < 1 || pageNo > MAX_PAYABLE_PAGES) fail('ไม่พบหน้าบิล', 'NOT_FOUND');
-  const [rows] = await db.query('SELECT mime_type, image_data FROM receiving_payable_bill_images WHERE bill_id = ? AND page_no = ?', [billId, pageNo]);
+  const [rows] = await db.query(`SELECT i.mime_type, i.image_data FROM receiving_payable_bill_images i JOIN receiving_payable_bills b ON b.id = i.bill_id
+    WHERE i.bill_id = ? AND i.page_no = ?${hideTest(actor, 'b.is_test')}`, [billId, pageNo]);
   if (!rows.length) fail('ไม่พบหน้าบิล', 'NOT_FOUND');
   return { mime: rows[0].mime_type, data: rows[0].image_data };
+}
+
+// ---- บันทึกการเข้าของ Claude: พังก็ไม่ทำให้คำขอพัง (เขียนหลังตอบไปแล้ว) และไม่มีทางให้ session อื่นอ่าน
+export async function logAgentAccess(db, entry) {
+  try {
+    await ensurePayablesTables(db);
+    const billId = /^[1-9]\d{0,15}$/.test(String(entry?.bill_id ?? '')) ? Number(entry.bill_id) : null;
+    const status = Number.isInteger(entry?.status_code) ? entry.status_code : null;
+    await db.query(`INSERT INTO receiving_payable_agent_log (sid, method, path, query_summary, status_code, bill_id, action) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [entry?.sid ? String(entry.sid).slice(0, 40) : null, String(entry?.method || '').slice(0, 8), String(entry?.path || '').slice(0, 200),
+        entry?.query_summary ? String(entry.query_summary).slice(0, 200) : null, status, billId, String(entry?.action || '').slice(0, 60)]);
+    return true;
+  } catch (error) {
+    console.warn('[payables agent] บันทึกการเข้าไม่สำเร็จ', error?.code || error?.message || error);
+    return false;
+  }
+}
+export async function agentLog(db, { limit } = {}) {
+  const take = Math.min(Math.max(Number.parseInt(limit, 10) || 100, 1), 500);
+  const [rows] = await db.query(`SELECT id, sid, created_at, method, path, query_summary, status_code, bill_id, action FROM receiving_payable_agent_log ORDER BY id DESC LIMIT ${take}`);
+  return { items: rows.map(row => ({ id: Number(row.id), sid: row.sid || null, created_at: row.created_at, method: row.method, path: row.path,
+    query_summary: row.query_summary || null, status_code: row.status_code === null ? null : Number(row.status_code), bill_id: row.bill_id === null ? null : Number(row.bill_id), action: row.action })) };
 }

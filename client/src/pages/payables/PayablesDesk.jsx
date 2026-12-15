@@ -316,6 +316,17 @@ export function PayablesDesk() {
   const [bulkEditing, setBulkEditing] = useState(false);
   const [panelRev, setPanelRev] = useState(0); // แก้หลายใบโดนบิลที่เปิดอยู่: เปลี่ยน key ให้แผงโหลดบิลใหม่
   const [upload, setUpload] = useState(false);
+  // session ทดสอบของ Claude (เจ้าของสั่ง 15 ธ.ค. 2569): ป้ายในหัวหน้า + ป้ายบิลทดสอบ — คนที่เข้าด้วย PIN/บัญชีไม่เห็นอะไรเพิ่ม และไม่มีปุ่ม/ลิงก์เข้า
+  // ผูกคำตอบกับ session ที่ถาม: ออก/เข้าใหม่ด้วย PIN ป้ายหายทันทีโดยไม่ต้องรอคำตอบใหม่
+  const [who, setWho] = useState({ token: '', agent: false });
+  useEffect(() => {
+    if (!authed) return undefined;
+    const token = payablesSession.get();
+    let alive = true;
+    payablesAPI.whoami().then(me => { if (alive) setWho({ token, agent: me?.agent === true }); }).catch(() => { if (alive) setWho({ token, agent: false }); });
+    return () => { alive = false; };
+  }, [authed]);
+  const agent = authed && who.agent && who.token === payablesSession.get();
   useEffect(() => {
     const text = viewToStore({ preset, range, filters, sort, view });
     if (!text) return;
@@ -475,7 +486,8 @@ export function PayablesDesk() {
 
   return <div className="solao pbd" lang="th" data-panel={activeId ? 'open' : undefined}>
     <header className="pbd-top">
-      <div className="pbd-title"><span className="rc-brand">SOLAO</span><h1>วางบิลเจ้าหนี้ <small>แบบคอม</small></h1></div>
+      <div className="pbd-title"><span className="rc-brand">SOLAO</span><h1>วางบิลเจ้าหนี้ <small>แบบคอม</small></h1>
+        {agent && <span className="pbd-agent" role="status">โหมดทดสอบ · Claude</span>}</div>
       <div className="pbd-row">
         <button type="button" className="pbd-btn pbd-primary" onClick={() => { setDone(''); setUpload(true); }}><Icon name="plus" />เพิ่มบิลจากไฟล์</button>
         <button type="button" className="pbd-btn" disabled={!filtered.length} onClick={exportCsv}><Icon name="receipt" />ส่งออก CSV</button>
@@ -560,7 +572,7 @@ export function PayablesDesk() {
             {filtered.map(row => <tr key={row.id} id={`pbd-row-${row.id}`} aria-selected={row.id === activeId} data-picked={picked.has(row.id) || undefined} onClick={event => { if (!event.target.closest('input')) openBill(row.id); }}>
               <td className="pbd-check"><input type="checkbox" aria-label={`เลือกบิล ${row.supplier_name} ${thaiDay(row.doc_date)}`} checked={picked.has(row.id)} onChange={() => toggle(row.id)} /></td>
               <td className="pbd-date">{thaiDay(row.doc_date)}</td>
-              <td><button type="button" className="pbd-open" onClick={event => { event.stopPropagation(); openBill(row.id); }}>{row.supplier_name}</button>{row.source === 'line' && <span className="pbd-src">LINE</span>}<WarnMark row={row} /></td>
+              <td><button type="button" className="pbd-open" onClick={event => { event.stopPropagation(); openBill(row.id); }}>{row.supplier_name}</button>{row.source === 'line' && <span className="pbd-src">LINE</span>}{row.is_test === true && <span className="pbd-src pbd-test">ทดสอบ</span>}<WarnMark row={row} /></td>
               <td>{row.doc_ref || <span className="pbd-muted">—</span>}</td>
               <td className="pbd-num">{row.total == null ? <span className="pbd-muted">—</span> : baht(row.total)}</td>
               <td><StatusTag row={row} /></td>

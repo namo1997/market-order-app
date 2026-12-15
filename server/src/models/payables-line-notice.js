@@ -64,8 +64,9 @@ const table = db => { ready ??= ensureTable(db).catch(error => { ready = null; t
 export const resetLineNoticeTableForTests = () => { ready = null; };
 
 /** ใส่คิวหลังอ่านเสร็จ (เฉพาะบิลที่มาทาง LINE) ใบละครั้งเดียว — พังก็ไม่ทำให้การอ่านบิลพัง */
+// บิลทดสอบของ Claude (15 ธ.ค. 69) ไม่มีวันมาทาง LINE แต่กันไว้อีกชั้น: ไม่แจ้งอะไรออกไปหาคน
 export async function queueLineNotice(db, bill, { lineMessageId } = {}) {
-  if (!bill || bill.source !== 'line' || !/^\d{1,40}$/.test(String(lineMessageId || ''))) return false;
+  if (!bill || bill.source !== 'line' || Number(bill.is_test) === 1 || !/^\d{1,40}$/.test(String(lineMessageId || ''))) return false;
   try {
     await table(db);
     const [result] = await db.query('INSERT IGNORE INTO receiving_payable_line_notices (bill_id, line_message_id, text) VALUES (?, ?, ?)',
