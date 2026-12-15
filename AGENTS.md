@@ -68,6 +68,8 @@
 
 ก่อนแก้ระบบใด เปิด `docs/modules/README.md` และ entry ใน `docs/modules/modules.json` เพื่อดูไฟล์ ตาราง tests และบั๊กที่รู้แล้วของโมดูลนั้น **งานรับสินค้า (receiving-app) ให้เปิด `docs/modules/receiving-codemap.md` ก่อน — ตารางหน้าจอ → component/logic/CSS/API/เทสต์ หาไฟล์ได้ทันทีไม่ต้อง grep ทั้ง repo; เพิ่ม/ย้ายไฟล์ต้องแก้แผนที่ใน commit เดียวกัน (เทสต์ `receiving-codemap` ตรวจ)** อ้างบั๊กด้วยรหัส (เช่น `ORD-01`) และอัปเดตสถานะในเอกสารโมดูลเมื่อแก้แล้ว
 
+**วางบิลเจ้าหนี้ (`/payables`, `/payables/desk`, `/api/payables`)** — route, ตาราง (`receiving_payable_*` รวม `receiving_payable_agent_log`, `receiving_payable_bill_events`), คอลัมน์ที่เติมภายหลัง (`is_test`, `voided_*`, `status_before_void`, `paid_*`), รหัสคำเตือนบิลซ้ำ/ใบรับของ, env (`PAYABLES_PIN`, `PAYABLES_RUNNER_TOKEN`, `PAYABLES_AI_READER`, `PAYABLES_AGENT_TOKEN` — ชื่อและกติกาเท่านั้น ห้ามใส่ค่าในไฟล์) และตัวช่วย `server/scripts/payables-agent-session.mjs` อยู่ที่ `docs/modules/payables.md` แก้ส่วนใดให้อัปเดตเอกสารนั้นใน commit เดียวกัน
+
 ## บันทึกประวัติการทำงาน (บังคับทุกงาน)
 
 ตามคำสั่งผู้ใช้ 6 ต.ค. 2026 ทุกงานที่แก้ source, config, schema, flow หรือ deploy ต้องบันทึกประวัติในการแก้เดียวกัน ทั้ง Claude, Codex และ AI อื่น

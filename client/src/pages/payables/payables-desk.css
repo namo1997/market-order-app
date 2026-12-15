@@ -146,6 +146,8 @@
 .solao .pbd-dialog h2 { margin: 0; font-size: 18px; font-weight: 700; }
 
 .solao .pbd-leave { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3); border: 1px solid var(--sg-review); border-radius: var(--sg-radius-sm); background: var(--sg-review-bg); color: var(--sg-text); }
+.solao .pbd-gone { margin: 0; padding: var(--sg-space-3); border: 1px solid var(--sg-error); border-radius: var(--sg-radius-md); background: var(--sg-error-bg); color: var(--sg-error); font-weight: 600; }
+.solao .pbd-chip:disabled { opacity: .5; cursor: not-allowed; }
 .solao .pbd-range-error { padding: var(--sg-space-5); border: 1px solid var(--sg-error); border-radius: var(--sg-radius-md); background: var(--sg-error-bg); color: var(--sg-error); font-weight: 600; }
 .solao .pbd-print-head { display: none; }
 /* หน้า "ที่ลบ" (15 ธ.ค. 69): แถวไม่เปิดแผงแก้ · ปุ่มกู้คืนต่อแถว */

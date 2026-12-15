@@ -57,6 +57,8 @@ function fakeDb() {
   const db = { bills, images, users, links, notices, async query(sql, params = []) {
     const s = sql.replace(/\s+/g, ' ').trim();
     if (s.startsWith('CREATE TABLE') || s.startsWith('SELECT COLUMN_NAME') || s.startsWith('ALTER TABLE')) return [[]];
+    // index รูปซ้ำมีอยู่แล้ว (ไม่ให้เทสต์ไปเปิด connection จริงของ pool เพื่อสร้าง index)
+    if (s.startsWith('SELECT INDEX_NAME')) return [[{ name: 'idx_payable_image_sha' }]];
     if (s.startsWith('SELECT line_user_id, login_user_id, display_name FROM receiving_payable_line_users')) return [[users.get(params[0])].filter(u => u?.status === 'active')];
     if (s.startsWith('INSERT INTO receiving_payable_line_links')) { links.set(params[0], { login_user_id: params[1], display_name: params[2], used: false }); return [{}]; }
     if (s.startsWith('SELECT login_user_id, display_name FROM receiving_payable_line_links')) { const l = links.get(params[0]); return [l && !l.used ? [l] : []]; }
@@ -91,7 +93,7 @@ function fakeDb() {
     if (s.startsWith('UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?')) {
       Object.assign(bills.get(params.at(-1)), { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[3], status: params[6], warnings_json: params[7] }); return [{}];
     }
-    if (s.startsWith('SELECT id, doc_ref,') || s.includes('FROM receiving_documents')) return [[]];
+    if (s.startsWith('SELECT id, doc_ref,') || s.startsWith('SELECT DISTINCT b.id, b.status') || s.includes('FROM receiving_documents')) return [[]];
     if (s.startsWith('UPDATE receiving_payable_bills SET ocr_status = ?, ocr_claim = NULL, ocr_error = ?')) { Object.assign(bills.get(params[2]), { ocr_status: params[0], ocr_claim: null, ocr_error: params[1] }); return [{}]; }
     // คิวแจ้งผลทาง LINE (iMac พิมพ์ตอบ)
     if (s.startsWith('INSERT IGNORE INTO receiving_payable_line_notices')) {

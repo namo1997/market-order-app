@@ -85,8 +85,59 @@ export const sameRef = (a, b) => !!refKey(a) && refKey(a) === refKey(b);
 const MONTH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 export const thaiDay = iso => { const [y, m, d] = iso.split('-').map(Number); return `${d} ${MONTH[m - 1]} ${y + 543}`; };
 
+// ---- บิลซ้ำ (15 ธ.ค. 2569 รอบ 4): เลขที่เดียวกัน (รวมร่าง) / รูปเดียวกัน (ทุกร้าน) / ร้าน+วันที่+ยอดเท่ากันเมื่อใบใดใบหนึ่งไม่มีเลขที่
+// ทุกแบบบอกเลขบิลอีกใบ (bill_id) ให้เปิดดูได้ · ใบอื่นใบเดียวขึ้นเตือนแค่ข้อเดียว (รูปเดียวกัน > เลขที่เดียวกัน > ร้าน/วัน/ยอด)
+const cents = value => Math.round(Number(value) * 100);
+const hasMoney = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+export const bahtText = value => Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// สองบิลร้านเดียวกัน: วันที่บนบิลเดียวกัน ยอดเท่ากัน และอย่างน้อยใบหนึ่งไม่มีเลขที่ (มีเลขที่ทั้งคู่แต่คนละเลข = คนละบิล; เลขเดียวกัน = DUPLICATE อยู่แล้ว)
+export function sameDayTotal(a, b) {
+  if (!validDate(a?.doc_date) || a.doc_date !== b?.doc_date) return false;
+  if (!hasMoney(a.total) || !hasMoney(b.total) || cents(a.total) !== cents(b.total)) return false;
+  return !refKey(a.doc_ref) || !refKey(b.doc_ref);
+}
+const otherState = status => (status === 'saved' ? 'ที่บันทึกแล้ว' : status === 'draft' ? 'ที่ยังเป็นร่าง' : 'ที่วางแล้ว');
+const otherFacts = other => `${validDate(other.doc_date) ? ` (${thaiDay(other.doc_date)})` : ''}${hasMoney(other.total) ? ` ยอด ${bahtText(other.total)}` : ''}`;
+const otherId = other => Number(other?.id);
+function duplicateWarnings({ sameImage = [], duplicates = [], sameDay = [] }) {
+  const seen = new Set();
+  const once = list => list.filter(other => Number.isSafeInteger(otherId(other)) && otherId(other) > 0 && !seen.has(otherId(other)) && seen.add(otherId(other)));
+  return [
+    ...once(sameImage).map(other => ({ code: 'SAME_IMAGE', bill_id: otherId(other),
+      message: `รูปเดียวกับบิล #${otherId(other)}${other.supplier_name ? ` ${other.supplier_name}` : ''} ${otherState(other.status)}${otherFacts(other)} ตรวจว่าส่งบิลเดิมซ้ำหรือไม่` })),
+    ...once(duplicates).map(other => ({ code: 'DUPLICATE', bill_id: otherId(other),
+      message: `บิลซ้ำ? เลขที่เดียวกับบิล #${otherId(other)} ${otherState(other.status)}${otherFacts(other)}` })),
+    ...once(sameDay).map(other => ({ code: 'SAME_DAY_TOTAL', bill_id: otherId(other),
+      message: `อาจซ้ำกับบิล #${otherId(other)} ${otherState(other.status)}: ร้าน วันที่ และยอด ${bahtText(other.total)} เท่ากัน${other.doc_ref ? ` (บิลนั้นเลขที่ ${other.doc_ref})` : ''} ตรวจว่าเป็นคนละใบหรือไม่` })),
+  ];
+}
+
+// ---- ใบรับของ (receiving_documents) ที่เลขที่ตรงกัน: total ของใบรับ = ยอดสุทธิที่ต้องจ่ายบนบิลเดียวกัน (คำสั่ง OCR ชุดเดียวกับวางบิล หรือคนแก้หัวบิล)
+// เทียบยอดเฉพาะใบรับที่วันที่ห่างจากบิลนี้ไม่เกิน 31 วัน (เลขที่ของร้านวนใหม่ได้ ใบรับเก่าเลขเดียวกันอาจเป็นคนละบิล) และมียอดทั้งสองฝั่ง
+// ต่างกันตั้งแต่ 0.01 = RECEIVED_DIFF (ต้องตรวจ) เว้นแต่มีใบรับอีกใบที่ยอดตรง (เช่นอีกสาขา) · ที่เหลือเป็นข้อมูล (RECEIVED) พร้อมเลขใบรับ วันที่ ยอด
+export const RECEIVED_NEAR_DAYS = 31;
+const dayGap = (a, b) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY;
+export function receivedWarnings(bill, docs = []) {
+  const billDate = bill?.doc_date;
+  const comparable = doc => hasMoney(doc.total) && hasMoney(bill?.total) && validDate(doc.doc_date) && validDate(billDate) && dayGap(doc.doc_date, billDate) <= RECEIVED_NEAR_DAYS;
+  const equal = doc => comparable(doc) && cents(doc.total) === cents(bill.total);
+  const anyEqual = docs.some(equal);
+  return docs.filter(doc => Number.isSafeInteger(Number(doc?.id)) && Number(doc.id) > 0).map(doc => {
+    const id = Number(doc.id);
+    const info = { document_id: id, doc_date: validDate(doc.doc_date) ? doc.doc_date : null, total: hasMoney(doc.total) ? Math.round(Number(doc.total) * 100) / 100 : null };
+    const when = info.doc_date ? ` (${thaiDay(info.doc_date)})` : '';
+    if (comparable(doc) && !equal(doc) && !anyEqual) {
+      return { code: 'RECEIVED_DIFF', ...info, bill_total: Math.round(Number(bill.total) * 100) / 100,
+        message: `ยอดไม่ตรงใบรับ #${id}${when}: ใบรับ ${bahtText(doc.total)} บิลนี้ ${bahtText(bill.total)}` };
+    }
+    const tail = equal(doc) ? ' ยอดตรงกัน' : info.total !== null ? ` ยอดในใบรับ ${bahtText(info.total)}` : '';
+    return { code: 'RECEIVED', ...info, ...(comparable(doc) ? { total_match: equal(doc) } : {}), message: `บิลนี้รับของแล้วในใบรับ #${id}${when}${tail}` };
+  });
+}
+
 // ข้อความเตือนก่อนบันทึก สั้น บรรทัดเดียว. keptDate = วันที่คนระบุเอง (ถ่ายหลายบิล): บิลเขียนวันอื่นให้เตือน ไม่เปลี่ยนวัน
-export function payableWarnings(bill, { duplicates = [], received = [], dateSource = null, keptDate = null, noShop = false } = {}) {
+// date = วันที่ที่บิลจะถูกเก็บจริง (ใช้เทียบกับใบรับ) — ไม่ส่ง = bill.doc_date
+export function payableWarnings(bill, { duplicates = [], sameImage = [], sameDay = [], received = [], dateSource = null, keptDate = null, noShop = false, date } = {}) {
   const warnings = [];
   if (noShop) warnings.push({ code: 'NO_SHOP', message: bill.shop_name_read ? `ไม่รู้ว่าร้าน "${bill.shop_name_read}" คือร้านไหน เลือกร้าน` : 'ยังไม่รู้ร้าน เลือกร้าน' });
   if (keptDate && bill.doc_date && bill.doc_date !== keptDate) warnings.push({ code: 'DATE_DIFFERS', bill_date: bill.doc_date, message: `บิลเขียนวันที่ ${thaiDay(bill.doc_date)} แต่ระบุ ${thaiDay(keptDate)}` });
@@ -101,14 +152,16 @@ export function payableWarnings(bill, { duplicates = [], received = [], dateSour
     warnings.push({ code: 'SUM_MISMATCH', message: `รวมรายการ ${Number(bill.line_sum).toFixed(2)} ไม่ตรงยอดบิล ${Number(bill.total).toFixed(2)}` });
   }
   if (!bill.doc_ref) warnings.push({ code: 'NO_REF', message: 'ไม่พบเลขที่บิล' });
-  for (const other of duplicates) warnings.push({ code: 'DUPLICATE', bill_id: other.id, message: `บิลซ้ำ? เลขที่เดียวกันวางแล้ว${other.doc_date ? ` (${other.doc_date})` : ''}${other.total !== null && other.total !== undefined ? ` ยอด ${Number(other.total).toFixed(2)}` : ''}` });
-  for (const doc of received) warnings.push({ code: 'RECEIVED', document_id: doc.id, message: `บิลนี้รับของแล้วในใบรับ #${doc.id}` });
+  warnings.push(...duplicateWarnings({ sameImage, duplicates, sameDay }));
+  warnings.push(...receivedWarnings({ ...bill, doc_date: date === undefined ? bill.doc_date : date }, received));
   return warnings;
 }
 
 // ถ่ายหลายบิล (เจ้าของเลือก 11 ธ.ค. 69 "บันทึกเองเมื่ออ่านยอดได้"): บันทึกเองเมื่อมียอดและไม่มีเตือน
 // ยกเว้น "ไม่พบเลขที่" กับ "รับของแล้วในใบรับ" ที่เป็นแค่ข้อมูล ไม่ใช่ปัญหายอดเงิน
-const INFO_ONLY = ['NO_REF', 'RECEIVED'];
+// บิลซ้ำทุกแบบ (DUPLICATE, SAME_IMAGE, SAME_DAY_TOTAL) และยอดไม่ตรงใบรับ (RECEIVED_DIFF) ไม่บันทึกเอง: เตือนผิดเสียแค่คนกดบันทึกเอง 1 ครั้ง
+// แต่ซ้ำจริงที่บันทึกเงียบๆ อาจทำให้จ่ายสองรอบ
+export const INFO_ONLY = Object.freeze(['NO_REF', 'RECEIVED']);
 export const autoSaveAllowed = (bill, warnings) => bill.total !== null && bill.total !== undefined && warnings.every(warning => INFO_ONLY.includes(warning.code));
 
 const fail = message => { throw Object.assign(new Error(message), { code: 'VALIDATION_FAILED' }); };

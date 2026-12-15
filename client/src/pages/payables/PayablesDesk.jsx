@@ -5,10 +5,10 @@ import { compressImage } from '../receiving/image-utils';
 import { Icon, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, bangkokToday, billState, canSave, formBody, formOf, hasNote, message, needsPin, NOTE_MAX, NOTE_SHORTCUTS,
   PENDING_SHOP_KEY, pickable, thaiDay, toggleNote } from './payables-logic';
-import { DELETED_LIMIT, EMPTY_FILTERS, LIST_LIMIT, PAID_NOTE_MAX, PAY_FILTERS, PAY_METHODS, RANGE_PRESETS, SOURCE_FILTERS, STATUS_FILTERS, VIEW_KEY, WARN_FILTERS, baht, bulkEditOf,
+import { DELETED_LIMIT, EMPTY_FILTERS, LIST_LIMIT, PAID_NOTE_MAX, PAY_FILTERS, PAY_METHODS, RANGE_PRESETS, SHOP_KEY_RE, SOURCE_FILTERS, STATUS_FILTERS, VIEW_KEY, WARN_FILTERS, baht, bulkEditOf,
   bulkEditProblem, bulkEditReport, bulkEditStep, bulkEditSummary, bulkPayReport, bulkPaySummary, bulkSavable, csvName, deletedBy, deletedWhen, deskStatus, deskTotals, draftOk, filterRows,
   filterSummary, filtersActive, firstDir, historyLine, isDuplicate, isPaid, mergeBill, paidInfo, payBody, payFormOf, payFormProblem, payLabel, payState, payStep, payTotals, pickedTotal,
-  presetRange, rangeError, rangeLabel, readView, restoreNote, restoreReport, rowWarnings, sentFull, sentLabel, shopOptions, shopSummary, sortRows, toCsv, unpayReport, uploadNote, viewToStore,
+  listQuery, longRangeShop, mergeShops, presetRange, rangeError, rangeLabel, readView, receivingDoc, restoreNote, restoreReport, rowWarnings, sentFull, sentLabel, shopOptions, shopSummary, sortRows, toCsv, unpayReport, uploadNote, viewToStore, warningBillId,
   warnCounts, warningText } from './payables-desk-logic';
 import '../receiving/receiving.css';
 import './payables.css';
@@ -190,8 +190,18 @@ function SortHead({ label, field, sort, onSort, className = '' }) {
 // รายการประวัติจากคำตอบ (แยกนอกคอมโพเนนต์ ให้ตัวตรวจ eslint/React Compiler ยังตรวจแผงได้)
 const historyItems = result => (Array.isArray(result?.items) ? result.items : []);
 
+// คำเตือน 1 ข้อในแผงขวา: บิลซ้ำทุกแบบมีปุ่ม "เปิดบิล #x" (ผ่านตัวกันที่แก้ค้างของหน้า) · ใบรับของมีลิงก์เปิดแท็บใหม่
+function WarningItem({ warning, selfId, onOpenBill }) {
+  const other = warningBillId(warning, selfId);
+  const doc = receivingDoc(warning);
+  return <li data-code={warning.code}><Icon name="warning" /><span>{warning.message}
+    {other && onOpenBill && <> <button type="button" className="pbd-link" onClick={() => onOpenBill(other)}>เปิดบิล #{other}</button></>}
+    {doc && <> <a className="pbd-link" href={doc.href} target="_blank" rel="noopener noreferrer"
+      title="เปิดใบรับของในแท็บใหม่ (ต้องเข้าระบบสั่งของด้วยบัญชีแอดมินหรือบัญชี)">{doc.label} ↗</a></>}</span></li>;
+}
+
 // แผงขวา: แก้บิลใบที่เลือก
-function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, onDirty, onDiscard, onStay }) {
+function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, onDirty, onDiscard, onStay, onOpenBill }) {
   const [bill, setBill] = useState(null);
   const [form, setForm] = useState(formOf(null));
   const [busy, setBusy] = useState(false);
@@ -262,8 +272,10 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
   const paid = isPaid(bill);
   const payProblem = payFormProblem(payForm, today);
   const differs = (bill?.warnings || []).find(warning => warning.code === 'DATE_DIFFERS' && warning.bill_date);
+  // บิลที่ถูกลบ (เปิดมาจากคำเตือน "บิลซ้ำ" ของอีกใบ): ดูได้อย่างเดียว กู้คืนที่ "ที่ลบ"
+  const gone = bill?.status === 'void';
   return <aside className="pbd-panel" aria-labelledby="pbd-panel-title" onKeyDown={event => {
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSave(form) && !busy) { event.preventDefault(); save('saved'); }
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !gone && canSave(form) && !busy) { event.preventDefault(); save('saved'); }
   }}>
     <header className="pbd-panel-head">
       <h2 id="pbd-panel-title">{bill ? (pendingShop ? 'บิลจาก LINE · ยังไม่รู้ร้าน' : form.supplier_name || bill.supplier_name) : 'กำลังโหลด…'}</h2>
@@ -281,8 +293,9 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
       <p className="pbd-muted">บิล #{bill.id} · <StatusTag row={bill} /> · {bill.source === 'line' ? 'ส่งทาง LINE' : 'ถ่ายในแอป'}{bill.created_by_name ? ` · ${bill.created_by_name}` : ''}</p>
       {bill.pages?.length > 0 ? <div className="pbd-pages">{bill.pages.map(page => <DeskPage key={page.id} id={bill.id} page={page.page_no} />)}</div>
         : <p className="pbd-muted">ไม่มีรูปบิล</p>}
+      {gone && <p className="pbd-gone" role="note">บิลนี้ถูกลบแล้ว{bill.voided_by_name ? ` โดย ${bill.voided_by_name}` : ''}{sentLabel(bill.voided_at, today) ? ` ${sentLabel(bill.voided_at, today)}` : ''} · ดูได้อย่างเดียว กู้คืนได้ที่ "ที่ลบ"</p>}
       {(bill.warnings || []).length > 0 && <ul className="pb-warnings">{bill.warnings.filter(warning => warning.code !== 'NO_SHOP' || pendingShop)
-        .map((warning, index) => <li key={index} data-code={warning.code}><Icon name="warning" />{warning.message}</li>)}</ul>}
+        .map((warning, index) => <WarningItem key={index} warning={warning} selfId={bill.id} onOpenBill={onOpenBill} />)}</ul>}
       {bill.status === 'saved' && <section className="pbd-paybox" data-paid={paid || undefined} aria-label="การจ่าย">
         {paid ? <>
           <p className="pbd-paid-info">{paidInfo(bill, today)}</p>
@@ -301,7 +314,7 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
         </>}
       </section>}
       {paid && <p className="pbd-muted pbd-locked">จ่ายแล้ว: ร้าน วันที่บนบิล และยอดรวมแก้ไม่ได้ ถ้าต้องแก้ ให้ยกเลิกจ่ายก่อน</p>}
-      <div className="pbd-form">
+      {!gone && <div className="pbd-form">
         <div className="pbd-field pbd-wide"><span>ร้าน</span>
           {paid ? <strong className="pbd-readonly">{bill.supplier_name}</strong>
             : <ShopSearch value={pendingShop ? '' : form.supplier_name} onPick={shop => setForm(current => ({ ...current, supplier_key: shop.supplier_key, supplier_name: shop.name }))} />}
@@ -320,7 +333,7 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
           {NOTE_SHORTCUTS.map(phrase => <button key={phrase} type="button" className="pbd-chip" aria-pressed={hasNote(form.note, phrase)}
             onClick={() => setForm({ ...form, note: toggleNote(form.note, phrase) })}>{phrase}</button>)}
         </div>
-      </div>
+      </div>}
       {bill.lines?.length > 0 && <details className="pbd-lines"><summary>รายการในบิล ({bill.lines.length})</summary>
         <table><tbody>{bill.lines.map(line => <tr key={line.line_no}><td>{line.bill_text || '—'}</td><td className="pbd-num">{baht(line.amount)}</td></tr>)}</tbody></table>
       </details>}
@@ -335,14 +348,14 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
               : <p className="pbd-muted">ยังไม่มีประวัติ (บิลที่ทำก่อน 15 ธ.ค. 2569 ไม่มีบันทึก)</p>}
         <p className="pbd-muted pbd-history-pin">ทุกคนที่เข้าด้วย PIN บัญชีขึ้นชื่อเดียวกัน "บัญชี (PIN)"</p>
       </details>
-      <div className="pbd-row pbd-panel-actions">
+      {!gone && <div className="pbd-row pbd-panel-actions">
         <button type="button" className="pbd-btn pbd-primary" disabled={busy || !canSave(form)} onClick={() => save('saved')} title="บันทึก (Ctrl/⌘ + Enter)">{busy ? 'กำลังทำ…' : 'บันทึก'}</button>
         <button type="button" className="pbd-btn" disabled={busy || paid || !draftOk(form) || !dirty && bill.status !== 'saved'} onClick={() => save('draft')}
           title={paid ? 'จ่ายแล้ว ยกเลิกจ่ายก่อน' : 'เก็บที่แก้ไว้ แต่ยังไม่นับเข้ายอด'}>{bill.status === 'saved' ? 'ย้ายกลับเป็นร่าง' : 'เก็บร่าง'}</button>
         {['none', 'failed'].includes(bill.ocr_status) && bill.pages?.length > 0 && <button type="button" className="pbd-btn" disabled={busy} onClick={readAgain}>ให้ AI อ่านใหม่</button>}
         <button type="button" className="pbd-btn pbd-danger" disabled={busy || paid} title={paid ? 'จ่ายแล้วลบไม่ได้ ยกเลิกจ่ายก่อน' : undefined} onClick={remove}>{confirmDelete ? 'กดอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
-      </div>
-      {!canSave(form) && <p className="pbd-muted">{pendingShop ? 'เลือกร้านก่อนบันทึก' : form.total.trim() && !draftOk(form) ? 'ยอดรวมต้องเป็นตัวเลข เช่น 1,234.50' : 'ใส่วันที่และยอดรวมก่อนบันทึก'}</p>}
+      </div>}
+      {!gone && !canSave(form) && <p className="pbd-muted">{pendingShop ? 'เลือกร้านก่อนบันทึก' : form.total.trim() && !draftOk(form) ? 'ยอดรวมต้องเป็นตัวเลข เช่น 1,234.50' : 'ใส่วันที่และยอดรวมก่อนบันทึก'}</p>}
     </div>}
   </aside>;
 }
@@ -485,7 +498,10 @@ export function PayablesDesk() {
   const [saved] = useState(() => { try { return readView(window.localStorage.getItem(VIEW_KEY), today); } catch { return readView(null, today); } });
   const [preset, setPreset] = useState(saved.preset);
   const [range, setRange] = useState(saved.range);
-  const [rows, setRows] = useState(null);
+  // rows ของช่วง/ร้านที่ขอล่าสุดเท่านั้น: รายการที่โหลดไว้ของช่วงหรือร้านอื่น (loadedKey ไม่ตรง) ไม่แสดง ขึ้น "กำลังโหลด…" แทน
+  const [loadedRows, setRows] = useState(null);
+  const [loadedKey, setLoadedKey] = useState('');
+  const [knownShops, setKnownShops] = useState([]); // ร้านที่เคยเห็นในรายการ: ใช้เลือกร้านอื่นตอนดูทั้งปีของร้านเดียว
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -539,17 +555,22 @@ export function PayablesDesk() {
     if (needsPin(failure)) { payablesSession.clear(); setAuthed(false); return; }
     setError(message(failure));
   }, []);
-  const badRange = rangeError(range.from, range.to);
+  // ช่วงเกิน 62 วันใช้ได้เฉพาะร้านจริงร้านเดียว (โหลดเฉพาะร้านนั้นจาก server) · ไม่มีร้าน = ขึ้นข้อความเตือนแทนตาราง
+  const badRange = rangeError(range.from, range.to, filters.shop);
+  const longShop = longRangeShop(range, filters.shop);
+  const queryKey = `${range.from}|${range.to}|${longShop}`;
+  const rows = loadedKey === queryKey ? loadedRows : null;
   const loadSeq = useRef(0);
   const load = useCallback(async () => {
-    const seq = ++loadSeq.current; // เปลี่ยนช่วงเร็วๆ: คำตอบของช่วงเก่าที่มาช้ากว่า ไม่ทับช่วงใหม่
-    if (rangeError(range.from, range.to)) { setRows(null); return; }
+    const seq = ++loadSeq.current; // เปลี่ยนช่วง/ร้านเร็วๆ: คำตอบของช่วงเก่าที่มาช้ากว่า ไม่ทับช่วงใหม่
+    if (rangeError(range.from, range.to, longShop)) { setRows(null); return; }
     setLoading(true);
     try {
-      const items = (await payablesAPI.bills({ from: range.from, to: range.to })).items;
+      const items = (await payablesAPI.bills(listQuery(range, longShop))).items;
       if (seq === loadSeq.current) { setRows(items); setError(''); }
+      if (seq === loadSeq.current) { setLoadedKey(`${range.from}|${range.to}|${longShop}`); setKnownShops(current => mergeShops(current, shopOptions(items))); }
     } catch (failure) { if (seq === loadSeq.current) fail(failure); } finally { if (seq === loadSeq.current) setLoading(false); }
-  }, [range, fail]);
+  }, [range, longShop, fail]);
   useEffect(() => { if (authed) load(); }, [authed, load]);
   // บิลที่ AI ยังอ่าน: โหลดใหม่ทุก 10 วิจนเสร็จ
   const anyReading = Boolean(rows?.some(row => deskStatus(row) === 'reading'));
@@ -563,7 +584,8 @@ export function PayablesDesk() {
   const totals = useMemo(() => deskTotals(filtered), [filtered]);
   const pays = useMemo(() => payTotals(filtered), [filtered]);
   const shops = useMemo(() => shopSummary(filterRows(rows || [], { ...filters, shop: '' })), [rows, filters]);
-  const shopList = useMemo(() => shopOptions(rows || []), [rows]);
+  // ดูทั้งปีของร้านเดียว: รายการมีร้านเดียว ตัวเลือกร้านจึงใช้ร้านที่เคยเห็น (เปลี่ยนร้าน = โหลดปีของร้านนั้น)
+  const shopList = useMemo(() => (longShop ? mergeShops(knownShops, shopOptions(rows || [])) : shopOptions(rows || [])), [rows, longShop, knownShops]);
   const pickedRows = filtered.filter(row => picked.has(row.id));
   const savable = pickedRows.filter(bulkSavable);
   const pickedSum = pickedTotal(pickedRows);
@@ -690,7 +712,7 @@ export function PayablesDesk() {
   const exportCsv = () => {
     const blob = new Blob([toCsv(filtered)], { type: 'text/csv;charset=utf-8' });
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob); link.download = csvName(range.from, range.to);
+    link.href = URL.createObjectURL(blob); link.download = csvName(range.from, range.to, longShop ? shopList.find(shop => shop.key === longShop)?.name || '' : '');
     document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
@@ -735,7 +757,8 @@ export function PayablesDesk() {
     {/* หน้า "ที่ลบ" ไม่ใช้ช่วงวันที่/ตัวกรอง/ยอดสรุป จึงซ่อนไว้ */}
     {view !== 'deleted' && <section className="pbd-filters" aria-label="ตัวกรอง">
       <div className="pbd-row" role="group" aria-label="ช่วงวันที่">
-        {RANGE_PRESETS.map(item => <button key={item.value} type="button" className="pbd-chip" aria-pressed={preset === item.value} onClick={() => choosePreset(item.value)}>{item.label}</button>)}
+        {RANGE_PRESETS.map(item => <button key={item.value} type="button" className="pbd-chip" aria-pressed={preset === item.value} onClick={() => choosePreset(item.value)}
+          disabled={item.needsShop && !SHOP_KEY_RE.test(filters.shop)} title={item.needsShop ? 'บิล 365 วันล่าสุดของร้านที่เลือก (เลือกร้านก่อน)' : undefined}>{item.label}</button>)}
         <label className="pbd-inline">ตั้งแต่<input type="date" value={range.from} max={today} onChange={event => setDay('from', event.target.value)} /></label>
         <label className="pbd-inline">ถึง<input type="date" value={range.to} onChange={event => setDay('to', event.target.value)} /></label>
         <span className="pbd-muted">{badRange || rangeLabel(range.from, range.to)}</span>
@@ -743,7 +766,7 @@ export function PayablesDesk() {
       <div className="pbd-row">
         <input ref={searchRef} type="search" className="pbd-search" placeholder="ค้นหา ร้าน เลขที่บิล ยอด หมายเหตุ  ( / )" value={filters.q} onChange={event => setFilters({ ...filters, q: event.target.value })} aria-label="ค้นหา" />
         <select value={filters.shop} onChange={event => setFilters({ ...filters, shop: event.target.value })} aria-label="ร้าน">
-          <option value="">ทุกร้าน ({shopList.length})</option>
+          <option value="">{longShop ? 'ทุกร้าน (ดูได้ไม่เกิน 62 วัน)' : `ทุกร้าน (${shopList.length})`}</option>
           {shopList.map(shop => <option key={shop.key} value={shop.key}>{shop.name}</option>)}
           {filters.shop && !shopList.some(shop => shop.key === filters.shop) && <option value={filters.shop}>ร้านที่เลือกไว้ (ไม่มีบิลในช่วงนี้)</option>}
         </select>
@@ -857,7 +880,7 @@ export function PayablesDesk() {
         <p className="pbd-muted pbd-keys">คีย์ลัด: ↑ ↓ เลื่อนบิล · Esc ปิดแผง · / ค้นหา · Ctrl/⌘ + Enter บันทึก</p>
       </section>
       {activeId && <BillPanel key={`${activeId}:${panelRev}`} id={activeId} today={today} leave={leave} onClose={() => openBill(null)} onChanged={changed} onRemoved={removed} onFail={fail}
-        onDirty={onDirty} onDiscard={discard} onStay={() => setLeave(null)} />}
+        onDirty={onDirty} onDiscard={discard} onStay={() => setLeave(null)} onOpenBill={openBill} />}
     </div>
     {upload && <UploadBox today={today} onClose={() => setUpload(false)} onFail={fail}
       onDone={(note, close) => { setDone(note); if (close) setUpload(false); load(); }} />}

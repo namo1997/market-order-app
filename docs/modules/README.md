@@ -21,6 +21,7 @@
 | [ordering](ordering.md) | สั่งของประจำวัน | core | in-progress |
 | [receiving](ordering.md#รับสินค้า) | รับสินค้า (เมนูเดิม — ซ่อนแล้ว ระยะที่ 1) | core | in-progress |
 | [receiving-app](receiving-app.md) | ระบบรับสินค้าใหม่ (Local release candidate, ยังไม่ deploy) | core | in-progress |
+| [payables](payables.md) | วางบิลเจ้าหนี้ (Production ตั้งแต่ 14 ธ.ค. 2569) | adjacent | in-progress |
 | master-data | ข้อมูลหลัก | core | not-started |
 | auth | เข้าสู่ระบบ | core | deferred |
 | purchase-walk | เดินซื้อของ | adjacent | not-started |

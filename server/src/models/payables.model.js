@@ -3,8 +3,9 @@ import crypto from 'node:crypto';
 import { BILL_OCR_JSON_SCHEMA, BILL_OCR_SYSTEM_PROMPT, checkOcrRateLimit, createReceivingError, extractBillWithVision, normalizeOcrPayload,
   parseImageDataUrl } from '../services/receiving-ocr.service.js';
 import { MAX_PAYABLE_PAGES, PENDING_SHOP, autoSaveAllowed, payableRef, bangkokDate, billDateAfterRead, billDateInRange, billFromRead, editsFromBody, isPendingShop, matchShop,
-  paidLockMessage, paidLockedFields, payFromBody, payableWarnings, periodOfDate, sameRef, summarize, validDate, validPeriod, MAX_BACK_DAYS } from './payables-logic.js';
+  paidLockMessage, paidLockedFields, payFromBody, payableWarnings, periodOfDate, summarize, validDate, validPeriod, MAX_BACK_DAYS } from './payables-logic.js';
 import { queueLineNotice } from './payables-line-notice.js';
+import { findReceived, sameImageBills, sameShopBills } from './payables-duplicates.js';
 
 // วางบิลเจ้าหนี้ (เจ้าของสั่ง 11 ธ.ค. 2569): ร้าน → ถ่ายบิลทีละใบ → AI อ่านยอด/เลขที่/วันที่ → ตรวจ → บันทึก
 // ยอดนับเข้าเดือนของวันที่บนบิล (period = เดือนของ doc_date เสมอ). ไม่แตะใบรับของ สต็อก หรือใบสั่ง.
@@ -81,8 +82,10 @@ ${Object.entries(QUEUE_COLUMNS).map(([name, type]) => `    ${name} ${type},`).jo
     sha256 CHAR(64) NOT NULL,
     image_data MEDIUMBLOB NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY uq_payable_page (bill_id, page_no)
+    UNIQUE KEY uq_payable_page (bill_id, page_no),
+    KEY idx_payable_image_sha (sha256)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await ensureImageShaIndex(db);
   const [columns] = await db.query(`SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'receiving_payable_bills'`);
   const have = new Set(columns.map(column => column.name));
@@ -132,6 +135,29 @@ ${Object.entries(QUEUE_COLUMNS).map(([name, type]) => `    ${name} ${type},`).jo
     changes_json TEXT NULL,
     KEY idx_payable_event_bill (bill_id, id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+}
+
+// index ของ sha256 (หา "รูปเดียวกัน" 15 ธ.ค. 2569) สำหรับตารางที่มีอยู่แล้ว: ตรวจก่อนแล้วสร้างครั้งเดียว
+// InnoDB สร้าง secondary index แบบ online (INPLACE, LOCK=NONE) อ่าน/เขียนต่อได้ ไม่สร้างตารางใหม่ ไม่ยุ่งกับรูป (MEDIUMBLOB เก็บแยกหน้า)
+// ต้องรอ metadata lock สั้นๆ ตอนเริ่ม/จบ: ใช้ connection แยกที่ตั้ง lock_wait_timeout 5 วินาที รอไม่ได้ = ข้ามไป (หาแบบไม่มี index ได้ แค่ช้ากว่า)
+// แล้วลองใหม่ตอนเซิร์ฟเวอร์เริ่มครั้งหน้า · พลาดแล้วไม่ทำให้หน้าวางบิลใช้ไม่ได้
+async function ensureImageShaIndex(db) {
+  let conn = null;
+  try {
+    const [found] = await db.query(`SELECT INDEX_NAME AS name FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'receiving_payable_bill_images' AND INDEX_NAME = 'idx_payable_image_sha' LIMIT 1`);
+    if (found.length) return;
+    conn = typeof db.getConnection === 'function' ? await db.getConnection() : null;
+    if (conn) await conn.query('SET SESSION lock_wait_timeout = 5');
+    await (conn || db).query('CREATE INDEX idx_payable_image_sha ON receiving_payable_bill_images (sha256) ALGORITHM=INPLACE LOCK=NONE');
+  } catch (error) {
+    console.warn(`[payables] skipped idx_payable_image_sha: ${error?.code || error?.message || error}`);
+  } finally {
+    if (conn) {
+      // คืน connection เข้า pool ด้วยค่าเดิม (ค่า session ติดไปกับ connection)
+      try { await conn.query('SET SESSION lock_wait_timeout = DEFAULT'); conn.release(); } catch { conn.destroy?.(); }
+    }
+  }
 }
 
 const fail = (message, code = 'VALIDATION_FAILED') => { throw createReceivingError(code, message); };
@@ -268,24 +294,12 @@ export async function uploadPage(db, { id, body = {}, actor = null }) {
   return { page_no: pageNo, pages: (await pagesOf(db, billId)).length };
 }
 
-async function findDuplicates(db, row, docRef) {
-  if (!docRef || isPendingShop(row.supplier_key)) return [];
-  // บิลจริงไม่ถูกเตือนว่าซ้ำกับบิลทดสอบ; บิลทดสอบเทียบกับบิลจริงได้ (ใช้ลองเรื่องบิลซ้ำ)
-  const [rows] = await db.query(`SELECT id, doc_ref, DATE_FORMAT(doc_date, '%Y-%m-%d') AS doc_date, total FROM receiving_payable_bills
-    WHERE supplier_key = ? AND id <> ? AND status = 'saved' AND doc_ref IS NOT NULL${isTest(row) ? '' : ' AND is_test = 0'}`, [row.supplier_key, Number(row.id)]);
-  return rows.filter(other => sameRef(other.doc_ref, docRef)).map(other => ({ id: Number(other.id), doc_date: other.doc_date || null, total: num(other.total) }));
-}
-async function findReceived(db, row, docRef) {
-  if (!docRef || isPendingShop(row.supplier_key)) return [];
-  const parsed = parseKey(row.supplier_key);
-  try {
-    const [rows] = await db.query(`SELECT id, doc_ref FROM receiving_documents
-      WHERE ${parsed.master ? 'supplier_master_id' : 'product_group_id'} = ? AND status = 'confirmed' AND doc_ref IS NOT NULL ORDER BY id DESC LIMIT 200`, [parsed.id]);
-    return rows.filter(doc => sameRef(doc.doc_ref, docRef)).slice(0, 3).map(doc => ({ id: Number(doc.id) }));
-  } catch { return []; }
-}
-const warningsFor = async (db, row, bill, dateSource, keptDate = null) =>
-  payableWarnings(bill, { dateSource, keptDate, noShop: isPendingShop(row.supplier_key), duplicates: await findDuplicates(db, row, bill.doc_ref), received: await findReceived(db, row, bill.doc_ref) });
+// เตือนที่ต้องค้นฐาน (บิลซ้ำ 3 แบบ ใบรับของ) ดู payables-duplicates.js · date = วันที่ที่บิลจะถูกเก็บจริง (ตอนอ่านผล AI อาจไม่ใช่วันที่ที่ AI อ่าน)
+const warningsFor = async (db, row, bill, dateSource, keptDate = null, date = bill.doc_date) => {
+  const shop = await sameShopBills(db, row, { doc_ref: bill.doc_ref, doc_date: date, total: bill.total });
+  return payableWarnings(bill, { dateSource, keptDate, date, noShop: isPendingShop(row.supplier_key), duplicates: shop.number, sameDay: shop.sameDay,
+    sameImage: await sameImageBills(db, row), received: await findReceived(db, row, bill.doc_ref) });
+};
 
 // บิลจาก LINE ที่ยังไม่รู้ร้าน: เทียบชื่อร้านที่ AI อ่านกับบิลที่บันทึกแล้ว (ระบบจำ) และทะเบียนร้าน (รวมร้านที่ปิดใช้)
 async function resolveShop(db, readName) {
@@ -322,7 +336,7 @@ async function applyRead(db, row, result, { keepDate, autoSave, now }) {
   const today = bangkokDate(now);
   const kept = row.doc_date_iso || today;
   const picked = keepDate ? { date: kept, source: 'kept' } : billDateAfterRead(bill.doc_date, kept, today);
-  const warnings = await warningsFor(db, row, bill, picked.source, keepDate ? kept : null);
+  const warnings = await warningsFor(db, row, bill, picked.source, keepDate ? kept : null, picked.date);
   const status = autoSave && row.status === 'draft' && autoSaveAllowed(bill, warnings) ? 'saved' : row.status;
   // AND paid_at IS NULL: ถ้าระหว่างอ่านมีคนบันทึกแล้วทำเครื่องหมายจ่าย ผลอ่านต้องไม่ทับยอด/วันที่ → เก็บแค่รายการ
   const [written] = await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, subtotal = ?, discount = ?, vat = ?, total = ?, total_source = ?,
@@ -588,21 +602,32 @@ const periodOf = (value, now) => {
 };
 
 // ช่วงวันของหน้ารวม (เจ้าของ 11 ธ.ค. 69 แบ่งรอบ 1–15 / 16–สิ้นเดือน): from–to ตามวันที่บนบิล ไม่เกิน 62 วัน
+// ช่วงวันที่ (หน้ารวม): ทุกร้านไม่เกิน 62 วัน · ร้านเดียว (supplier_key) ย้อนได้ถึง 366 วัน (15 ธ.ค. 2569 "ทั้งปีของร้านนี้")
+// ร้านเดียวทั้งปีมีราว 1–3 บิลต่อวัน ยังไม่ถึงเพดานรายการ 2000
+export const MAX_RANGE_DAYS = 62;
+export const MAX_SHOP_RANGE_DAYS = 366;
+const shopFilter = query => (query.supplier_key === undefined || query.supplier_key === '' ? null : parseKey(query.supplier_key).key);
 const rangeOf = query => {
   if (query.from === undefined && query.to === undefined) return null;
   if (!validDate(query.from) || !validDate(query.to) || query.from > query.to) fail('ช่วงวันที่ไม่ถูกต้อง');
-  if ((Date.parse(`${query.to}T00:00:00Z`) - Date.parse(`${query.from}T00:00:00Z`)) / 86400000 > 62) fail('ช่วงวันที่ยาวเกิน 62 วัน');
+  const days = (Date.parse(`${query.to}T00:00:00Z`) - Date.parse(`${query.from}T00:00:00Z`)) / 86400000;
+  if (days > MAX_RANGE_DAYS && !shopFilter(query)) fail(`ช่วงวันที่ยาวเกิน ${MAX_RANGE_DAYS} วัน (เลือกร้านเดียวดูได้ถึง ${MAX_SHOP_RANGE_DAYS} วัน)`);
+  if (days > MAX_SHOP_RANGE_DAYS) fail(`ช่วงวันที่ยาวเกิน ${MAX_SHOP_RANGE_DAYS} วัน`);
   return [query.from, query.to];
 };
 export async function summary(db, { query = {}, now = new Date(), actor = null }) {
   const range = rangeOf(query);
+  const shop = shopFilter(query);
+  const byShop = shop ? ' AND supplier_key = ?' : '';
   if (range) {
-    const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills WHERE doc_date BETWEEN ? AND ? AND status <> 'void'${hideTest(actor)}`, range);
-    return { from: range[0], to: range[1], ...summarize(rows) };
+    const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills WHERE doc_date BETWEEN ? AND ? AND status <> 'void'${hideTest(actor)}${byShop}`,
+      shop ? [...range, shop] : range);
+    return { from: range[0], to: range[1], ...(shop ? { supplier_key: shop } : {}), ...summarize(rows) };
   }
   const period = periodOf(query.period, now);
-  const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills WHERE period = ? AND status <> 'void'${hideTest(actor)}`, [period]);
-  return { period, ...summarize(rows) };
+  const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills WHERE period = ? AND status <> 'void'${hideTest(actor)}${byShop}`,
+    shop ? [period, shop] : [period]);
+  return { period, ...(shop ? { supplier_key: shop } : {}), ...summarize(rows) };
 }
 
 // บิลของวันที่เลือก / ช่วงวัน (หน้ารวม) ตามวันที่บนบิล หรือของร้านในเดือน
@@ -637,7 +662,8 @@ export async function listBills(db, { query = {}, actor = null }) {
     if (!validPeriod(query.period)) fail('เดือนไม่ถูกต้อง');
     where += ' AND b.period = ?'; params.push(query.period);
   }
-  if (query.supplier_key) { where += ' AND b.supplier_key = ?'; params.push(parseKey(query.supplier_key).key); }
+  const shop = shopFilter(query);
+  if (shop) { where += ' AND b.supplier_key = ?'; params.push(shop); }
   const [rows] = await db.query(`${SELECT_BILL} WHERE ${where} ORDER BY b.doc_date DESC, b.id DESC LIMIT ${range ? 2000 : 500}`, params);
   return { items: rows.map(row => view(row, [], actor)) };
 }

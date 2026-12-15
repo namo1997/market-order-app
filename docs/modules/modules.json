@@ -1,6 +1,6 @@
 {
   "$comment": "ทะเบียนโมดูลของ market-order-app สำหรับคนและ AI agent อ่านคู่กับ docs/modules/README.md — แก้ไฟล์นี้ในคอมมิตเดียวกับที่เพิ่ม/ย้าย route, page หรือตาราง",
-  "updated": "2026-11-04",
+  "updated": "2026-12-15",
   "statusValues": {
     "core": "อยู่ในขอบเขตคำว่า 'สั่งของ' แน่นอน",
     "adjacent": "ติดกับการสั่งของ ยังไม่ตัดสินว่าจะเก็บหรือแยก",
@@ -197,6 +197,70 @@
       ],
       "integration": "ส่งออกใบรับของให้บัญชีเจ้าหนี้ GET /api/receiving-export/ap/v1/documents (RECEIVING_EXPORT_TOKEN) -> general-cashflow (branch แยก ยังไม่รวม)",
       "simplificationReview": "Local 2026-11-04; docs/modules/simplification-20261104.md; not deployed"
+    },
+    {
+      "id": "payables",
+      "name": "วางบิลเจ้าหนี้ (ถ่ายบิล AI อ่าน ตรวจ บันทึก จ่ายแล้ว)",
+      "status": "adjacent",
+      "review": "in-progress",
+      "doc": "docs/modules/payables.md",
+      "pages": [
+        "/payables",
+        "/payables/desk",
+        "/payables/line-link"
+      ],
+      "api": [
+        "/api/payables"
+      ],
+      "server": [
+        "server/src/routes/payables.routes.js",
+        "server/src/models/payables.model.js",
+        "server/src/models/payables-logic.js",
+        "server/src/models/payables-duplicates.js",
+        "server/src/models/payables-line-notice.js",
+        "server/src/services/payables-line.js",
+        "server/scripts/payables-ai-runner.mjs",
+        "server/scripts/payables-agent-session.mjs"
+      ],
+      "client": [
+        "client/src/pages/payables/Payables.jsx",
+        "client/src/pages/payables/PayablesDesk.jsx",
+        "client/src/pages/payables/PayablesLineLink.jsx",
+        "client/src/pages/payables/payables-logic.js",
+        "client/src/pages/payables/payables-desk-logic.js",
+        "client/src/api/payables.js"
+      ],
+      "tables": [
+        "receiving_payable_bills",
+        "receiving_payable_bill_images",
+        "receiving_payable_bill_events",
+        "receiving_payable_agent_log",
+        "receiving_payable_line_users",
+        "receiving_payable_line_links",
+        "receiving_payable_line_notices"
+      ],
+      "readsFrom": [
+        "receiving_documents",
+        "supplier_masters",
+        "product_groups"
+      ],
+      "tests": [
+        "server/tests/payables.test.mjs",
+        "server/tests/payables-agent.test.mjs",
+        "server/tests/payables-history.test.mjs",
+        "server/tests/payables-paid.test.mjs",
+        "server/tests/payables-line.test.mjs",
+        "server/tests/payables-runner.test.mjs",
+        "server/tests/payables-duplicates.test.mjs",
+        "client/tests/payables-page.test.mjs",
+        "client/tests/payables-desk.test.mjs",
+        "client/tests/payables-desk-paid.test.mjs",
+        "client/tests/payables-desk-dup.test.mjs"
+      ],
+      "dependsOn": [
+        "receiving-app",
+        "notifications"
+      ]
     },
     {
       "id": "purchase-walk",

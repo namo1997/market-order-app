@@ -1,0 +1,80 @@
+# วางบิลเจ้าหนี้ (`payables`)
+
+> status: adjacent · review: in-progress · อัปเดต: 2026-12-15
+
+## หน้าที่
+ฝ่ายบัญชีถ่าย/ส่งบิลของร้านค้า (เจ้าหนี้) ให้ AI อ่านยอด เลขที่ และวันที่บนบิล แล้วตรวจ บันทึก และทำเครื่องหมายว่าจ่ายแล้ว
+ยอดของรอบจ่าย (1–15, 16–สิ้นเดือน) นับเฉพาะบิลที่ "บันทึกแล้ว" ตามวันที่บนบิล · ไม่แตะใบรับของ สต็อก หรือคำสั่งซื้อ (อ่านใบรับของอย่างเดียวเพื่อเตือน)
+หน้ามือถือ `/payables` (ถ่ายบิล) และหน้าคอม `/payables/desk` (ตาราง ตัวกรอง แก้หลายใบ ส่งออก CSV) ใช้ API ชุดเดียวกัน
+
+## Flow
+1. เข้า: PIN บัญชี `POST /api/payables/pin` → token scope `payables` 12 ชม. (ส่งใน header `X-Payables-Token`) หรือ session ระบบสั่งของที่เป็นแอดมิน/บัญชี (`Authorization`)
+2. สร้างบิล `POST /bills` → แนบรูป `POST /bills/:id/pages` (ไม่เกิน 5 หน้า) → ขออ่าน `POST /bills/:id/read` (`keep_date`, `auto_save`)
+3. ตัวอ่านบน iMac (`server/scripts/payables-ai-runner.mjs`, ดู [`docs/payables-imac-runner.md`](../payables-imac-runner.md)) จองคิวผ่าน `/runner/*` แล้วส่งผล · `PAYABLES_AI_READER=api` = อ่านด้วย API ทันทีแทน
+4. ผลอ่าน → คำเตือน (`warnings_json`) → `auto_save` บันทึกเองเมื่อมียอดและมีแต่คำเตือนที่เป็นข้อมูล (`NO_REF`, `RECEIVED`)
+5. ตรวจ/แก้ `PUT /bills/:id` (คำเตือนเรื่องบิลซ้ำ/ใบรับของคิดใหม่ทุกครั้ง) → ทำเครื่องหมายจ่าย `POST /bills/:id/pay` / ยกเลิก `DELETE /bills/:id/pay`
+6. ลบ `DELETE /bills/:id` (ซ่อนเป็น `void` เก็บใครลบ เมื่อไร สถานะก่อนลบ) → ดูที่ลบ `GET /bills?deleted=1` (ไม่เกิน 500 ใบ) → กู้คืน `POST /bills/:id/restore`
+7. ประวัติบิล `GET /bills/:id/history` (ใครทำอะไรเมื่อไร ทุกคนที่เข้าด้วย PIN ขึ้นชื่อ "บัญชี (PIN)")
+8. ช่องทาง LINE OA: `POST /line/webhook` รับรูป → บิลร้าน `none` (ยังไม่รู้ร้าน) → AI อ่านชื่อร้านแล้วจับคู่ · ผลตอบให้ iMac พิมพ์ในแชท (คิว `receiving_payable_line_notices`) ไม่ใช้ push
+
+## API (`/api/payables`)
+| ทาง | ใคร | หมายเหตุ |
+|---|---|---|
+| `POST /pin` | ทุกคน | ผิด 5 ครั้ง/10 นาทีต่อเครื่อง หรือ 30 ครั้งรวม = รอ |
+| `POST /agent/session` | Claude (ทดสอบ) | `Authorization: Bearer <PAYABLES_AGENT_TOKEN>` → session 2 ชม. ใช้ใน `X-Payables-Token` · ไม่ได้ตั้ง env = 404 |
+| `GET /whoami` | ผู้ใช้ที่เข้าแล้ว | `{ name, agent }` (หน้าเว็บขึ้นป้าย "โหมดทดสอบ · Claude") |
+| `GET /agent/log?limit=` | session Claude เท่านั้น (คนอื่น 404) | บันทึกการเข้าของ Claude ใหม่สุดก่อน ไม่เกิน 500 |
+| `GET /suppliers`, `GET /summary`, `GET /bills` | ผู้ใช้ | `summary`/`bills`: `from`+`to` (วันที่บนบิล) ไม่เกิน 62 วัน · ส่ง `supplier_key` ด้วย = ร้านเดียว ย้อนได้ถึง 366 วัน · `period`, `date`, `recent=1`, `deleted=1` |
+| `POST /bills`, `GET/PUT/DELETE /bills/:id` | ผู้ใช้ | บิลที่จ่ายแล้วแก้ร้าน/วันที่/ยอด และลบไม่ได้ (`PAID_LOCKED`) · `GET` คืนบิลที่ลบแล้วด้วย (หน้าคอมแสดงแบบอ่านอย่างเดียว) |
+| `POST /bills/:id/pages`, `GET /bills/:id/pages/:page` | ผู้ใช้ | รูปบิล |
+| `POST /bills/:id/read` | ผู้ใช้ | บิลทดสอบส่งให้ AI อ่านไม่ได้ (`AGENT_TEST_NO_READ`) |
+| `POST /bills/:id/restore` | ผู้ใช้ | กลับเป็นสถานะก่อนลบ (ข้อมูลไม่ครบ = ร่าง) คำเตือนคิดใหม่ |
+| `GET /bills/:id/history` | ผู้ใช้ | |
+| `POST/DELETE /bills/:id/pay` | ผู้ใช้ | เฉพาะบิลบันทึกแล้ว · `paid_at` (ไม่เกินวันนี้ ย้อนได้ 400 วัน), `method` transfer/cash/cheque/other, `note` ≤ 255 · เป็นเครื่องหมายในบัญชีเท่านั้น ระบบไม่ได้จ่ายเงิน |
+| `/runner/*` | ตัวอ่าน iMac (`PAYABLES_RUNNER_TOKEN`) | status, claim, result, fail, release, pages, line-notices |
+| `POST /line/webhook`, `GET /line/link` | LINE | |
+
+## Env (ชื่อและกติกาเท่านั้น ห้ามใส่ค่าในไฟล์)
+- `PAYABLES_PIN` — PIN บัญชี Production ต้องตั้งเอง (ไม่มีค่าเริ่มต้น ไม่ตั้ง = 503)
+- `PAYABLES_RUNNER_TOKEN` — ตัวอ่าน iMac อย่างน้อย 24 ตัว ไม่ตั้ง = `/runner/*` ตอบ 503
+- `PAYABLES_AI_READER` — `imac` (ค่าเริ่มต้น) หรือ `api`
+- `PAYABLES_AGENT_TOKEN` — ทางเข้าทดสอบของ Claude อย่างน้อย 32 ตัว ไม่มีค่าเริ่มต้น ไม่ตั้งหรือสั้นกว่า = ปิด (ทุกทางของ Claude ตอบ 404) · เปลี่ยนค่า = session เดิมใช้ไม่ได้ทันที (ผูกด้วย fingerprint `kid`) · ตั้งบน Railway ด้วย `--skip-deploys` ตามกติกาถือกุญแจ
+- ตัวช่วยขอ session: `node server/scripts/payables-agent-session.mjs https://<host>` (หรือ `PAYABLES_BASE_URL`) อ่าน token จากไฟล์ `PAYABLES_AGENT_TOKEN_FILE` (ค่าเริ่มต้น `~/.config/payables-agent/token` สิทธิ์ 600 เท่านั้น) พิมพ์เฉพาะ session ไม่พิมพ์ token · https เท่านั้น (http ได้แค่ localhost) ไม่ตาม redirect
+- LINE: `PAYABLES_LINE_CHANNEL_SECRET`, `PAYABLES_LINE_CHANNEL_ACCESS_TOKEN`, `PAYABLES_LINE_ALLOWED_LOGIN_IDS`, `LINE_LOGIN_REDIRECT_URI`
+
+## ตาราง (สร้าง/เติมเองตอนเรียกครั้งแรก `ensurePayablesTables`)
+- `receiving_payable_bills` — บิล · `status` draft/saved/void · คอลัมน์ที่เติมภายหลัง (ALTER ADD COLUMN ครั้งเดียว ตรวจ `INFORMATION_SCHEMA.COLUMNS` ก่อน): คิวอ่าน `read_keep_date`, `read_auto_save`, `ocr_claim`, `ocr_claimed_at`, `ocr_queued_at`, `ocr_attempts`, `ocr_error`; LINE `source`, `line_message_id`; `is_test` (บิลทดสอบของ Claude); ลบ/กู้คืน `voided_at`, `voided_by_name`, `status_before_void`; จ่ายแล้ว `paid_at`, `paid_method`, `paid_note`, `paid_by_name`, `paid_marked_at`
+- `receiving_payable_bill_images` — รูปบิล (MEDIUMBLOB) + `sha256` · index `idx_payable_image_sha (sha256)` (15 ธ.ค. 2569 ใช้หา "รูปเดียวกัน"; ตารางเดิมสร้างครั้งเดียวแบบ online `ALGORITHM=INPLACE LOCK=NONE` ด้วย connection ที่รอ lock ไม่เกิน 5 วินาที สร้างไม่ได้ = ข้ามไป ลองใหม่ตอนเซิร์ฟเวอร์เริ่มครั้งหน้า)
+- `receiving_payable_bill_events` — ประวัติบิล (`changes_json` เก็บแค่ช่องที่เปลี่ยน) · `idx_payable_event_bill (bill_id, id)`
+- `receiving_payable_agent_log` — ทุกคำขอของ session Claude (ทาง ชื่อ query ที่อนุญาต ผลตอบ เลขบิล; ไม่เก็บ token/ค่าใน query/body) ไม่มีหน้าให้ผู้ใช้ดู
+- `receiving_payable_line_users`, `receiving_payable_line_links`, `receiving_payable_line_notices` — ช่องทาง LINE OA
+- อ่านอย่างเดียว: `supplier_masters`, `product_groups`, `receiving_documents`
+
+## คำเตือนของบิล (`warnings_json`)
+| รหัส | ความหมาย | บันทึกเองได้ |
+|---|---|---|
+| `NO_REF` | ไม่พบเลขที่บิล | ได้ (ข้อมูล) |
+| `RECEIVED` | มีใบรับของ (`receiving_documents` ยืนยันแล้ว ร้านเดียวกัน) เลขที่ตรงกัน · มี `document_id`, `doc_date`, `total` (และ `total_match` เมื่อเทียบยอดได้) | ได้ (ข้อมูล) |
+| `RECEIVED_DIFF` | ใบรับของเลขที่ตรงกันแต่ยอดต่างกันตั้งแต่ 0.01 · มี `document_id`, `doc_date`, `total`, `bill_total` | ไม่ได้ |
+| `DUPLICATE` | ร้านเดียวกัน เลขที่เดียวกับบิลอื่น (บันทึกแล้วหรือร่าง) · `bill_id` | ไม่ได้ |
+| `SAME_IMAGE` | รูปหน้าใดหน้าหนึ่งเหมือนบิลอื่น (sha256) ไม่ว่าร้านไหน รวมบิลที่ยังไม่รู้ร้าน · `bill_id` | ไม่ได้ |
+| `SAME_DAY_TOTAL` | "อาจซ้ำ": ร้าน วันที่บนบิล และยอดเท่ากัน และอย่างน้อยใบหนึ่งไม่มีเลขที่ · `bill_id` | ไม่ได้ |
+| `NO_TOTAL`, `SUM_MISMATCH`, `TOTAL_FROM_LINES`, `NOT_A_BILL`, `NO_DATE`, `DATE_ODD`, `DATE_DIFFERS`, `NO_SHOP` | เรื่องยอด/วันที่/ร้าน | ไม่ได้ |
+
+## กติกา (ห้ามผิด)
+- บิลทดสอบ (`is_test = 1`, สร้างจาก session Claude เท่านั้น): คนทั่วไป/ตัวอ่าน iMac/LINE ไม่เห็น ทุกคำสั่งรายการ/สรุป/คิวต่อท้าย `AND is_test = 0` · Claude อ่านได้ทุกบิล เขียนได้เฉพาะบิลทดสอบ · บิลจริงไม่ถูกเทียบบิลซ้ำกับบิลทดสอบ แต่บิลทดสอบเทียบกับบิลจริงได้
+- บิลซ้ำ: บิลที่ลบแล้ว (`void`) ไม่นับ · ใบอื่นใบเดียวขึ้นเตือนข้อเดียว (รูปเดียวกัน > เลขที่เดียวกัน > ร้าน/วัน/ยอด) แต่ละแบบไม่เกิน 3 ใบ · เลขที่เทียบแบบไม่สนช่องว่าง ขีด จุด # และตัวพิมพ์
+- คำเตือนเป็นภาพตอนคิด: คิดใหม่เมื่ออ่านผล AI แก้บิล หรือกู้คืนเท่านั้น บิลที่วางก่อนไม่รู้ว่ามีใบใหม่มาซ้ำ และคำเตือนค้างแม้อีกใบถูกลบ/แก้ไปแล้ว (หน้าคอมเปิด "เปิดบิล #x" ได้แม้ใบนั้นถูกลบ แสดงว่า "ถูกลบแล้ว")
+- ใบรับของ: เทียบยอดเฉพาะใบรับที่วันที่ (บนบิล ไม่มี = วันที่รับของ) ห่างจากวันที่บิลนี้ไม่เกิน 31 วัน และมียอดทั้งสองฝั่ง (เลขที่ของร้านวนใหม่ได้) · มีใบรับที่ยอดตรงอีกใบ = ไม่ขึ้นยอดไม่ตรง · ค้นใบรับไม่ได้ = ไม่มีเตือน การบันทึกไม่พัง
+- `receiving_documents.total` = ยอดสุทธิที่ต้องจ่ายบนบิลร้าน (หลังส่วนลดและ VAT) จากคำสั่ง OCR ชุดเดียวกับวางบิล (`BILL_OCR_SYSTEM_PROMPT`) หรือคนแก้หัวบิล จึงเทียบกับยอดวางบิลได้ · ใบรับแบบไม่มีบิล/ใบสรุปยอด total เป็น NULL
+- ลิงก์ใบรับ `/admin/receiving/:id` เปิดได้เฉพาะคนที่เข้าระบบสั่งของด้วยบทบาทแอดมิน/บัญชี (PIN อย่างเดียวจะถูกพาไปหน้า login)
+- จ่ายแล้วแก้ร้าน วันที่ ยอด หรือลบไม่ได้ จนกว่าจะยกเลิกจ่าย · บิลที่ลบไม่นับว่าจ่ายแล้ว
+- ห้ามเขียน `receiving_documents`, สต็อก หรือคำสั่งซื้อจากโมดูลนี้
+
+## บั๊กที่รู้แล้ว
+| รหัส | ระดับ | ตำแหน่ง | อาการ | วิธีแก้ที่เสนอ | สถานะ |
+|---|---|---|---|---|---|
+
+## จุดเชื่อมระบบอื่น
+- อ่าน `receiving_documents` (receiving-app) เพื่อเตือน "รับของแล้ว/ยอดไม่ตรงใบรับ" · ใช้ตัวอ่าน OCR และคำสั่งกลางของระบบรับสินค้า
+- LINE OA การบัญชี + ตัวเฝ้าบน iMac (พิมพ์ผลในแชท ไม่ใช้ push)

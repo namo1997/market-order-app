@@ -79,6 +79,7 @@ function fakeDb() {
   const db = { log, bills, images, async query(sql, params = []) {
     const s = sql.replace(/\s+/g, ' ').trim(); log.push(s);
     if (s.startsWith('CREATE TABLE')) return [[]];
+    if (s.startsWith('SELECT INDEX_NAME')) return [[{ name: 'idx_payable_image_sha' }]]; // มี index แล้ว (ไม่เปิด connection จริง)
     if (s.startsWith('SELECT name FROM supplier_masters')) return [[{ name: ' พิสมัยปลาสด ' }]];
     if (s.startsWith('INSERT INTO receiving_payable_bills')) {
       const [supplier_key, supplier_name, period, doc_date, created_by, created_by_name] = params;

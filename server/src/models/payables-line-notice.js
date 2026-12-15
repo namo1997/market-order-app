@@ -30,7 +30,7 @@ const money = value => (value === null || value === undefined || value === '' ||
   : Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 // เหตุผลสั้นที่สุดอันแรกที่ทำให้ "ต้องตรวจ" (NO_SHOP แสดงเป็นชื่อร้าน "ไม่รู้ร้าน" แทน)
-const REASONS = [['DUPLICATE', 'ซ้ำ'], ['NO_TOTAL', 'ไม่เห็นยอด'], ['SUM_MISMATCH', 'ยอดไม่ตรง'], ['TOTAL_FROM_LINES', 'ยอดจากรายการ'],
+const REASONS = [['DUPLICATE', 'ซ้ำ'], ['SAME_IMAGE', 'รูปซ้ำ'], ['SAME_DAY_TOTAL', 'อาจซ้ำ'], ['RECEIVED_DIFF', 'ยอดไม่ตรงใบรับ'], ['NO_TOTAL', 'ไม่เห็นยอด'], ['SUM_MISMATCH', 'ยอดไม่ตรง'], ['TOTAL_FROM_LINES', 'ยอดจากรายการ'],
   ['NOT_A_BILL', 'ไม่ใช่บิล'], ['DATE_ODD', 'วันที่แปลก'], ['NO_DATE', 'ไม่เห็นวันที่'], ['DATE_DIFFERS', 'วันที่ต่าง']];
 
 /** บิลที่อ่านแล้ว (view ของ getBill) → ข้อความบรรทัดเดียว */

@@ -36,6 +36,8 @@ function fakeDb() {
     const seen = b => Boolean(b) && !(hides && b.is_test === 1);
     const unpaidOnly = / AND paid_at IS NULL\b/.test(s);
     if (s.startsWith('CREATE TABLE') || s.startsWith('SELECT COLUMN_NAME') || s.startsWith('ALTER TABLE')) return [[]];
+    // index รูปซ้ำมีอยู่แล้ว (ไม่ให้เทสต์ไปเปิด connection จริงของ pool เพื่อสร้าง index)
+    if (s.startsWith('SELECT INDEX_NAME')) return [[{ name: 'idx_payable_image_sha' }]];
     if (s.startsWith('INSERT INTO receiving_payable_agent_log')) return [{}];
     if (s.startsWith('INSERT INTO receiving_payable_bill_events')) {
       const [bill_id, actor_name, actor_kind, action, changes_json] = params;
@@ -112,7 +114,7 @@ function fakeDb() {
       if (s.includes('paid_at = NULL')) Object.assign(b, { paid_at: null, paid_method: null, paid_note: null, paid_by_name: null, paid_marked_at: null });
       return [{ affectedRows: 1 }];
     }
-    if (s.startsWith('SELECT id, doc_ref,')) return [[]];
+    if (s.startsWith('SELECT id, doc_ref,') || s.startsWith('SELECT DISTINCT b.id, b.status')) return [[]];
     if (s.includes('FROM receiving_documents')) return [[]];
     if (s.startsWith('SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills')) {
       const inRange = s.includes('BETWEEN') ? b => b.doc_date >= params[0] && b.doc_date <= params[1] : b => b.period === params[0];

@@ -39,6 +39,8 @@ function fakeDb() {
     const hides = s.includes('is_test = 0');
     const seen = b => !(hides && b.is_test === 1);
     if (s.startsWith('CREATE TABLE') || s.startsWith('SELECT COLUMN_NAME') || s.startsWith('ALTER TABLE')) return [[]];
+    // index รูปซ้ำมีอยู่แล้ว (ไม่ให้เทสต์ไปเปิด connection จริงของ pool เพื่อสร้าง index)
+    if (s.startsWith('SELECT INDEX_NAME')) return [[{ name: 'idx_payable_image_sha' }]];
     if (s.startsWith('INSERT INTO receiving_payable_agent_log')) {
       if (db.failLog) throw new Error('disk full');
       const [sid, method, pathName, query_summary, status_code, bill_id, action] = params;
@@ -58,7 +60,7 @@ function fakeDb() {
     if (s.startsWith('SELECT id, page_no FROM receiving_payable_bill_images')) return [images.filter(i => i.bill_id === params[0])];
     if (s.startsWith('SELECT COUNT(*) AS pages')) return [[{ pages: images.filter(i => i.bill_id === params[0]).length }]];
     if (s.startsWith('DELETE FROM receiving_payable_bill_images')) return [{}];
-    if (s.startsWith('INSERT INTO receiving_payable_bill_images')) { images.push({ id: images.length + 1, bill_id: params[0], page_no: params[1], mime_type: params[2], image_data: params[5] }); return [{}]; }
+    if (s.startsWith('INSERT INTO receiving_payable_bill_images')) { images.push({ id: images.length + 1, bill_id: params[0], page_no: params[1], mime_type: params[2], sha256: params[4], image_data: params[5] }); return [{}]; }
     if (s.startsWith('SELECT i.mime_type, i.image_data FROM receiving_payable_bill_images i JOIN receiving_payable_bills b')) {
       return [images.filter(i => i.bill_id === params[0] && i.page_no === params[1] && seen(bills.get(i.bill_id))).map(i => ({ mime_type: i.mime_type, image_data: i.image_data }))];
     }
@@ -77,9 +79,20 @@ function fakeDb() {
     }
     if (s.startsWith("UPDATE receiving_payable_bills SET status = 'void'")) { Object.assign(bills.get(params[2]), { status: 'void', status_before_void: params[0], voided_by_name: params[1] }); return [{ affectedRows: 1 }]; }
     if (s.startsWith('INSERT INTO receiving_payable_bill_events')) return [{ insertId: 1 }];
-    if (s.startsWith('SELECT id, doc_ref,')) {
-      return [[...bills.values()].filter(b => b.supplier_key === params[0] && b.id !== params[1] && b.status === 'saved' && b.doc_ref && seen(b))
-        .map(b => ({ id: b.id, doc_ref: b.doc_ref, doc_date: b.doc_date, total: b.total }))];
+    // บิลซ้ำร้านเดียวกัน (รวมร่าง ไม่นับที่ลบ): เลขที่ หรือ วันที่+ยอด ตามที่ SQL ขอ
+    if (s.startsWith('SELECT id, doc_ref, status,')) {
+      const byRef = s.includes('doc_ref IS NOT NULL OR') || s.includes('(doc_ref IS NOT NULL)');
+      const day = s.includes('doc_date = ? AND total = ?') ? params.slice(2, 4) : null;
+      return [[...bills.values()].filter(b => b.supplier_key === params[0] && b.id !== params[1] && b.status !== 'void' && seen(b)
+        && ((byRef && b.doc_ref) || (day && b.doc_date === day[0] && Number(b.total) === Number(day[1])))).sort((a, b) => a.id - b.id)
+        .map(b => ({ id: b.id, doc_ref: b.doc_ref, status: b.status, doc_date: b.doc_date, total: b.total }))];
+    }
+    // รูปเดียวกัน (sha256) ทุกร้าน
+    if (s.startsWith('SELECT DISTINCT b.id, b.status, b.supplier_name')) {
+      const mine = new Set(images.filter(i => i.bill_id === params[0] && i.sha256).map(i => i.sha256));
+      const ids = [...new Set(images.filter(i => i.bill_id !== params[0] && mine.has(i.sha256)).map(i => i.bill_id))].sort((a, b) => a - b);
+      return [ids.map(id => bills.get(id)).filter(b => b && b.status !== 'void' && seen(b)).slice(0, 3)
+        .map(b => ({ id: b.id, status: b.status, supplier_name: b.supplier_name, doc_ref: b.doc_ref, doc_date: b.doc_date, total: b.total }))];
     }
     if (s.includes('FROM receiving_documents')) return [[]];
     if (s.startsWith('SELECT supplier_key, supplier_name AS name, MAX(id)')) {

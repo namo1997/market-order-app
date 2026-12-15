@@ -32,6 +32,8 @@ function fakeDb() {
     const hides = s.includes('is_test = 0');
     const seen = b => Boolean(b) && !(hides && b.is_test === 1);
     if (s.startsWith('CREATE TABLE') || s.startsWith('SELECT COLUMN_NAME') || s.startsWith('ALTER TABLE')) return [[]];
+    // index รูปซ้ำมีอยู่แล้ว (ไม่ให้เทสต์ไปเปิด connection จริงของ pool เพื่อสร้าง index)
+    if (s.startsWith('SELECT INDEX_NAME')) return [[{ name: 'idx_payable_image_sha' }]];
     if (s.startsWith('INSERT INTO receiving_payable_agent_log')) return [{}];
     if (s.startsWith('INSERT INTO receiving_payable_bill_events')) {
       if (db.failEvents) throw new Error('events table is gone');
@@ -59,7 +61,7 @@ function fakeDb() {
     if (s.startsWith('SELECT page_no, mime_type')) return [images.filter(i => i.bill_id === params[0])];
     if (s.startsWith('SELECT COUNT(*) AS pages')) return [[{ pages: images.filter(i => i.bill_id === params[0]).length }]];
     if (s.startsWith('DELETE FROM receiving_payable_bill_images')) return [{}];
-    if (s.startsWith('INSERT INTO receiving_payable_bill_images')) { images.push({ id: images.length + 1, bill_id: params[0], page_no: params[1], mime_type: params[2] }); return [{}]; }
+    if (s.startsWith('INSERT INTO receiving_payable_bill_images')) { images.push({ id: images.length + 1, bill_id: params[0], page_no: params[1], mime_type: params[2], sha256: params[4] }); return [{}]; }
     if (s.startsWith("UPDATE receiving_payable_bills SET ocr_status = 'queued', read_keep_date")) {
       Object.assign(bills.get(params[2]), { ocr_status: 'queued', read_keep_date: params[0], read_auto_save: params[1], ocr_claim: null, ocr_attempts: 0 }); return [{}];
     }
@@ -93,9 +95,20 @@ function fakeDb() {
       else if (s.includes("ocr_status = 'none'")) Object.assign(b, { ocr_status: 'none', ocr_claim: null });
       return [{ affectedRows: 1 }];
     }
-    if (s.startsWith('SELECT id, doc_ref,')) {
-      return [[...bills.values()].filter(b => b.supplier_key === params[0] && b.id !== params[1] && b.status === 'saved' && b.doc_ref && seen(b))
-        .map(b => ({ id: b.id, doc_ref: b.doc_ref, doc_date: b.doc_date, total: b.total }))];
+    // บิลซ้ำร้านเดียวกัน (รวมร่าง ไม่นับที่ลบ): เลขที่ หรือ วันที่+ยอด ตามที่ SQL ขอ
+    if (s.startsWith('SELECT id, doc_ref, status,')) {
+      const byRef = s.includes('doc_ref IS NOT NULL OR') || s.includes('(doc_ref IS NOT NULL)');
+      const day = s.includes('doc_date = ? AND total = ?') ? params.slice(2, 4) : null;
+      return [[...bills.values()].filter(b => b.supplier_key === params[0] && b.id !== params[1] && b.status !== 'void' && seen(b)
+        && ((byRef && b.doc_ref) || (day && b.doc_date === day[0] && Number(b.total) === Number(day[1])))).sort((a, b) => a.id - b.id)
+        .map(b => ({ id: b.id, doc_ref: b.doc_ref, status: b.status, doc_date: b.doc_date, total: b.total }))];
+    }
+    // รูปเดียวกัน (sha256) ทุกร้าน
+    if (s.startsWith('SELECT DISTINCT b.id, b.status, b.supplier_name')) {
+      const mine = new Set(images.filter(i => i.bill_id === params[0] && i.sha256).map(i => i.sha256));
+      const ids = [...new Set(images.filter(i => i.bill_id !== params[0] && mine.has(i.sha256)).map(i => i.bill_id))].sort((a, b) => a - b);
+      return [ids.map(id => bills.get(id)).filter(b => b && b.status !== 'void' && seen(b)).slice(0, 3)
+        .map(b => ({ id: b.id, status: b.status, supplier_name: b.supplier_name, doc_ref: b.doc_ref, doc_date: b.doc_date, total: b.total }))];
     }
     if (s.includes('FROM receiving_documents')) return [[]];
     if (s.startsWith('SELECT supplier_key, supplier_name, shop_name_read FROM')) return [[]];

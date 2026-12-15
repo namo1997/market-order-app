@@ -65,7 +65,8 @@ test('payables desk page: route, PIN, table, edit panel, bulk actions, upload, e
   assert.match(app, /const PayablesDesk = lazyNamed\(\(\) => import\('\.\/pages\/payables\/PayablesDesk'\), 'PayablesDesk'\);/);
   assert.match(app, /<Route path="\/payables\/desk" element=\{<PayablesDesk \/>\} \/>/);
   const page = await read('../src/pages/payables/PayablesDesk.jsx');
-  assert.match(page, /payablesAPI\.bills\(\{ from: range\.from, to: range\.to \}\)/, 'one request per date range, filters run in the page');
+  // 15 ธ.ค. 2569 รอบ 4: คำขอสร้างจาก listQuery (ช่วงปกติยังเป็น { from, to } ทุกร้าน ดู payables-desk-dup.test.mjs) · ช่วงยาวของร้านเดียวใส่ supplier_key
+  assert.match(page, /payablesAPI\.bills\(listQuery\(range, longShop\)\)/, 'one request per date range (per shop only for a long range), filters run in the page');
   assert.match(page, /if \(needsPin\(failure\)\) \{ payablesSession\.clear\(\); setAuthed\(false\); return; \}/);
   assert.match(page, /<DeskPin onDone=/);
   for (const label of ['วันที่บนบิล', 'ร้าน', 'เลขที่บิล', 'ยอดรวม', 'สถานะ']) assert.match(page, new RegExp(`<SortHead label="${label}"`));
@@ -111,7 +112,7 @@ test('payables desk review (15 Dec 2026): typed edits are never lost silently, a
   assert.match(page, /if \(event\.key === 'Escape' && open\) \{ event\.stopPropagation\(\); setOpen\(false\); \}/, 'Esc in the shop list closes only the list');
   assert.match(page, /disabled=\{busy \|\| paid \|\| !draftOk\(form\) \|\| !dirty && bill\.status !== 'saved'\}/, 'a paid bill cannot move back to draft (15 Dec 2026)');
   assert.match(page, /if \(seq === loadSeq\.current\) \{ setRows\(items\); setError\(''\); \}/, 'a slow answer for an old date range never replaces the new one');
-  assert.match(page, /if \(rangeError\(range\.from, range\.to\)\) \{ setRows\(null\); return; \}/, 'a bad range does not keep showing the old table');
+  assert.match(page, /if \(rangeError\(range\.from, range\.to, longShop\)\) \{ setRows\(null\); return; \}/, 'a bad range does not keep showing the old table (long ranges need one shop, 15 Dec 2026 stage 4)');
   assert.match(page, /catch \(second\) \{ if \(needsPin\(second\)\) throw second; unread \+= 1; \}/);
   assert.match(page, /onDone\(uploadNote\(sent, unread\), true\)/);
   assert.match(page, /rows\.length >= LIST_LIMIT && <Toast status="error">/);

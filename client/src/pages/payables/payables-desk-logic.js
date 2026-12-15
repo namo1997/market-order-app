@@ -4,6 +4,9 @@ import { addDays, baht, daysBefore, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY
 // ใช้ API เดิมของหน้ามือถือทั้งหมด: รายการตามช่วงวันที่บนบิล (ไม่เกิน 62 วัน ตรงกับ server), แก้/บันทึก/ลบทีละใบหรือหลายใบ
 
 export const MAX_RANGE_DAYS = 62; // ตรงกับ rangeOf ของ server
+// ร้านเดียวย้อนได้ทั้งปี (15 ธ.ค. 69 "ทั้งปีของร้านนี้"): server ยอมถึง 366 วันเมื่อส่ง supplier_key มาด้วย
+export const MAX_SHOP_RANGE_DAYS = 366;
+export const SHOP_YEAR_DAYS = 365; // ปุ่ม "ทั้งปีของร้านนี้" = 365 วันล่าสุดถึงวันนี้
 
 const monthStart = iso => `${iso.slice(0, 7)}-01`;
 const monthEnd = iso => addDays(`${addDays(`${iso.slice(0, 7)}-28`, 4).slice(0, 7)}-01`, -1);
@@ -15,20 +18,34 @@ export const RANGE_PRESETS = [
   { value: 'month', label: 'เดือนนี้' },
   { value: 'prevMonth', label: 'เดือนก่อน' },
   { value: 'week', label: '7 วัน' },
+  // ใช้ได้เมื่อเลือกร้านจริงร้านเดียวแล้ว (โหลดเฉพาะร้านนั้นจาก server) · ไม่มีร้าน = ปุ่มกดไม่ได้ และอ่านมุมมองที่จำไว้กลับเป็น "รอบนี้"
+  { value: 'shopYear', label: 'ทั้งปีของร้านนี้', needsShop: true },
 ];
 export function presetRange(preset, today) {
   if (preset === 'round') { const round = roundOf(today); return { from: round.from, to: round.to }; }
   if (preset === 'prevRound') { const round = shiftRound(roundOf(today), -1); return { from: round.from, to: round.to }; }
   if (preset === 'month') return { from: monthStart(today), to: monthEnd(today) };
   if (preset === 'prevMonth') { const last = addDays(monthStart(today), -1); return { from: monthStart(last), to: last }; }
+  if (preset === 'shopYear') return { from: addDays(today, -(SHOP_YEAR_DAYS - 1)), to: today };
   return { from: addDays(today, -6), to: today };
 }
-export function rangeError(from, to) {
+const realShop = shop => typeof shop === 'string' && SHOP_KEY_RE.test(shop);
+// shop = ร้านที่เลือกในตัวกรอง: ร้านจริงร้านเดียวดูได้ถึง 366 วัน · ทุกร้าน/ยังไม่รู้ร้าน 62 วันเหมือนเดิม
+export function rangeError(from, to, shop = '') {
   if (!validDay(from) || !validDay(to)) return 'เลือกวันที่เริ่มและวันที่สิ้นสุด';
   if (from > to) return 'วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด';
-  if (daysBefore(from, to) > MAX_RANGE_DAYS) return `ช่วงวันที่ยาวได้ไม่เกิน ${MAX_RANGE_DAYS} วัน`;
+  const days = daysBefore(from, to);
+  if (days > MAX_RANGE_DAYS && !realShop(shop)) return `ช่วงวันที่ยาวได้ไม่เกิน ${MAX_RANGE_DAYS} วัน (เลือกร้านเดียวดูได้ถึง ${MAX_SHOP_RANGE_DAYS} วัน)`;
+  if (days > MAX_SHOP_RANGE_DAYS) return `ช่วงวันที่ของร้านเดียวยาวได้ไม่เกิน ${MAX_SHOP_RANGE_DAYS} วัน`;
   return '';
 }
+// ช่วงยาวเกิน 62 วันของร้านเดียว: โหลดเฉพาะร้านนั้นจาก server ('' = ช่วงปกติ โหลดทุกร้านแล้วกรองในหน้า หรือช่วงใช้ไม่ได้)
+export const longRangeShop = (range, shop) => (realShop(shop) && !rangeError(range?.from, range?.to, shop) && daysBefore(range.from, range.to) > MAX_RANGE_DAYS ? shop : '');
+// คำขอรายการบิล: ช่วงปกติ = ทุกร้าน (เปลี่ยนร้านไม่ต้องโหลดใหม่) · ช่วงยาว = ใส่ supplier_key
+export const listQuery = (range, shop = '') => (shop ? { from: range.from, to: range.to, supplier_key: shop } : { from: range.from, to: range.to });
+// ร้านที่เคยเห็นในรายการ (ตัวเลือกร้านตอนดูทั้งปี ที่รายการมีแค่ร้านเดียว) เรียงชื่อ ไม่ซ้ำ
+export const mergeShops = (known = [], more = []) => [...new Map([...known, ...more].map(shop => [shop.key, shop])).values()]
+  .sort((a, b) => a.name.localeCompare(b.name, 'th'));
 
 // สถานะสำหรับตัวกรอง: บันทึกแล้ว / AI กำลังอ่าน / ต้องตรวจ (ยังไม่บันทึก)
 export const deskStatus = row => row.status === 'saved' ? 'saved' : inQueue(row) || row.ocr_status === 'pending' ? 'reading' : 'check';
@@ -50,12 +67,27 @@ const fold = value => String(value ?? '').toLowerCase().replace(/\s+/g, ' ').tri
 // เป็นแค่ข้อมูล ไม่ใช่ปัญหายอดเงิน จึงไม่ขึ้นเครื่องหมาย (ยังเห็นในแผงขวา) · "ยังไม่รู้ร้าน" ขึ้นเฉพาะบิลที่ยังไม่มีร้านจริง (เหมือนแผงขวา)
 // · บิลที่ AI กำลังอ่านไม่ขึ้น เพราะคำเตือนเดิมจะถูกแทนเมื่ออ่านเสร็จ · รหัสที่ไม่รู้จักขึ้นไว้ก่อน (ปลอดภัยกว่าซ่อน)
 export const INFO_WARNINGS = ['NO_REF', 'RECEIVED'];
+// บิลซ้ำ (15 ธ.ค. 69 รอบ 4): เลขที่เดียวกัน / รูปเดียวกัน / ร้าน+วัน+ยอดเท่ากัน (อาจซ้ำ) — ทุกแบบขึ้นตัวกรอง "บิลซ้ำ" และเครื่องหมายสีแดง
+export const DUPLICATE_CODES = ['DUPLICATE', 'SAME_IMAGE', 'SAME_DAY_TOTAL'];
 export function rowWarnings(row) {
   if (!row || deskStatus(row) === 'reading' || !Array.isArray(row.warnings)) return [];
   return row.warnings.filter(warning => warning && typeof warning === 'object' && !INFO_WARNINGS.includes(warning.code)
     && (warning.code !== 'NO_SHOP' || row.supplier_key === PENDING_SHOP_KEY));
 }
-export const isDuplicate = row => rowWarnings(row).some(warning => warning.code === 'DUPLICATE');
+export const isDuplicate = row => rowWarnings(row).some(warning => DUPLICATE_CODES.includes(warning.code));
+// บิลอีกใบที่คำเตือนชี้ถึง (เปิดดูในแผงขวาได้) · ไม่ใช่เลขบิลที่ถูกต้อง หรือชี้ตัวเอง = null
+export function warningBillId(warning, selfId = null) {
+  const id = Number(warning?.bill_id);
+  return Number.isSafeInteger(id) && id > 0 && id !== Number(selfId) ? id : null;
+}
+// ใบรับของที่คำเตือน "รับของแล้ว/ยอดไม่ตรงใบรับ" ชี้ถึง: เปิดในหน้ารับสินค้า (/admin/receiving/:id ต้องเข้าระบบสั่งของด้วยบัญชีแอดมิน/บัญชี)
+export function receivingDoc(warning) {
+  if (!['RECEIVED', 'RECEIVED_DIFF'].includes(warning?.code)) return null;
+  const id = Number(warning.document_id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const facts = [validDay(warning.doc_date) ? thaiDay(warning.doc_date) : '', warning.total != null && Number.isFinite(Number(warning.total)) ? `ยอด ${baht(warning.total)}` : ''].filter(Boolean);
+  return { id, href: `/admin/receiving/${id}`, label: `ใบรับ #${id}${facts.length ? ` · ${facts.join(' · ')}` : ''}` };
+}
 export const warningText = row => rowWarnings(row).map(warning => String(warning.message || warning.code || '').trim()).filter(Boolean).join(' · ');
 export const WARN_FILTERS = [
   { value: 'all', label: 'คำเตือน: ทั้งหมด' },
@@ -369,7 +401,11 @@ export function toCsv(rows = []) {
     PAY_CSV[payState(row)], payState(row) === 'paid' ? row.paid_at : '', payState(row) === 'paid' ? methodLabel(row.paid_method) : '']);
   return `\uFEFF${[head, ...body].map(line => line.map(cell).join(',')).join('\r\n')}\r\n`;
 }
-export const csvName = (from, to) => `วางบิลเจ้าหนี้_${from}_${to}.csv`;
+// ดูทั้งปีของร้านเดียว: ต่อชื่อร้านท้ายชื่อไฟล์ (ตัดอักษรที่ใช้ในชื่อไฟล์ไม่ได้)
+export const csvName = (from, to, shopName = '') => {
+  const shop = String(shopName || '').replace(/[\\/:*?"<>|\s]+/g, ' ').trim().replace(/ /g, '-').slice(0, 40);
+  return `วางบิลเจ้าหนี้_${from}_${to}${shop ? `_${shop}` : ''}.csv`;
+};
 
 // ยอดในฟอร์มแบบคอม: พิมพ์ได้ทั้ง 1,234.50 และ 1234.5 (ใช้ตัวแปลงเดียวกับมือถือ)
 export const moneyOk = value => Number.isFinite(parseMoney(value));
@@ -403,16 +439,19 @@ const shopFilterOk = value => typeof value === 'string' && (value === PENDING_SH
 export function readView(text, today) {
   let saved = {};
   try { const parsed = text ? JSON.parse(text) : {}; saved = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch { saved = {}; }
-  const custom = saved.preset === 'custom' && saved.range && typeof saved.range === 'object' && !rangeError(saved.range.from, saved.range.to);
-  const preset = custom ? 'custom' : oneOf(RANGE_PRESETS, saved.preset, 'round');
   const filters = saved.filters && typeof saved.filters === 'object' ? saved.filters : {};
+  const shop = shopFilterOk(filters.shop) ? filters.shop : '';
+  // ช่วงยาว (เกิน 62 วัน) อ่านกลับได้เฉพาะเมื่อร้านที่จำไว้เป็นร้านจริง ไม่งั้นกลับเป็น "รอบนี้"
+  const custom = saved.preset === 'custom' && saved.range && typeof saved.range === 'object' && !rangeError(saved.range.from, saved.range.to, shop);
+  const chosen = custom ? 'custom' : oneOf(RANGE_PRESETS, saved.preset, 'round');
+  const preset = RANGE_PRESETS.find(item => item.value === chosen)?.needsShop && !realShop(shop) ? 'round' : chosen;
   const sort = saved.sort && typeof saved.sort === 'object' ? saved.sort : {};
   const sortKey = SORT_KEYS.includes(sort.key) ? sort.key : 'doc_date';
   return {
     preset,
     range: custom ? { from: saved.range.from, to: saved.range.to } : presetRange(preset, today),
     filters: { ...EMPTY_FILTERS, status: oneOf(STATUS_FILTERS, filters.status, 'all'), source: oneOf(SOURCE_FILTERS, filters.source, 'all'),
-      shop: shopFilterOk(filters.shop) ? filters.shop : '', warn: oneOf(WARN_FILTERS, filters.warn, 'all'), pay: oneOf(PAY_FILTERS, filters.pay, 'all') },
+      shop, warn: oneOf(WARN_FILTERS, filters.warn, 'all'), pay: oneOf(PAY_FILTERS, filters.pay, 'all') },
     sort: SORT_KEYS.includes(sort.key) && ['asc', 'desc'].includes(sort.dir) ? { key: sortKey, dir: sort.dir } : { key: 'doc_date', dir: 'desc' },
     view: saved.view === 'shops' ? 'shops' : 'bills',
   };
@@ -423,7 +462,9 @@ export const STORED_VIEWS = ['bills', 'shops'];
 export function viewToStore({ preset, range, filters = {}, sort, view }) {
   const custom = preset === 'custom';
   if (!STORED_VIEWS.includes(view)) return null;
-  if (custom && rangeError(range?.from, range?.to)) return null;
+  if (custom && rangeError(range?.from, range?.to, filters.shop)) return null;
+  // "ทั้งปีของร้านนี้" แต่ล้างร้านออก (หน้าขึ้นข้อความเตือน) = ยังไม่เก็บทับของเดิม
+  if (RANGE_PRESETS.find(item => item.value === preset)?.needsShop && !realShop(filters.shop)) return null;
   return JSON.stringify({
     preset: custom ? 'custom' : oneOf(RANGE_PRESETS, preset, 'round'),
     ...(custom ? { range: { from: range.from, to: range.to } } : {}),
