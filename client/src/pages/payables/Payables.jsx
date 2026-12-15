@@ -406,13 +406,15 @@ export function Payables() {
     setBatch({ shop: target, date, items: [] });
     filePromise.then(file => { if (file) send(target, file, date); });
   };
-  // "ถ่ายบิล" → หน้าต่างถามวันที่ (ค้างวันของใบก่อน) → กดถ่ายในหน้าต่าง = กล้องเปิดทันที รูปที่ได้ส่งด้วยวันที่ที่เพิ่งยืนยัน
-  // หน้าต่างวันที่เปิดค้างไว้จนกล้องส่งรูปกลับ (ช่องเลือกรูปอยู่ในหน้าต่างนี้ ปิดก่อน = ช่องหลุดจากหน้า) แล้วค่อยปิดและส่ง
-  // ปิดกล้องโดยไม่ถ่าย = หน้าต่างยังอยู่ กดถ่ายอีกครั้งได้
-  const nextPhoto = () => {
-    const filePromise = capture();
-    const { shop, date: docDate } = batch;
-    filePromise.then(file => { if (!file) return; setAskDay(false); send(shop, file, docDate); });
+  // "ถ่ายบิล" → หน้าต่างถามวันที่ (ค้างวันของใบก่อน) → ปุ่มถ่ายในหน้าต่าง = ช่องรับรูปจริงของเครื่อง (นิ้วแตะช่องนั้นเอง ไม่ได้สั่งเปิดด้วยโค้ด)
+  // 15 ธ.ค. 69 iPhone: สั่งเปิดกล้องด้วยโค้ด (input.click()) ซ้ำหลายใบ พอใบที่ 5–6 "กดแล้วกล้องไม่เปิด" — แตะช่องตรงๆ เบราว์เซอร์เปิดให้เสมอ
+  // ได้รูปแล้วปิดหน้าต่างและส่งด้วยวันที่ที่เพิ่งยืนยัน; ปิดกล้องโดยไม่ถ่าย = หน้าต่างยังอยู่ กดถ่ายอีกครั้งได้
+  const nextPhoto = event => {
+    const file = event.target.files?.[0] || null;
+    event.target.value = '';
+    if (!file || !batch) return;
+    setAskDay(false);
+    send(batch.shop, file, batch.date);
   };
   // "เสร็จ" / ย้อนกลับ = กลับหน้าแรก: บิลทุกใบส่งไปแล้ว ขึ้นเป็นการ์ดใน "ล่าสุด" และยอดขึ้นเองเมื่อ AI อ่านเสร็จ (ลบได้จากรายการ)
   const finishBatch = () => {
@@ -542,7 +544,9 @@ export function Payables() {
     {askDay && batch && !bill && <ReceivingDialog title={`วันที่ของบิลที่ ${batch.items.filter(item => item.state !== 'deleted').length + 1}`} onClose={() => setAskDay(false)}>
       <div className="rc-stack">
         <DayStepper label="วันที่ของบิลใบนี้" value={batch.date} today={today} minDate={minDate} onChange={value => setBatch(current => current && { ...current, date: value })} />
-        <PrimaryAction icon="camera" onClick={nextPhoto}>{source === 'album' ? 'วันที่ถูกแล้ว · เลือกรูป' : 'วันที่ถูกแล้ว · ถ่ายรูป'}</PrimaryAction>
+        <label className="sg-primary sg-press pb-shoot"><Icon name="camera" /><span>{source === 'album' ? 'วันที่ถูกแล้ว · เลือกรูป' : 'วันที่ถูกแล้ว · ถ่ายรูป'}</span>
+          <input type="file" accept="image/*" capture={source === 'album' ? undefined : 'environment'} aria-label={source === 'album' ? 'เลือกรูปบิล' : 'ถ่ายรูปบิล'} onChange={nextPhoto} />
+        </label>
       </div>
     </ReceivingDialog>}
     {showShops && <ShopSheet date={showShops === 'set' ? null : date} many={showShops === 'many'} today={today} minDate={minDate} onDate={setDate} source={source} onSource={showShops === 'set' ? null : pickSource} onPick={showShops === 'many' ? startBatch : showShops === 'set' ? setShop : pickShop} onClose={() => setShowShops(false)} />}

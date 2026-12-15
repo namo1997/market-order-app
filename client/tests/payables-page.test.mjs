@@ -80,17 +80,18 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.match(page, /<b>2<\/b>เลือกร้าน/, 'then the shop');
   assert.match(page, /const startBatch = shop => \{\s*const filePromise = capture\(\);/, 'and the camera opens within the shop tap');
   assert.match(page, /filePromise\.then\(file => \{ if \(file\) send\(target, file, date\); \}\)/, 'the photo is sent at once with the day picked first');
-  assert.match(page, /const \{ shop, date: docDate \} = batch;\s*filePromise\.then\(file => \{ if \(!file\) return; setAskDay\(false\); send\(shop, file, docDate\); \}\)/, 'later photos use the day just confirmed; the day sheet (which holds the file input) stays until the photo is back');
+  assert.match(page, /if \(!file \|\| !batch\) return;\s*setAskDay\(false\);\s*send\(batch\.shop, file, batch\.date\);/, 'later photos use the day just confirmed; the day sheet stays until the photo is back');
   // เจ้าของ 15 ธ.ค. 69 (หน้าจริง): "พอกดถ่ายหลายอันมันไม่ตอบสนองอันที่ 5 หรือ 6"
   assert.match(page, /waitingInputs\.add\(input\);\s*const finish = file => \{ waitingInputs\.delete\(input\); input\.remove\(\); resolve\(file\); \};/, 'a file input waiting for the camera is never garbage collected');
   // เจ้าของ 15 ธ.ค. 69: "กดถ่ายบิลระบบจะเด้งขึ้นเลยให้เลือกวันก่อนเพื่อกันพลาด"
   assert.match(page, /onNext=\{\(\) => \{ setError\(''\); setAskDay\(true\); \}\}/, 'the photo button asks for the day first, every time');
   assert.match(page, /\{askDay && batch && !bill && <ReceivingDialog title=\{`วันที่ของบิลที่ /);
-  assert.match(page, /<PrimaryAction icon="camera" onClick=\{nextPhoto\}>\{source === 'album' \? 'วันที่ถูกแล้ว · เลือกรูป' : 'วันที่ถูกแล้ว · ถ่ายรูป'\}/, 'the camera opens from the button inside the day sheet');
+  // เจ้าของ 15 ธ.ค. 69 (iPhone หน้าจริง): 'กดปุ่ม "วันที่ถูกแล้ว · ถ่ายรูป" แล้วกล้องไม่เปิด' ที่ใบที่ 5–6 → ปุ่มเป็นช่องรับรูปจริง ไม่ใช้ input.click()
+  assert.match(page, /<label className="sg-primary sg-press pb-shoot">[\s\S]*?<input type="file" accept="image\/\*" capture=\{source === 'album' \? undefined : 'environment'\}[^\n]*onChange=\{nextPhoto\} \/>/, 'the photo button in the day sheet is a real file input the finger taps');
+  assert.match(page, /const nextPhoto = event => \{\s*const file = event\.target\.files\?\.\[0\] \|\| null;\s*event\.target\.value = '';/, 'and it can be used again for the next bill');
   assert.match(page, /backAction\.current = zoom \? \(\) => setZoom\(null\) : askDay \? \(\) => setAskDay\(false\)/, 'the phone Back key closes the day sheet');
   assert.doesNotMatch(page, /batch\.pending|holdPhoto/, 'no photo waits for a day any more');
   assert.doesNotMatch(page, /onNext\(day\.date\)/, 'no day chips that open the camera by surprise (owner 15 Dec 69)');
-  assert.match(page, /const nextPhoto = \(\) => \{\s*const filePromise = capture\(\);/, 'and opens the camera within the tap');
   assert.match(page, /payablesAPI\.read\(id, \{ keep_date: true, auto_save: true \}\)/);
   assert.match(page, /payablesAPI\.create\(shop\.supplier_key, docDate\)/, 'each bill is created with its own day');
   assert.match(page, /if \(rateLimited\(failure\) && attempt < 3\)/, 'reads wait for the AI quota instead of failing');
