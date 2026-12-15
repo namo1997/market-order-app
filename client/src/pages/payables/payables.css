@@ -100,6 +100,14 @@
 .solao .pb-card[data-tone='check'] .pb-card-state { background: var(--sg-review-bg); color: var(--sg-review); }
 .solao .pb-card[data-tone='deleted'] .pb-card-money { text-decoration: line-through; color: var(--sg-muted); }
 .solao .pb-card:disabled { cursor: default; opacity: .75; }
+/* ปัดการ์ดไปทางซ้าย → แท็บ "ลบ" โผล่ทางขวา (การ์ดเลื่อนทับแท็บ) */
+.solao .pb-swipe { position: relative; overflow: hidden; border-radius: var(--sg-radius-md); touch-action: pan-y; }
+.solao .pb-swipe .pb-card { position: relative; transition: transform .18s ease; }
+.solao .pb-swipe .pb-card[data-dragging] { transition: none; }
+.solao .pb-swipe-delete { position: absolute; top: 0; right: 0; bottom: 0; width: 88px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border: 0; border-radius: 0 var(--sg-radius-md) var(--sg-radius-md) 0; background: var(--sg-error); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.solao .pb-swipe:not([data-open]) .pb-swipe-delete { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .solao .pb-swipe .pb-card { transition: none; } }
 /* ปุ่มเปิดหน้ารอบจ่าย มุมขวาของหัวหน้าแรก */
 .solao .pb-round-link { margin-left: auto; flex-shrink: 0; display: inline-flex; align-items: center; gap: var(--sg-space-2); min-height: var(--sg-touch); padding: 0 var(--sg-space-4);
   font: inherit; font-size: var(--sg-type-label); font-weight: 600; color: var(--sg-text); background: var(--sg-surface); border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-pill); cursor: pointer; }

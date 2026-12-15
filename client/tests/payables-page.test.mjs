@@ -185,6 +185,13 @@ test('payables history cards: home lists the latest bills, batch shows the same 
   assert.doesNotMatch(page, /payablesAPI\.bills\(\{ date \}\)/, 'a back-dated bill must not vanish from home');
   assert.match(page, /<h2 className="pb-recent-title">ล่าสุด<\/h2>/);
   assert.equal((page.match(/<BillCard /g) || []).length, 2, 'home and batch share one card');
+  // เจ้าของ 15 ธ.ค. 69: "การ์ดสามารถกดเลื่อนซ้ายขึ้นแท็บลบ"
+  assert.match(page, /<div className="pb-swipe" data-open=\{shown \|\| undefined\} onTouchStart=\{start\} onTouchMove=\{move\} onTouchEnd=\{end\} onTouchCancel=\{end\}>/, 'cards swipe');
+  assert.match(page, /className="pb-swipe-delete" tabIndex=\{shown \? 0 : -1\} aria-hidden=\{!shown\}/, 'the delete tab is reachable only once swiped open');
+  assert.match(page, /from\.way = Math\.abs\(dx\) > Math\.abs\(dy\) \? 'x' : 'y';/, 'only a sideways swipe moves the card, the page still scrolls');
+  assert.match(page, /if \(shown\) \{ setOpen\(false\); return; \}\s*onOpen\(\);/, 'tapping an open card closes the tab instead of opening the bill');
+  assert.match(page, /const removeCard = id => run\(async \(\) => \{ await payablesAPI\.remove\(id\); patchById\(id, \{ state: 'deleted' \}\); setDone\('ลบบิลแล้ว'\); if \(!batch\) await load\(\); \}\);/);
+  assert.match(page, /onDelete=\{item\.id && !busy && !\['sending', 'deleted'\]\.includes\(item\.state\) \? \(\) => onDelete\(item\.id\) : undefined\}/, 'a bill still sending or already deleted cannot be swiped');
   assert.match(page, /className="rc-document-card pb-card"/, 'the receiving history card');
   assert.match(page, /setTimeout\(\(\) => setTick\(value => value \+ 1\), 5000\)/, 'cards still reading refresh until the total shows');
   assert.match(page, /setBatch\(null\); setDone\(sent \? `ส่งแล้ว \$\{sent\} บิล` : ''\);/);

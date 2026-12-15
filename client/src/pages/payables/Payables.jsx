@@ -48,14 +48,59 @@ function DayStepper({ value, today, minDate, onChange, label }) {
 // การ์ดแบบประวัติ (เจ้าของ 14 ธ.ค. 69 "ต้องขึ้นเป็นการ์ดแบบประวัติเลย"): บิลที่ถ่ายขึ้นการ์ดทันที แบบเดียวกันทั้งหน้าแรกและถ่ายหลายบิล
 // ระหว่าง AI อ่าน ป้ายสถานะหมุนรอ แล้วยอดขึ้นเองเมื่ออ่านเสร็จ · ชื่อร้าน+ยอดบรรทัดบน วันที่+สถานะบรรทัดล่าง (ไล่ดูเร็ว ไม่สูงเกิน)
 // tone: ok = บันทึกแล้ว · busy = กำลังส่ง/อ่าน · check = ต้องตรวจ · deleted = ลบแล้ว
-function BillCard({ title, detail, state, tone, total, disabled, onOpen }) {
+// ปัดการ์ดไปทางซ้าย = แท็บ "ลบ" โผล่ทางขวา แตะแท็บ = ลบบิลใบนั้น (เจ้าของ 15 ธ.ค. 69 "การ์ดสามารถกดเลื่อนซ้ายขึ้นแท็บลบ")
+// ปัดขวาหรือแตะการ์ด = ปิดแท็บ · เลื่อนหน้าขึ้นลงตามปกติ (จับเฉพาะการปัดแนวนอน) · ไม่มี onDelete = ปัดไม่ได้
+const SWIPE_TAB = 88;
+function BillCard({ title, detail, state, tone, total, disabled, onOpen, onDelete }) {
   const busy = tone === 'busy';
-  return <button type="button" className="rc-document-card pb-card" data-tone={tone} disabled={disabled} onClick={onOpen} aria-label={`เปิดบิล ${title} ${detail} ${state}`}>
-    <span className="pb-card-top"><strong className="pb-card-name">{title}</strong>
-      <span className="pb-card-money" data-empty={total == null || undefined}>{total == null ? (busy ? '…' : 'ยังไม่มียอด') : baht(total)}</span></span>
-    <span className="pb-card-sub"><span>{detail}</span>
-      <span className="pb-card-state">{busy && <span className="sg-spinner" aria-hidden="true" />}{state}</span></span>
-  </button>;
+  const [open, setOpen] = useState(false);
+  const [drag, setDrag] = useState(null);
+  const touch = useRef(null);
+  const swiped = useRef(false);
+  const shown = Boolean(onDelete) && open;
+  const start = event => {
+    if (!onDelete) return;
+    const point = event.touches[0];
+    touch.current = { x: point.clientX, y: point.clientY, base: shown ? -SWIPE_TAB : 0, way: null };
+    swiped.current = false;
+  };
+  const move = event => {
+    const from = touch.current;
+    if (!from) return;
+    const point = event.touches[0];
+    const dx = point.clientX - from.x;
+    const dy = point.clientY - from.y;
+    if (!from.way) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      from.way = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    }
+    if (from.way !== 'x') return;
+    swiped.current = true;
+    setDrag(Math.max(-SWIPE_TAB, Math.min(0, from.base + dx)));
+  };
+  const end = () => {
+    const from = touch.current;
+    touch.current = null;
+    if (from?.way === 'x' && drag != null) setOpen(drag < -SWIPE_TAB / 2);
+    setDrag(null);
+  };
+  const tap = () => {
+    if (swiped.current) { swiped.current = false; return; }
+    if (shown) { setOpen(false); return; }
+    onOpen();
+  };
+  const shift = onDelete ? (drag ?? (shown ? -SWIPE_TAB : 0)) : 0;
+  return <div className="pb-swipe" data-open={shown || undefined} onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={end}>
+    {onDelete && <button type="button" className="pb-swipe-delete" tabIndex={shown ? 0 : -1} aria-hidden={!shown} aria-label={`ลบบิล ${title} ${detail}`}
+      onClick={() => { setOpen(false); onDelete(); }}><Icon name="delete" />ลบ</button>}
+    <button type="button" className="rc-document-card pb-card" data-tone={tone} disabled={disabled} onClick={tap} aria-label={`เปิดบิล ${title} ${detail} ${state}`}
+      style={shift ? { transform: `translateX(${shift}px)` } : undefined} data-dragging={drag != null || undefined}>
+      <span className="pb-card-top"><strong className="pb-card-name">{title}</strong>
+        <span className="pb-card-money" data-empty={total == null || undefined}>{total == null ? (busy ? '…' : 'ยังไม่มียอด') : baht(total)}</span></span>
+      <span className="pb-card-sub"><span>{detail}</span>
+        <span className="pb-card-state">{busy && <span className="sg-spinner" aria-hidden="true" />}{state}</span></span>
+    </button>
+  </div>;
 }
 const readingNow = row => inQueue(row) || row?.ocr_status === 'pending';
 const rowTone = row => row.status === 'saved' ? 'ok' : readingNow(row) ? 'busy' : 'check';
@@ -120,7 +165,7 @@ function ShopSheet({ date, many, today, minDate, onDate, source, onSource, onPic
 
 // ถ่ายหลายบิลของร้านเดียว (เจ้าของ 15 ธ.ค. 69 "ต้องเริ่มจากการเลือกวันที่ก่อน"): วันที่ของใบต่อไป → กด "ถ่ายบิล" → ส่งทันทีด้วยวันนั้น ขึ้นเป็นการ์ด
 // วันที่ค้างไว้ให้ใบถัดไป เปลี่ยนเมื่อบิลเป็นคนละวัน · ไม่มีรูปค้างรอ ไม่มีปุ่มวันที่แตะแล้วกล้องเด้ง
-function BatchView({ batch, onNext, onFinish, onClose, onOpen, busy, error }) {
+function BatchView({ batch, onNext, onFinish, onClose, onOpen, onDelete, busy, error }) {
   const saved = batch.items.filter(item => item.state === 'saved').length;
   const sent = batch.items.filter(item => item.state !== 'deleted').length;
   const working = batchBusy(batch.items);
@@ -136,7 +181,8 @@ function BatchView({ batch, onNext, onFinish, onClose, onOpen, busy, error }) {
     {[...batch.items].reverse().map((item, index) => <BillCard key={item.key} title={batch.shop.name}
       detail={`บิลที่ ${batch.items.length - index} · ${thaiDay(item.date)}${item.bill?.doc_ref ? ` · ${item.bill.doc_ref}` : ''}`}
       state={batchState(item)} tone={itemTone(item)} total={item.bill?.total}
-      disabled={!item.id || ['sending', 'deleted'].includes(item.state)} onOpen={() => onOpen(item.id)} />)}
+      disabled={!item.id || ['sending', 'deleted'].includes(item.state)} onOpen={() => onOpen(item.id)}
+      onDelete={item.id && !busy && !['sending', 'deleted'].includes(item.state) ? () => onDelete(item.id) : undefined} />)}
     <GlassBar label="ถ่ายหลายบิล" className="pb-actions">
       <IconButton icon="check" showLabel label="เสร็จ" disabled={busy} onClick={onFinish} />
       <PrimaryAction icon="camera" disabled={busy} onClick={onNext}>ถ่ายบิล</PrimaryAction>
@@ -359,6 +405,8 @@ export function Payables() {
     setBill(null); setError(''); setConfirmDelete(false); setZoom(null);
     if (fresh) { payablesAPI.remove(target.id).catch(() => {}); setDone('ยกเลิกบิลแล้ว'); }
   };
+  // ลบจากการ์ด (ปัดซ้ายแล้วแตะ "ลบ"): ในชุดหลายบิลการ์ดขีดฆ่าเป็น "ลบแล้ว" · หน้าแรกโหลดรายการใหม่
+  const removeCard = id => run(async () => { await payablesAPI.remove(id); patchById(id, { state: 'deleted' }); setDone('ลบบิลแล้ว'); if (!batch) await load(); });
   const openBill = id => run(async () => { setDone(''); showBill(await payablesAPI.get(id)); });
   // บิลจาก LINE OA: เลือก/เปลี่ยนร้านในฟอร์ม (ไม่เปิดกล้อง) บันทึกพร้อมกดบันทึก
   const setShop = shop => { setForm(current => ({ ...current, supplier_key: shop.supplier_key, supplier_name: shop.name })); setShowShops(false); };
@@ -520,7 +568,7 @@ export function Payables() {
           </GlassBar>
         </>}
       </section> : batch ? <BatchView batch={batch}
-        onNext={() => { setError(''); setAskDay(true); }} onFinish={finishBatch} onClose={closeBatch} onOpen={openBill} busy={busy} error={error} />
+        onNext={() => { setError(''); setAskDay(true); }} onFinish={finishBatch} onClose={closeBatch} onDelete={removeCard} onOpen={openBill} busy={busy} error={error} />
       : round ? <RoundSummary round={round} today={today} onRound={setRound} onBack={() => setRound(null)} onOpen={openBill} onFail={fail} /> : <>
         <div className="rc-morning"><div className="pb-bill-head"><IconButton icon="back" label="ย้อนกลับ" onClick={goLogin} /><h1>วางบิลเจ้าหนี้</h1>
           {/* รอบจ่ายแยกเป็นอีกหน้า (เจ้าของ 14 ธ.ค. 69) เปิดที่รอบของวันที่เลือก */}
@@ -539,7 +587,7 @@ export function Payables() {
         {bills && !bills.length && <EmptyState title="ยังไม่มีบิล" icon="receipt" />}
         {bills?.map(row => <BillCard key={row.id} title={row.supplier_name} detail={`${thaiDay(row.doc_date)}${row.doc_ref ? ` · ${row.doc_ref}` : ''}${row.source === 'line' ? ' · LINE' : ''}`}
           state={billState(row)} tone={rowTone(row)} total={row.total}
-          disabled={busy} onOpen={() => openBill(row.id)} />)}
+          disabled={busy} onOpen={() => openBill(row.id)} onDelete={busy ? undefined : () => removeCard(row.id)} />)}
         <GlassBar label="วางบิล" className="rc-receiving-actions">
           <IconButton icon="retry" label="โหลดใหม่" disabled={busy} onClick={() => { setError(''); load(); }} />
           <IconButton icon="list" showLabel label="หลายบิล" disabled={busy} onClick={() => { setDone(''); setBatchDate(''); setShowShops('many'); }} />
