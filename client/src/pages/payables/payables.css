@@ -69,6 +69,10 @@
 .solao .pb-label { font-size: var(--sg-type-label); }
 .solao .pb-date { font-size: var(--sg-type-title); }
 .solao .pb-chips { display: flex; flex-wrap: wrap; gap: var(--sg-space-2); }
+/* หมายเหตุของบิล + ปุ่มลัด */
+.solao .pb-note { width: 100%; min-height: 64px; padding: var(--sg-space-3); border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-md); background: var(--sg-surface); color: var(--sg-text); font: inherit; font-size: 16px; resize: vertical; }
+.solao .pb-note:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
+.solao .pb-note-chip { min-height: 44px; }
 .solao .pb-amount { font-size: var(--sg-type-number, 28px); font-weight: 700; font-variant-numeric: tabular-nums; }
 .solao .pb-lines summary { cursor: pointer; min-height: var(--sg-touch); display: flex; align-items: center; }
 .solao .pb-lines ul { margin: 0; padding: 0; list-style: none; }

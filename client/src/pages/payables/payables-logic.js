@@ -120,7 +120,17 @@ export const parseMoney = value => {
 export const PENDING_SHOP_KEY = 'none';
 const SHOP_KEY = /^(sm|pg):[1-9]\d{0,9}$/;
 export const formOf = bill => ({ doc_ref: bill?.doc_ref || '', doc_date: bill?.doc_date || '', total: bill?.total === null || bill?.total === undefined ? '' : Number(bill.total).toFixed(2),
-  supplier_key: bill?.supplier_key || '', supplier_name: bill?.supplier_name || '' });
+  supplier_key: bill?.supplier_key || '', supplier_name: bill?.supplier_name || '', note: bill?.note || '' });
+// ปุ่มลัดหมายเหตุ (เจ้าของ 15 ธ.ค. 69 "บางทีบิลไม่ตรง สร้างปุ่มลัดหมายเหตุด้วย"): แตะ = ใส่คำนั้นในหมายเหตุ แตะซ้ำ = เอาออก · พิมพ์เพิ่มเองได้
+export const NOTE_SHORTCUTS = ['ยอดไม่ตรงบิล', 'ของไม่ครบ', 'ราคาไม่ตรง', 'คืนของ / ของเสีย', 'รอใบลดหนี้', 'ไม่มีบิลตัวจริง'];
+export const NOTE_MAX = 500;
+const noteParts = note => String(note || '').split(' · ').map(part => part.trim()).filter(Boolean);
+export const hasNote = (note, phrase) => noteParts(note).includes(phrase);
+export const toggleNote = (note, phrase) => {
+  const parts = noteParts(note);
+  const next = parts.includes(phrase) ? parts.filter(part => part !== phrase) : [...parts, phrase];
+  return next.join(' · ').slice(0, NOTE_MAX);
+};
 export const canSave = form => validDay(form.doc_date) && Number.isFinite(parseMoney(form.total)) && form.supplier_key !== PENDING_SHOP_KEY;
-export const formBody = (form, status) => ({ doc_ref: form.doc_ref.trim(), doc_date: form.doc_date, total: parseMoney(form.total) ?? '', status,
+export const formBody = (form, status) => ({ doc_ref: form.doc_ref.trim(), doc_date: form.doc_date, total: parseMoney(form.total) ?? '', status, note: String(form.note || '').trim().slice(0, NOTE_MAX),
   ...(SHOP_KEY.test(form.supplier_key || '') ? { supplier_key: form.supplier_key } : {}) });

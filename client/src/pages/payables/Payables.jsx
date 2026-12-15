@@ -5,7 +5,7 @@ import { createWebBack } from '../receiving/web-back-guard';
 import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast, Segmented } from '../../design';
-import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchState, billState, canSave, dayStrip, formBody, formOf,
+import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchState, billState, canSave, dayStrip, formBody, formOf, NOTE_SHORTCUTS, NOTE_MAX, hasNote, toggleNote,
   inQueue, message, needsPin, pickable, rateLimited, thaiDay, dayTag, stepDay, PENDING_SHOP_KEY } from './payables-logic';
 import '../receiving/receiving.css';
 import './payables.css';
@@ -180,7 +180,7 @@ function BatchView({ batch, onNext, onFinish, onClose, onOpen, onDelete, busy, e
     {/* กด "ถ่ายบิล" = ถามวันที่ของใบนั้นก่อนทุกครั้ง แล้วกล้องค่อยเปิด (เจ้าของ 15 ธ.ค. 69 "เด้งขึ้นเลยให้เลือกวันก่อนเพื่อกันพลาด") */}
     <p className="pb-next-step"><Icon name="camera" />กด "ถ่ายบิล" แล้วเลือกวันที่ของใบนั้น · หมดแล้วกด "เสร็จ"</p>
     {[...batch.items].reverse().map((item, index) => <BillCard key={item.key} title={batch.shop.name}
-      detail={`บิลที่ ${batch.items.length - index} · ${thaiDay(item.date)}${item.bill?.doc_ref ? ` · ${item.bill.doc_ref}` : ''}`}
+      detail={`บิลที่ ${batch.items.length - index} · ${thaiDay(item.date)}${item.bill?.doc_ref ? ` · ${item.bill.doc_ref}` : ''}${item.bill?.note ? ` · หมายเหตุ: ${item.bill.note}` : ''}`}
       state={batchState(item)} tone={itemTone(item)} total={item.bill?.total}
       disabled={!item.id || ['sending', 'deleted'].includes(item.state)} onOpen={() => onOpen(item.id)}
       onDelete={item.id && !busy && !['sending', 'deleted'].includes(item.state) ? () => onDelete(item.id) : undefined} />)}
@@ -236,7 +236,7 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
         </summary>
         <ul>{[...shop.saved, ...shop.drafts].map(row => <li key={row.id}>
           <button type="button" onClick={() => onOpen(row.id)} data-state={row.status}>
-            <span>{thaiDay(row.doc_date)}<small>{row.doc_ref || 'ไม่มีเลขที่'}{row.status === 'saved' ? '' : ` · ${billState(row)}`}</small></span>
+            <span>{thaiDay(row.doc_date)}<small>{row.doc_ref || 'ไม่มีเลขที่'}{row.status === 'saved' ? '' : ` · ${billState(row)}`}{row.note ? ` · หมายเหตุ: ${row.note}` : ''}</small></span>
             <strong>{row.total == null ? '—' : baht(row.total)}</strong>
           </button>
         </li>)}</ul>
@@ -552,6 +552,13 @@ export function Payables() {
           </div>
           <label className="pb-field">ยอดรวม (บาท)<input className="pb-amount" inputMode="decimal" value={form.total} onChange={event => setForm({ ...form, total: event.target.value })} /></label>
           <label className="pb-field">เลขที่บิล<input maxLength={100} value={form.doc_ref} onChange={event => setForm({ ...form, doc_ref: event.target.value })} /></label>
+          {/* หมายเหตุ + ปุ่มลัด (เจ้าของ 15 ธ.ค. 69): บิลไม่ตรง ของไม่ครบ ฯลฯ — เก็บไปกับบิลตอนกด "บันทึก" */}
+          <div className="pb-field"><label className="pb-field">หมายเหตุ (ถ้ามี)
+            <textarea className="pb-note" rows={2} maxLength={NOTE_MAX} placeholder="เช่น ยอดไม่ตรงบิล ของขาด 2 ลัง" value={form.note} onChange={event => setForm({ ...form, note: event.target.value })} /></label>
+            <div className="pb-chips" role="group" aria-label="ปุ่มลัดหมายเหตุ">
+              {NOTE_SHORTCUTS.map(phrase => <button key={phrase} type="button" className="pb-chip pb-note-chip" aria-pressed={hasNote(form.note, phrase)}
+                onClick={() => setForm({ ...form, note: toggleNote(form.note, phrase) })}>{phrase}</button>)}
+            </div></div>
           {bill.lines?.length > 0 && <details className="pb-lines"><summary>รายการในบิล ({bill.lines.length})</summary>
             <ul>{bill.lines.map(line => <li key={line.line_no}><span>{line.bill_text || '—'}</span><strong>{baht(line.amount)}</strong></li>)}</ul>
           </details>}
@@ -586,7 +593,7 @@ export function Payables() {
         {error && <Toast status="error">{error}</Toast>}
         {bills?.length > 0 && <h2 className="pb-recent-title">ล่าสุด</h2>}
         {bills && !bills.length && <EmptyState title="ยังไม่มีบิล" icon="receipt" />}
-        {bills?.map(row => <BillCard key={row.id} title={row.supplier_name} detail={`${thaiDay(row.doc_date)}${row.doc_ref ? ` · ${row.doc_ref}` : ''}${row.source === 'line' ? ' · LINE' : ''}`}
+        {bills?.map(row => <BillCard key={row.id} title={row.supplier_name} detail={`${thaiDay(row.doc_date)}${row.doc_ref ? ` · ${row.doc_ref}` : ''}${row.source === 'line' ? ' · LINE' : ''}${row.note ? ` · หมายเหตุ: ${row.note}` : ''}`}
           state={billState(row)} tone={rowTone(row)} total={row.total}
           disabled={busy} onOpen={() => openBill(row.id)} onDelete={busy ? undefined : () => removeCard(row.id)} />)}
         <GlassBar label="วางบิล" className="rc-receiving-actions">

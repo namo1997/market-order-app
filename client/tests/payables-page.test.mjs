@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { dayTag, stepDay } from '../src/pages/payables/payables-logic.js';
-import { addDays, bangkokToday, batchBusy, groupByShop, payDue, roundOf, sharePercent, shiftRound, billState, inQueue, batchState, canSave, dayLabel, dayStrip, formBody, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
+import { addDays, bangkokToday, batchBusy, groupByShop, payDue, roundOf, sharePercent, shiftRound, billState, inQueue, batchState, canSave, dayLabel, dayStrip, formBody, formOf, toggleNote, hasNote, NOTE_SHORTCUTS, message, needsPin, parseMoney, pickable, thaiDay, thaiMonth } from '../src/pages/payables/payables-logic.js';
 
 // เจ้าของ 11 ธ.ค. 2569: "วางบิลอยากให้ทำคล้ายๆ /receiving แต่สามารถเลือกวันที่ย้อนหลังง่ายๆ"
 // เลือก: บิลทีละใบ · วันที่บนบิล (AI เติม แก้ด้วยปุ่มลัด) · PIN บัญชี · หน้าแรก = บิลตามวัน + ยอดเดือน
@@ -38,7 +38,7 @@ test('payables save: needs a bill date and a total; money accepts commas and bah
   assert.equal(canSave({ doc_date: TODAY, total: '0' }), true);
   assert.equal(canSave({ doc_date: TODAY, total: '' }), false);
   assert.equal(canSave({ doc_date: '', total: '100' }), false);
-  assert.deepEqual(formBody({ doc_ref: ' INV-9 ', doc_date: TODAY, total: '1,500' }, 'saved'), { doc_ref: 'INV-9', doc_date: TODAY, total: 1500, status: 'saved' });
+  assert.deepEqual(formBody({ doc_ref: ' INV-9 ', doc_date: TODAY, total: '1,500' }, 'saved'), { doc_ref: 'INV-9', doc_date: TODAY, total: 1500, status: 'saved', note: '' });
   assert.equal(message({ isAxiosError: true, message: 'Request failed with status code 404', response: { status: 404, data: {} } }), 'ทำรายการไม่สำเร็จ ลองอีกครั้ง', 'never English');
   assert.equal(message({ isAxiosError: true, message: 'Network Error' }), 'เชื่อมต่อไม่ได้ ลองอีกครั้ง');
   assert.equal(message({ response: { status: 422, data: { message: 'วันที่บิลไม่ถูกต้อง' } } }), 'วันที่บิลไม่ถูกต้อง');
@@ -226,7 +226,7 @@ test('payables LINE channel: bills with no shop cannot save until a shop is pick
   assert.equal(canSave({ ...form, supplier_key: 'none' }), false, 'LINE bill before the shop is known');
   assert.equal(canSave({ ...form, supplier_key: 'sm:29' }), true);
   assert.equal(canSave(form), true, 'bills from the page are unchanged');
-  assert.deepEqual(formBody({ ...form, supplier_key: 'sm:29' }, 'saved'), { doc_ref: '87', doc_date: '2026-12-11', total: 845, status: 'saved', supplier_key: 'sm:29' });
+  assert.deepEqual(formBody({ ...form, supplier_key: 'sm:29' }, 'saved'), { doc_ref: '87', doc_date: '2026-12-11', total: 845, status: 'saved', note: '', supplier_key: 'sm:29' });
   assert.equal('supplier_key' in formBody({ ...form, supplier_key: 'none' }, 'draft'), false);
 });
 
@@ -282,4 +282,23 @@ test('payables mobile UX: photos come from the camera or the phone gallery, the 
   assert.match(page, /backAction\.current = zoom \? \(\) => setZoom\(null\) :/, 'the phone Back key closes the full-screen photo first');
   const css = await read('../src/pages/payables/payables.css');
   assert.match(css, /\.solao \.pb-photo-button \{[^}]*min-height: 52px/);
+});
+
+// เจ้าของ 15 ธ.ค. 69: "เพิ่มช่องหมายเหตุเข้าไปหน่อย บางทีบิลไม่ตรง สร้างปุ่มลัดหมายเหตุด้วย"
+test('payables note: a note field with shortcut chips, saved with the bill and shown on cards', async () => {
+  assert.equal(formOf({ note: 'ยอดไม่ตรงบิล' }).note, 'ยอดไม่ตรงบิล');
+  assert.equal(formOf({}).note, '');
+  assert.equal(formBody({ doc_ref: '', doc_date: TODAY, total: '10', note: '  ของไม่ครบ  ' }, 'saved').note, 'ของไม่ครบ');
+  assert.equal(formBody({ doc_ref: '', doc_date: TODAY, total: '10', note: 'ก'.repeat(600) }, 'saved').note.length, 500, 'the server keeps 500 characters');
+  assert.ok(NOTE_SHORTCUTS.includes('ยอดไม่ตรงบิล'));
+  assert.equal(toggleNote('', 'ยอดไม่ตรงบิล'), 'ยอดไม่ตรงบิล');
+  assert.equal(toggleNote('ขาด 2 ลัง', 'ของไม่ครบ'), 'ขาด 2 ลัง · ของไม่ครบ', 'a shortcut adds to what was typed');
+  assert.equal(toggleNote('ขาด 2 ลัง · ของไม่ครบ', 'ของไม่ครบ'), 'ขาด 2 ลัง', 'tapping again takes it out');
+  assert.equal(hasNote('ขาด 2 ลัง · ของไม่ครบ', 'ของไม่ครบ'), true);
+  assert.equal(hasNote('ของไม่ครบเลย', 'ของไม่ครบ'), false);
+  const page = await read('../src/pages/payables/Payables.jsx');
+  assert.match(page, /<textarea className="pb-note" rows=\{2\} maxLength=\{NOTE_MAX\}[^\n]*value=\{form\.note\} onChange=\{event => setForm\(\{ \.\.\.form, note: event\.target\.value \}\)\} \/>/);
+  assert.match(page, /NOTE_SHORTCUTS\.map\(phrase => <button key=\{phrase\} type="button" className="pb-chip pb-note-chip" aria-pressed=\{hasNote\(form\.note, phrase\)\}/);
+  assert.match(page, /onClick=\{\(\) => setForm\(\{ \.\.\.form, note: toggleNote\(form\.note, phrase\) \}\)\}/);
+  assert.match(page, /\$\{row\.note \? ` · หมายเหตุ: \$\{row\.note\}` : ''\}`\}/, 'the home card shows the note');
 });
