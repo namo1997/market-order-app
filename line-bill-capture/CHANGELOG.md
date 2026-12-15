@@ -18,7 +18,12 @@
   - `npm run check` ผ่าน: duplicate-chat-alert 100 ข้อ, duplicate-alert 57 ข้อ, AI rules, mobile3 25 ข้อ และ build ได้
   - `npm run smoke` ผ่าน
   - ปรับเงื่อนไขที่อยู่เทสต์แบบเดียวกับรอบก่อน ดู guard-adjusted.txt
-- **สถานะ:** Production ยังเป็น a2563c53 ซึ่งตอบ unknown ทุกใบ จึงเตือนเหมือนก่อนแก้ ไม่มีอะไรเสีย ยังไม่ได้ปล่อยตัวแก้ รอเจ้าของอนุมัติ
+- **Deploy แล้ว 15 ธ.ค. 2569 ราว 21:55 (เวลาไทย)** เจ้าของสั่ง "ปล่อยเลย"
+  - Railway deployment `a1d2339b-4f7d-49ed-bfcf-3ba07ece22b3` SUCCESS จาก commit 3ee9ffe (โค้ดเท่ากับ 7ae2486 ที่เทสต์) ก่อนหน้านี้คือ `a2563c53`
+  - ถือกุญแจ `lbc/production` แล้วปล่อยแล้ว ไม่ได้แก้ค่าตั้ง Railway
+  - หลังปล่อย: `/health` 200, เริ่มระบบปกติ log ไม่มี error, `/api/chat-relay` ไม่มี token 401
+  - hash ไฟล์บน Production ตรงกับ commit 4/4 และ ai-worker.js บน Production มี post_intent ใน schema แล้ว
+  - ยังไม่ได้เห็นกับบิลจริงบน Production: รอมีคนส่งบิลเดิมซ้ำเพื่อคุยในกลุ่ม แล้วดู log `discussion_repost`
 
 ## 2026-12-15 — อ่านแชทก่อนเตือนบิลซ้ำ (เจ้าของสั่ง "ให้อ่านแชทก่อนเตือนด้วย")
 
