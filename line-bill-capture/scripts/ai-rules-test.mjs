@@ -1,4 +1,5 @@
 import {
+  BILL_CAPTURE_ANALYSIS_SCHEMA,
   applyDeterministicChatRules,
   buildVisionPrompt,
   isDailyMarketSheetVisual,
@@ -467,6 +468,13 @@ assert(normalizeAnalysis({ category: 'bill', post_intent: 'submit' }).post_inten
 assert(normalizeAnalysis({ category: 'bill', post_intent: 'pay me' }).post_intent === 'unknown', 'Unexpected post_intent must become unknown');
 assert(normalizeAnalysis({ category: 'bill' }).post_intent === 'unknown', 'Missing post_intent must become unknown');
 const promptForIntent = buildVisionPrompt({ id: 1, line_message_id: 'm1', source_type: 'group', source_id: 'C1' });
+// ตัวอ่านบน iMac บังคับตอบตาม schema: ถ้าไม่มี post_intent ใน schema AI จะตอบไม่ได้ (เจอจากเทสต์ข้อมูลจริง 15 ธ.ค. 2569)
+assert(JSON.stringify(BILL_CAPTURE_ANALYSIS_SCHEMA.properties.post_intent?.enum) === JSON.stringify(['submit', 'discussion', 'unknown']),
+  'Analysis schema must allow post_intent submit/discussion/unknown');
+assert(BILL_CAPTURE_ANALYSIS_SCHEMA.required.includes('post_intent'), 'Analysis schema must require post_intent (strict schema)');
+assert(BILL_CAPTURE_ANALYSIS_SCHEMA.required.every((key) => key in BILL_CAPTURE_ANALYSIS_SCHEMA.properties)
+  && Object.keys(BILL_CAPTURE_ANALYSIS_SCHEMA.properties).every((key) => BILL_CAPTURE_ANALYSIS_SCHEMA.required.includes(key)),
+  'Strict schema: every property must be required and every required key must exist');
 assert(promptForIntent.includes('- post_intent:') && promptForIntent.includes('"discussion"') && promptForIntent.includes('A payment request'),
   'Vision prompt must ask for post_intent and keep payment requests as submit');
 

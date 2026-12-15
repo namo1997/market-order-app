@@ -233,6 +233,11 @@ export const BILL_CAPTURE_ANALYSIS_SCHEMA = {
     },
     amount_conflict: {
       type: 'boolean'
+    },
+    // ต้องอยู่ใน schema ด้วย ตัวอ่านบน iMac บังคับตอบตาม schema นี้ (เทสต์ข้อมูลจริง 15 ธ.ค. 2569 เจอว่าขาดแล้วได้ unknown ทุกใบ)
+    post_intent: {
+      type: 'string',
+      enum: ['submit', 'discussion', 'unknown']
     }
   },
   required: [
@@ -276,7 +281,8 @@ export const BILL_CAPTURE_ANALYSIS_SCHEMA = {
     'summary',
     'evidence',
     'needs_review',
-    'amount_conflict'
+    'amount_conflict',
+    'post_intent'
   ],
   additionalProperties: false
 };
