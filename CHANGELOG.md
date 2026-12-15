@@ -4,7 +4,7 @@
 
 ## 2026-12-15 — วางบิลเจ้าหนี้แบบคอม: เพิ่ม 5 อย่าง (คำเตือนในตาราง, ยอดรวมที่เลือก, แก้หลายใบ, ผู้ส่ง/เวลา, จำมุมมอง)
 
-สถานะ: **Local รอเจ้าของสั่งปล่อย** · branch `market/payables-desk-extras-20261215` (`c5b714b`, `50ef093`) แตกจาก `market/production-base` `606a2f6`
+สถานะ: **Production 15 ธ.ค. 2569 ~21:00 (deployment `4c16ae40-eebe-40ef-950f-b24d156c772a` จาก `b532d02` = โค้ดที่เทสต์ `50ef093` + CHANGELOG, `railway up` จาก git archive สะอาด `~/market-order-releases/b532d02`, log `b532d02-deploy1.log`; เจ้าของสั่ง "ปล่อยขึ้นจริงเลย"; build ผ่านรอบแรก เทสต์หลังบ้านใน build 881/881; ฐานก่อนหน้า `a6f142cc` = 62d3ea8 ตรวจหลังถือกุญแจแล้วไม่มีใคร deploy ทับ; `/health/db` 200, `/payables` 200, `/payables/desk` 200, `GET /api/payables/bills` ไม่มี PIN 401; chunk `PayablesDesk-Wnh-ouix.js` + `PayablesDesk-DPc7ktRe.css` ให้บริการจริง มีแก้ที่เลือก/บิลซ้ำ/ส่งเมื่อ/`payables_desk_view_v1`; เปิดหน้าจริงขึ้นช่อง PIN ไม่มี error ใน console; log หลังขึ้นไม่มี error; กุญแจ market-order/production โดย claude iMac; ไม่ได้แก้ตัวแปร Railway; ยังไม่ได้ลองหลังใส่ PIN กับบิลจริง)** · branch `market/payables-desk-extras-20261215` (`c5b714b`, `50ef093`) แตกจาก `market/production-base` `606a2f6`
 
 - เจ้าของ: "สั่ง opus แก้เพิ่มได้เลยคุณตรวจ" — Opus เขียน, Fable ตรวจโค้ด แก้ และเทสต์ · แก้เฉพาะหน้าเว็บ 4 ไฟล์ (`PayablesDesk.jsx`, `payables-desk-logic.js`, `payables-desk.css`, `tests/payables-desk.test.mjs`) ไม่แตะหลังบ้าน ฐานข้อมูล หรือหน้ามือถือ
 - **คำเตือนในตาราง:** แถวที่มีคำเตือนขึ้นเครื่องหมาย + จำนวน (ชี้ดูข้อความได้) บิลซ้ำเป็นสีแดง · ตัวกรองใหม่ "มีคำเตือน" / "บิลซ้ำ" พร้อมจำนวน · "ไม่พบเลขที่บิล" กับ "รับของแล้วในใบรับ" ไม่ขึ้นเครื่องหมาย (เกณฑ์เดียวกับ `autoSaveAllowed` ของหลังบ้าน ยังเห็นในแผงขวา) · บิลที่ AI กำลังอ่านไม่ขึ้น
