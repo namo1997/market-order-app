@@ -12,6 +12,10 @@ import { branchSupportsPaymentChannel } from './paymentChannels.js';
 //  3. the per-group hints when the real total is off, and
 //  4. channels that still have no evidence (the cashier's figure is used).
 // Then card/Grab money from older days that still has no evidence.
+// Wording fixes of 16 Dec 2026 (owner read the KK note and the parts did not
+// add up): the hints always add up to the headline (a remainder line), cash
+// that nobody recounted is named as the cashier's own count, and the second
+// day is headed as a recheck, not as "money arrived".
 //
 // Real money per channel: money in + fee when the money has arrived (counted
 // cash included), else the bank/platform daily report, else the cashier's figure.
@@ -36,6 +40,11 @@ const GROUPS = [
 ];
 // Per-channel lines are only a hint where to look when the total is off.
 export const CHANNEL_HINT_HEADER = '  แยกตามช่องทางใน POS (อาจกดช่องทางผิด)';
+// The day before yesterday is looked at again once card money and the Grab
+// report have had a day to arrive; what is still missing is listed below it.
+export const LATE_DAY_NOTE = 'ตรวจซ้ำรอบสอง';
+// Grab is checked against its daily report, not against money in the bank.
+export const WAITING_HEADER = '• ยังรอเงินเข้าหรือรายงาน (ใช้ยอดที่ลงไว้ก่อน)';
 const THAI_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 
 const present = (n) => n !== null && n !== undefined && n !== '' && Number.isFinite(Number(n));
@@ -169,7 +178,7 @@ const realMoneyOf = (line, { saleDay }) => {
  * evidence) for a submitted receipt. Returns { lines, attention }.
  */
 const daySection = ({ data, row, receipt, saleDay }) => {
-  if (!receipt) return { lines: ['• ยังเทียบ POS ไม่ได้'], attention: true };
+  if (!receipt) return { lines: ['• ยังเทียบ POS ไม่ได้'], attention: true, cashAsTyped: false };
   const rawLines = (data.lines || []).filter((l) => l.receipt_id === receipt.id);
   const deposits = (data.deposits || []).filter((d) => d.receipt_id === receipt.id && d.status !== 'VOID');
   const items = (row.lines || []).map((l) => realMoneyOf(l, { saleDay }));
@@ -187,7 +196,7 @@ const daySection = ({ data, row, receipt, saleDay }) => {
   // screen (the number staff know) counts them.
   const cashierTotal = present(row.cashier_variance_latest)
     ? cents(row.cashier_variance_latest) + cents(storePayoutTotal(rawLines)) : null;
-  if (byGroup === null || cashierTotal === null) return { lines: ['• ยังเทียบ POS ไม่ได้'], attention: true };
+  if (byGroup === null || cashierTotal === null) return { lines: ['• ยังเทียบ POS ไม่ได้'], attention: true, cashAsTyped: false };
 
   const lines = [];
   let attention = false;
@@ -214,8 +223,20 @@ const daySection = ({ data, row, receipt, saleDay }) => {
     // (no channel is recorded for a use), are shown on their own.
     const itemized = deposits.reduce((sum, d) => sum + cents(d.amount), 0);
     const unplaced = (cents(row.reservation_deposit_received || 0) - itemized) / 100;
-    if (significant(unplaced)) hints.push(`  - หักมัดจำโต๊ะที่รับวันนี้ ${money(unplaced)}`);
-    if (significant(row.reservation_deposit_applied)) hints.push(`  - บวกมัดจำโต๊ะที่ใช้วันนี้ ${money(row.reservation_deposit_applied)}`);
+    let shown = byGroup.reduce((sum, group) => sum + cents(group.difference), 0);
+    if (significant(unplaced)) {
+      hints.push(`  - หักมัดจำโต๊ะที่รับวันนี้ ${money(unplaced)}`);
+      shown -= cents(unplaced);
+    }
+    if (significant(row.reservation_deposit_applied)) {
+      hints.push(`  - บวกมัดจำโต๊ะที่ใช้วันนี้ ${money(row.reservation_deposit_applied)}`);
+      shown += cents(row.reservation_deposit_applied);
+    }
+    // What the lines above leave out, so they always add up to the headline:
+    // groups off by less than 1 baht, and a POS total that is not the sum of
+    // its own channels (KK 15 Dec 2026: 0.25).
+    const rest = realTotal - shown;
+    if (rest !== 0) hints.push(`  - ${Math.abs(rest) < 100 ? 'เศษไม่ถึง 1 บาท' : 'ส่วนที่แยกช่องทางไม่ได้'} ${shortOver(rest / 100)}`);
     if (hints.length) lines.push(CHANNEL_HINT_HEADER, ...hints);
   }
 
@@ -223,14 +244,16 @@ const daySection = ({ data, row, receipt, saleDay }) => {
   const waiting = items.filter((i) => i.basis === 'waiting' && (saleDay || !MONTHLY_ONLY_CHANNELS.has(i.line.channel_code)));
   if (waiting.length) {
     const listed = waiting.map((i) => `${i.line.channel_label} ${money(i.cashier / 100)}${MONTHLY_ONLY_CHANNELS.has(i.line.channel_code) ? ' (ธนาคารส่งรายเดือน)' : ''}`);
-    lines.push(`• ยังรอเงินเข้า (ใช้ยอดที่ลงไว้ก่อน): ${listed.join(', ')}`);
+    lines.push(`${WAITING_HEADER}: ${listed.join(', ')}`);
     // At 10:30 yesterday's money is often not in yet; two days later it should be.
     if (!saleDay) attention = true;
   }
   for (const item of items.filter((i) => i.basis === 'partial')) {
     lines.push(`• ${item.line.channel_label} เงินเข้าแล้วบางส่วน ยังขาด ${money(item.line.variance)} (รอดูอีกก้อน)`);
   }
-  return { lines, attention };
+  // Cash nobody recounted is the cashier's own count, not checked money.
+  const cashAsTyped = items.some((i) => i.line.channel_code === 'CASH' && i.basis === 'none' && Math.abs(i.cashier) >= 100);
+  return { lines, attention, cashAsTyped };
 };
 
 /**
@@ -258,6 +281,9 @@ const overdueItems = ({ rows, branchCode, today, lateDate }) => {
   return items.sort((a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label));
 };
 
+/** Closing note: on these dates the cash figure is the cashier's own count. */
+export const cashAsTypedNote = (dates) => `ℹ️ เงินสด ${dates.map(thaiDate).join(', ')} ใช้ยอดที่แคชเชียร์นับ ยังไม่ได้ตรวจนับซ้ำ`;
+
 /**
  * Build one message per active branch for the 10:30 send on `today`.
  * `data` is loadOverviewData() (plus optional `deposits`: non-void
@@ -274,6 +300,7 @@ export const buildCashierDailySummaries = ({ data, report, today }) => {
     const saleRow = rows.find((r) => r.branch_code === branch.code && r.date === saleDate && r.receipt_id);
     const saleReceipt = saleRow && (data.receipts || []).find((r) => r.id === saleRow.receipt_id);
     let attention = false;
+    const cashAsTypedDates = [];
 
     lines.push(`📅 ${thaiDate(saleDate)}`);
     if (!saleRow || !saleReceipt || saleRow.status === 'DRAFT') {
@@ -283,15 +310,17 @@ export const buildCashierDailySummaries = ({ data, report, today }) => {
       const section = daySection({ data, row: saleRow, receipt: saleReceipt, saleDay: true });
       lines.push(...section.lines);
       if (section.attention) attention = true;
+      if (section.cashAsTyped) cashAsTypedDates.push(saleDate);
     }
 
     const lateRow = rows.find((r) => r.branch_code === branch.code && r.date === lateDate && r.receipt_id);
     if (lateRow && lateRow.status !== 'DRAFT') {
       const lateReceipt = (data.receipts || []).find((r) => r.id === lateRow.receipt_id);
-      lines.push(`📅 ${thaiDate(lateDate)} (หลังเงินบัตร SCB/Grab เข้า)`);
+      lines.push(`📅 ${thaiDate(lateDate)} (${LATE_DAY_NOTE})`);
       const section = daySection({ data, row: lateRow, receipt: lateReceipt, saleDay: false });
       lines.push(...section.lines);
       if (section.attention) attention = true;
+      if (section.cashAsTyped) cashAsTypedDates.push(lateDate);
     }
 
     const overdue = overdueItems({ rows, branchCode: branch.code, today, lateDate });
@@ -301,6 +330,7 @@ export const buildCashierDailySummaries = ({ data, report, today }) => {
       attention = true;
     }
     if (!attention) lines.push('ตรงครบ ✓');
+    if (cashAsTypedDates.length) lines.push(cashAsTypedNote(cashAsTypedDates));
     messages.push({ branch_code: branch.code, branch_name: branch.name, sale_date: saleDate, late_date: lateDate, attention, text: lines.join('\n') });
   }
   return { today, sale_date: saleDate, late_date: lateDate, messages };
