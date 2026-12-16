@@ -26,7 +26,7 @@ const SHOPS = { 1: 'เวียงพิงค์ไอซ์', 2: 'ผัก�
 // ฐานจำลอง: เงื่อนไขใน WHERE อ่านจากคำสั่งจริงตามลำดับ ? (ไม่มีเงื่อนไข = ไม่กรอง) จึงจับได้ถ้าคำสั่งลืมกรอง
 function fakeDb() {
   const bills = new Map(); const cycles = new Map(); const events = []; const sql = []; let nextId = 100; let clock = 0;
-  const asRow = b => ({ lines_json: null, warnings_json: null, ocr_status: 'none', source: 'app', is_test: 0, drop_place: null, drop_section: null, paid_at: null, ...b,
+  const asRow = b => ({ lines_json: null, warnings_json: null, ocr_status: 'none', source: 'app', is_test: 0, drop_place: null, drop_section: null, drop_split_json: null, paid_at: null, ...b,
     doc_date_iso: b.doc_date, paid_at_iso: b.paid_at || null });
   const where = (s, params) => {
     const conds = []; let i = 0;
@@ -61,13 +61,13 @@ function fakeDb() {
       return [[...bills.values()].filter(where(s, params)).sort((a, b) => b.doc_date.localeCompare(a.doc_date) || b.id - a.id)
         .map(b => ({ ...asRow(b), cycle: cycles.get(b.supplier_key)?.cycle ?? null }))];
     }
-    if (s.startsWith('SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid, drop_place, drop_section FROM receiving_payable_bills')) {
+    if (s.startsWith('SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid, drop_place, drop_section, drop_split_json FROM receiving_payable_bills')) {
       return [[...bills.values()].filter(where(s, params)).map(b => ({ ...asRow(b), paid: b.paid_at ? 1 : 0 }))];
     }
     if (s.startsWith('INSERT INTO receiving_payable_bills (supplier_key')) {
-      const [supplier_key, supplier_name, period, doc_date, created_by, created_by_name, drop_place, drop_section] = params;
+      const [supplier_key, supplier_name, period, doc_date, created_by, created_by_name, drop_place, drop_section, drop_split_json] = params;
       const id = nextId++;
-      bills.set(id, { id, supplier_key, supplier_name, period, status: 'draft', doc_date, total: null, doc_ref: null, created_by, created_by_name, drop_place, drop_section,
+      bills.set(id, { id, supplier_key, supplier_name, period, status: 'draft', doc_date, total: null, doc_ref: null, created_by, created_by_name, drop_place, drop_section, drop_split_json,
         is_test: s.includes(', is_test)') ? 1 : 0 });
       return [{ insertId: id }];
     }
@@ -78,10 +78,10 @@ function fakeDb() {
       const b = bills.get(params[2]); if (!b || b.paid_at) return [{ affectedRows: 0 }];
       Object.assign(b, { supplier_key: params[0], supplier_name: params[1] }); return [{ affectedRows: 1 }];
     }
-    if (s.startsWith('UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?, total_source = ?, note = ?, status = ?, warnings_json = ?, drop_place = ?, drop_section = ? WHERE id = ?')) {
-      const b = bills.get(params[10]);
+    if (s.startsWith('UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?, total_source = ?, note = ?, status = ?, warnings_json = ?, drop_place = ?, drop_section = ?, drop_split_json = ? WHERE id = ?')) {
+      const b = bills.get(params[11]);
       if (!b || (s.includes('AND paid_at IS NULL') && b.paid_at)) return [{ affectedRows: 0 }];
-      Object.assign(b, { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[3], note: params[5], status: params[6], drop_place: params[8], drop_section: params[9] });
+      Object.assign(b, { doc_ref: params[0], doc_date: params[1], period: params[2], total: params[3], note: params[5], status: params[6], drop_place: params[8], drop_section: params[9], drop_split_json: params[10] });
       return [{ affectedRows: 1 }];
     }
     if (s.startsWith('SELECT id, doc_ref, status,') || s.startsWith('SELECT DISTINCT b.id') || s.includes('FROM receiving_documents')) return [[]];
@@ -227,7 +227,8 @@ test('place: the pair is both or neither; fixed lists; filters validated; split 
     { drop_place: 'cm', drop_section: 'front' }, { drop_place: 'kk', drop_section: 'kitchen' }, { drop_place: 'KK', drop_section: 'front' }, { drop_place: 1, drop_section: 2 }]) {
     assert.throws(() => dropFromBody(bad), error => error.code === 'VALIDATION_FAILED', JSON.stringify(bad));
   }
-  assert.deepEqual(editsFromBody({ drop_place: 'sk', drop_section: 'central', note: 'x' }), { drop_place: 'sk', drop_section: 'central', note: 'x' });
+  // Stage I: ที่เดียวที่ถูกต้องล้างแบ่งหลายที่ด้วย (drop_split: null)
+  assert.deepEqual(editsFromBody({ drop_place: 'sk', drop_section: 'central', note: 'x' }), { drop_place: 'sk', drop_section: 'central', drop_split: null, note: 'x' });
   assert.deepEqual(dropQuery({ drop_place: 'none' }), { drop_place: 'none' }); assert.deepEqual(dropQuery({ drop_place: 'kk', drop_section: 'none' }), { drop_place: 'kk', drop_section: 'none' });
   for (const bad of [{ drop_place: 'x' }, { drop_section: 'all' }, { drop_place: ['kk'] }]) assert.throws(() => dropQuery(bad), error => error.code === 'VALIDATION_FAILED');
   const split = placeSplit([{ status: 'saved', total: 100, drop_place: 'kk', drop_section: 'production' }, { status: 'saved', total: '20.5', drop_place: 'kk', drop_section: 'front' },

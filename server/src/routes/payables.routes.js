@@ -189,9 +189,9 @@ export async function agentWriteGuard(req, res, next) {
   req.payablesAgentWrite = true;
   return next();
 }
-// รหัสเฉพาะของวางบิล (Claude / จ่ายแล้ว) ไม่อยู่ในรายการรหัสของระบบรับสินค้า จึงตอบเองให้รหัสไม่หาย
+// รหัสเฉพาะของวางบิล (Claude / จ่ายแล้ว / แบ่งหลายที่) ไม่อยู่ในรายการรหัสของระบบรับสินค้า จึงตอบเองให้รหัสไม่หาย
 const AGENT_ERRORS = { AGENT_READ_ONLY: 403, AGENT_NO_READ_REQUEST: 403, AGENT_REASON_REQUIRED: 400, AGENT_BILL_READING: 409, AGENT_NO_PAGE_REPLACE: 409, AGENT_EVENT_FAILED: 500,
-  AGENT_TEST_NO_READ: 409, PAID_LOCKED: 409, NOT_SAVED: 409, NOT_PAID: 409 };
+  AGENT_TEST_NO_READ: 409, PAID_LOCKED: 409, NOT_SAVED: 409, NOT_PAID: 409, SPLIT_SUM: 422 };
 const failed = (error, res, next, req) => (AGENT_ERRORS[error?.code]
   ? res.status(AGENT_ERRORS[error.code]).json({ success: false, code: error.code, message: error.message })
   : handleReceivingError(error, res, next, req));

@@ -54,7 +54,7 @@ test('payables page: looks like receiving, opens the camera on the tap, saves th
   assert.match(page, /dayStrip\(today, date\)/, 'the day strip on the home page');
   assert.match(page, /className="pb-date-pick"[\s\S]*?type="date"[\s\S]*?min=\{minDate\} max=\{today\}/, 'tap the date for the calendar, today at most');
   assert.match(page, /payablesAPI\.bills\(\{ recent: 1 \}\)/, 'latest bills (owner 14 Dec 69: history cards, not the picked day)');
-  assert.match(page, /payablesAPI\.create\(supplierKey, date, dropBody\(drop\)\)/, 'a new bill starts on the picked day');
+  assert.match(page, /payablesAPI\.create\(supplierKey, date, choiceBody\(drop\)\)/, 'a new bill starts on the picked day');
   // 16 ธ.ค. 2569: แตะร้าน → ถามที่ลงของ (เลือกไว้ให้แล้ว) → ปุ่มยืนยันเป็นช่องรับรูปจริงที่นิ้วแตะ กล้องจึงเปิดในจังหวะแตะเหมือนเดิม
   assert.match(page, /const pickShop = shop => \{\s*setShowShops\(false\); setDone\(''\);\s*setDropAsk\(\{ shop: [^\n]*many: false, drop: rememberedDrop\(loadDropMemory\(\), shop\.supplier_key\) \}\);/, 'the shop tap asks where the goods go, preselected');
   assert.match(page, /<input type="file" accept="image\/\*" capture=\{source === 'album' \? undefined : 'environment'\}[^\n]*onChange=\{event => dropPhoto\(event, true\)\} \/>/, 'camera opens within the confirm tap');
@@ -101,7 +101,7 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.doesNotMatch(page, /batch\.pending|holdPhoto/, 'no photo waits for a day any more');
   assert.doesNotMatch(page, /onNext\(day\.date\)/, 'no day chips that open the camera by surprise (owner 15 Dec 69)');
   assert.match(page, /payablesAPI\.read\(id, \{ keep_date: true, auto_save: true \}\)/);
-  assert.match(page, /payablesAPI\.create\(shop\.supplier_key, docDate, dropBody\(drop\)\)/, 'each bill is created with its own day');
+  assert.match(page, /payablesAPI\.create\(shop\.supplier_key, docDate, choiceBody\(drop\)\)/, 'each bill is created with its own day');
   assert.match(page, /if \(rateLimited\(failure\) && attempt < 3\)/, 'reads wait for the AI quota instead of failing');
   assert.match(page, /const readOptions = batch \? \{ keep_date: true \} : \{\}/, 'rereading a batch bill keeps the given day');
 });

@@ -5,14 +5,15 @@ import { compressImage } from '../receiving/image-utils';
 import { Icon, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, bangkokToday, billState, canSave, formBody, formOf, hasNote, message, needsPin, NOTE_MAX, NOTE_SHORTCUTS,
   PENDING_SHOP_KEY, pickable, thaiDay, toggleNote, CYCLE_HINT, CYCLE_LABEL, DROP_PLACES, DROP_SECTIONS, NO_DROP_TEXT, isShopKey, otherCycle, SETTINGS_FILTERS, monthlyCount, setByText,
-  settingsRows } from './payables-logic';
+  settingsRows, PORTION_NOTE, hasPortions, portionText, splitSaveReason, splitText, startSplit, validDay } from './payables-logic';
+import { SplitEditor } from './payables-split';
 import { ThemeButton } from './payables-theme';
 import { usePayablesTheme } from './use-payables-theme';
 import { DELETED_LIMIT, EMPTY_FILTERS, LIST_LIMIT, PAID_NOTE_MAX, PAY_FILTERS, PAY_METHODS, RANGE_PRESETS, SHOP_KEY_RE, SOURCE_FILTERS, STATUS_FILTERS, VIEW_KEY, WARN_FILTERS, baht, bulkEditOf,
   bulkEditProblem, bulkEditReport, bulkEditStep, bulkEditSummary, bulkPayReport, bulkPaySummary, bulkSavable, csvName, deletedBy, deletedWhen, deskStatus, deskTotals, draftOk, filterRows,
   filterSummary, filtersActive, firstDir, historyLine, isDuplicate, isPaid, mergeBill, paidInfo, payBody, payFormOf, payFormProblem, payLabel, payState, payStep, payTotals, pickedTotal,
   catalogShops, deskStateLabel, listQuery, longRange, longRangeShop, mergeShops, presetRange, rangeError, rangeLabel, readView, receivingDoc, restoreNote, restoreReport, rowWarnings, sentFull, sentLabel, shopOptions, shopSummary, sortRows, toCsv, unpayReport, uploadNote, viewToStore, warningBillId,
-  warnCounts, warningText, PLACE_FILTERS, SECTION_FILTERS, deskDrop, presetRound, roundKeyOf, roundNotice, sectionAllowed } from './payables-desk-logic';
+  warnCounts, warningText, PLACE_FILTERS, SECTION_FILTERS, deskDrop, presetRound, roundKeyOf, roundNotice, sectionAllowed, withPortions } from './payables-desk-logic';
 import { AGENT_REASON_MAX, reasonReady } from './payables-agent-logic';
 import '../receiving/receiving.css';
 import './payables.css';
@@ -356,8 +357,11 @@ function BillPanel({ id, today, leave, cycles, onCycle, onClose, onChanged, onRe
           {form.supplier_key !== bill.supplier_key && <small className="pbd-changed">เปลี่ยนเป็น {form.supplier_name} (มีผลตอนบันทึก)</small>}
           <CycleBox key={bill.supplier_key} shopKey={bill.supplier_key} shopName={bill.supplier_name} cycle={cycles[bill.supplier_key] === 'month' ? 'month' : 'half'} onChanged={onCycle} onFail={onFail} /></div>
         {/* ที่ลงของ (16 ธ.ค. 69): ไม่ล็อกตามเครื่องหมายจ่าย · ไม่ระบุก็บันทึกได้ */}
-        <div className="pbd-field pbd-wide"><span>ที่ลงของ{!(form.drop_place && form.drop_section) && <small className="pbd-drop-none"> · {NO_DROP_TEXT}</small>}</span>
-          <DeskDrop value={{ place: form.drop_place, section: form.drop_section }} onChange={drop => setForm(current => ({ ...current, drop_place: drop.place, drop_section: drop.section }))} /></div>
+        {/* แบ่งหลายที่ (16 ธ.ค. 69): บิลเดียวของลงหลายที่ → แถวละที่พร้อมยอด รวมต้องเท่ายอดบิลจึงบันทึกได้ (จ่ายแล้วก็จัดใหม่ได้ แต่ต้องเท่ายอดที่ล็อก) */}
+        {form.drop_split ? <div className="pbd-field pbd-wide"><SplitEditor form={form} lines={bill.lines} disabled={busy} onChange={setForm} /></div>
+          : <div className="pbd-field pbd-wide"><span>ที่ลงของ{!(form.drop_place && form.drop_section) && <small className="pbd-drop-none"> · {NO_DROP_TEXT}</small>}</span>
+            <span className="pbd-row"><DeskDrop value={{ place: form.drop_place, section: form.drop_section }} onChange={drop => setForm(current => ({ ...current, drop_place: drop.place, drop_section: drop.section }))} />
+              <button type="button" className="pbd-link" onClick={() => setForm(current => startSplit(current))}>แบ่งหลายที่</button></span></div>}
         <label className="pbd-field"><span>วันที่บนบิล</span>
           <input type="date" min={minDate} max={today} value={form.doc_date || ''} readOnly={paid} onChange={event => setForm({ ...form, doc_date: event.target.value })} />
           {!paid && differs && pickable(differs.bill_date, today) && differs.bill_date !== form.doc_date
@@ -395,7 +399,8 @@ function BillPanel({ id, today, leave, cycles, onCycle, onClose, onChanged, onRe
         {['none', 'failed'].includes(bill.ocr_status) && bill.pages?.length > 0 && <button type="button" className="pbd-btn" disabled={busy} onClick={readAgain}>ให้ AI อ่านใหม่</button>}
         <button type="button" className="pbd-btn pbd-danger" disabled={busy || paid} title={paid ? 'จ่ายแล้วลบไม่ได้ ยกเลิกจ่ายก่อน' : undefined} onClick={remove}>{confirmDelete ? 'กดอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
       </div>}
-      {!gone && !canSave(form) && <p className="pbd-muted">{pendingShop ? 'เลือกร้านก่อนบันทึก' : form.total.trim() && !draftOk(form) ? 'ยอดรวมต้องเป็นตัวเลข เช่น 1,234.50' : 'ใส่วันที่และยอดรวมก่อนบันทึก'}</p>}
+      {!gone && !canSave(form) && <p className="pbd-muted" role="status">{pendingShop ? 'เลือกร้านก่อนบันทึก' : form.total.trim() && !draftOk(form) ? 'ยอดรวมต้องเป็นตัวเลข เช่น 1,234.50'
+        : splitSaveReason(form) && validDay(form.doc_date) && form.total.trim() ? splitSaveReason(form) : 'ใส่วันที่และยอดรวมก่อนบันทึก'}</p>}
     </div>}
   </aside>;
 }
@@ -697,10 +702,12 @@ export function PayablesDesk() {
     return () => clearTimeout(timer);
   }, [authed, anyReading, rows, load]);
 
-  const filtered = useMemo(() => sortRows(filterRows(rows || [], filters), sort), [rows, filters, sort]);
+  // ตัวกรองที่ลงของ: บิลแบ่งหลายที่นับเฉพาะส่วนของที่ที่กรอง (drop_amount) ในยอดรวม/ร้าน/ค้างจ่าย
+  const filtered = useMemo(() => sortRows(withPortions(filterRows(rows || [], filters), filters), sort), [rows, filters, sort]);
+  const portions = hasPortions(filtered);
   const totals = useMemo(() => deskTotals(filtered), [filtered]);
   const pays = useMemo(() => payTotals(filtered), [filtered]);
-  const shops = useMemo(() => shopSummary(filterRows(rows || [], { ...filters, shop: '' })), [rows, filters]);
+  const shops = useMemo(() => shopSummary(withPortions(filterRows(rows || [], { ...filters, shop: '' }), filters)), [rows, filters]);
   // ช่วงยาว (ดูทั้งปีของร้านเดียว หรือล้างร้านจนขึ้นข้อความเตือน): ตัวเลือกร้าน = ทะเบียนร้าน + ร้านที่เคยเห็น (เลือกแล้วโหลดปีของร้านนั้น)
   // ช่วงปกติ: ร้านในรายการที่โหลด พร้อมจำนวน เหมือนเดิม
   const longMode = longRange(range);
@@ -837,7 +844,7 @@ export function PayablesDesk() {
   };
 
   const exportCsv = () => {
-    const blob = new Blob([toCsv(filtered)], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([toCsv(filtered, { portion: filters.place !== 'all' && filters.place !== 'none' })], { type: 'text/csv;charset=utf-8' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob); link.download = csvName(range.from, range.to, longShop ? shopList.find(shop => shop.key === longShop)?.name || '' : '');
     document.body.appendChild(link); link.click(); link.remove();
@@ -986,9 +993,10 @@ export function PayablesDesk() {
               <td className="pbd-date">{thaiDay(row.doc_date)}</td>
               <td><button type="button" className="pbd-open" onClick={event => { event.stopPropagation(); openBill(row.id); }}>{row.supplier_name}</button>{row.source === 'line' && <span className="pbd-src">LINE</span>}{row.is_test === true && <span className="pbd-src pbd-test">ทดสอบ</span>}
                 {cycles[row.supplier_key] === 'month' && <span className="pbd-src pbd-cycle-tag" title="ร้านนี้วางบิลเดือนละครั้ง (นับทั้งเดือนในรอบ 16–สิ้นเดือน)">เดือนละครั้ง</span>}
-                {deskDrop(row) && <span className="pbd-src pbd-drop-tag">{deskDrop(row)}</span>}<WarnMark row={row} /></td>
+                {deskDrop(row) && <span className="pbd-src pbd-drop-tag" title={splitText(row.drop_split) || undefined}>{deskDrop(row)}</span>}<WarnMark row={row} /></td>
               <td>{row.doc_ref || <span className="pbd-muted">—</span>}</td>
-              <td className="pbd-num">{row.total == null ? <span className="pbd-muted">—</span> : baht(row.total)}</td>
+              <td className="pbd-num">{portionText(row) ? <>{row.drop_amount == null ? <span className="pbd-muted">—</span> : baht(row.drop_amount)}{row.total != null && <small className="pbd-portion">จากบิล {baht(row.total)}</small>}</>
+                : row.total == null ? <span className="pbd-muted">—</span> : baht(row.total)}</td>
               <td><StatusTag row={row} /></td>
               <td className="pbd-date"><PayTag row={row} today={today} /></td>
               <td className="pbd-note">{row.note || ''}</td>
@@ -997,7 +1005,7 @@ export function PayablesDesk() {
             </tr>)}
             {!filtered.length && <tr><td colSpan={10} className="pbd-empty">{rows.length ? 'ไม่มีบิลที่ตรงตัวกรอง' : 'ยังไม่มีบิลในช่วงวันที่นี้'}</td></tr>}
           </tbody>
-          {filtered.length > 0 && <tfoot><tr><td /><td colSpan={3}>รวม {totals.count} บิล (บันทึกแล้ว {totals.saved})</td>
+          {filtered.length > 0 && <tfoot><tr><td /><td colSpan={3}>รวม {totals.count} บิล (บันทึกแล้ว {totals.saved}){portions && <small className="pbd-portion">{PORTION_NOTE}</small>}</td>
             <td className="pbd-num">{baht(totals.savedTotal)}</td><td className="pbd-muted">{totals.draftTotal ? `+ ร่าง ${baht(totals.draftTotal)}` : ''}</td>
             <td className="pbd-date">{pays.unpaid ? `ค้าง ${baht(pays.unpaidTotal)}` : ''}</td><td />
             <td className="pbd-col-sent" colSpan={2} /></tr></tfoot>}

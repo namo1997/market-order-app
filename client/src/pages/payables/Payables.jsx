@@ -5,8 +5,11 @@ import { createWebBack } from '../receiving/web-back-guard';
 import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast, Segmented } from '../../design';
-import { CYCLE_HINT, CYCLE_LABEL, DROP_MEMORY_KEY, DROP_PLACES, DROP_SECTIONS, NO_DROP_TEXT, deferredNote, dropBody, dropOfRow, dropText, isShopKey, monthCycleTag, otherCycle, placeLabel,
-  placeSplitLine, placeTable, readDropMemory, rememberDrop, rememberedDrop, validDrop, SETTINGS_FILTERS, monthlyCount, setByText, settingsRows } from './payables-logic';
+import { CYCLE_HINT, CYCLE_LABEL, DROP_MEMORY_KEY, DROP_PLACES, DROP_SECTIONS, NO_DROP_TEXT, deferredNote, dropOfRow, isShopKey, monthCycleTag, otherCycle, placeLabel,
+  placeSplitLine, placeTable, readDropMemory, rememberDrop, rememberedDrop, validDrop, SETTINGS_FILTERS, monthlyCount, setByText, settingsRows,
+  DROP_PAIRS, MULTI_DROP_TEXT, PORTION_NOTE, amountOf, choiceBody, dropDetail, dropLabel, hasPortions, multiReady, pairKey, pickedPairs, portionText, splitSaveReason, splitTag,
+  startSplit, togglePair } from './payables-logic';
+import { SplitEditor } from './payables-split';
 import { ThemeButton } from './payables-theme';
 import { usePayablesTheme } from './use-payables-theme';
 import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchState, batchTotal, groupRecent, dayRange, billState, canSave, dayStrip, formBody, formOf, NOTE_SHORTCUTS, NOTE_MAX, hasNote, toggleNote,
@@ -272,8 +275,9 @@ function RoundShop({ shop, round, total, monthly, onOpen, onChanged, onFail }) {
     </summary>
     <ul>{[...shop.saved, ...shop.drafts].map(row => <li key={row.id}>
       <button type="button" onClick={() => onOpen(row.id)} data-state={row.status}>
-        <span>{thaiDay(row.doc_date)}<small>{row.doc_ref || 'ไม่มีเลขที่'}{row.status === 'saved' ? '' : ` · ${billState(row)}`} · {dropText(row) || NO_DROP_TEXT}{row.note ? ` · หมายเหตุ: ${row.note}` : ''}</small></span>
-        <strong>{row.total == null ? '—' : baht(row.total)}</strong>
+        <span>{thaiDay(row.doc_date)}<small>{row.doc_ref || 'ไม่มีเลขที่'}{row.status === 'saved' ? '' : ` · ${billState(row)}`} · {dropLabel(row) || NO_DROP_TEXT}{row.note ? ` · หมายเหตุ: ${row.note}` : ''}</small>
+          {portionText(row) && <small className="pb-portion">{portionText(row)}</small>}</span>
+        <strong>{amountOf(row) == null ? '—' : baht(amountOf(row))}</strong>
       </button>
     </li>)}</ul>
     <CycleSwitch shop={shop} cycle={cycle} onChanged={onChanged} onFail={onFail} />
@@ -313,6 +317,8 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
   const split = place === 'all' ? placeSplitLine(totals?.by_place) : '';
   const monthly = state?.data?.monthly;
   const tag = shop => (shopCycle(shop) === 'month' ? ` (${monthCycleTag(round)})` : '');
+  // ภายใต้ที่ลงของที่เลือก: บิลแบ่งหลายที่นับเฉพาะส่วนของที่นี้ (server ส่ง drop_amount) — บอกให้รู้ว่ายอดเป็นส่วน
+  const portions = place !== 'all' && hasPortions([...(state?.data?.items || []), ...(monthly?.items || [])]);
   return <section className="rc-stack pb-round" aria-labelledby="pb-summary-title">
     <div className="pb-noprint rc-stack">
       <div className="pb-bill-head">
@@ -331,6 +337,7 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
         <span className="pb-round-stats"><span><b>{paidShops}</b> ร้าน</span><span><b>{savedCount}</b> บิล</span></span>
         {draftCount > 0 && <span className="pb-round-drafts"><Icon name="warning" />ร่าง {draftCount} ใบ ยังไม่นับ</span>}
         {split && <span className="pb-round-split">{split}</span>}
+        {portions && <span className="pb-round-split">{PORTION_NOTE}</span>}
       </div>
       {note && <Toast onDismiss={() => setNote('')}>{note}</Toast>}
       {problem && <Toast status="error" onDismiss={() => setProblem('')}>{problem}</Toast>}
@@ -349,7 +356,7 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
     {/* print-document = กติกาพิมพ์กลางของแอป (index.css): ตอนพิมพ์เห็นเฉพาะส่วนนี้ */}
     {state && <div className="pb-print print-document" aria-hidden="true">
       <h2>สรุปวางบิลเจ้าหนี้ · {round.label} · {placeName || 'ทุกที่ลงของ'}</h2>
-      <p>กำหนดจ่าย {thaiDay(round.pay)} · ยอดรวม {baht(totals.total)} บาท · {savedCount} บิล{draftCount ? ` · ร่างยังไม่บันทึก ${draftCount} ใบ (ไม่รวมในยอด)` : ''}</p>
+      <p>กำหนดจ่าย {thaiDay(round.pay)} · ยอดรวม {baht(totals.total)} บาท · {savedCount} บิล{draftCount ? ` · ร่างยังไม่บันทึก ${draftCount} ใบ (ไม่รวมในยอด)` : ''}{portions ? ` · ${PORTION_NOTE}` : ''}</p>
       <table><thead><tr><th>ร้าน</th><th>บิล</th><th>ยอด (บาท)</th></tr></thead>
         <tbody>{shops.filter(shop => shop.saved.length).map(shop => <tr key={shop.supplier_key}><td>{shop.supplier_name}{tag(shop)}</td><td>{shop.saved.length}</td><td>{baht(shop.total)}</td></tr>)}</tbody>
         <tfoot><tr><td>รวม</td><td>{savedCount}</td><td>{baht(totals.total)}</td></tr></tfoot></table>
@@ -362,7 +369,8 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
       {shops.filter(shop => shop.saved.length).map(shop => <section key={shop.supplier_key}>
         <h3>{shop.supplier_name}{tag(shop)} · {baht(shop.total)}</h3>
         <table><thead><tr><th>วันที่บิล</th><th>เลขที่</th><th>ที่ลงของ</th><th>ยอด (บาท)</th></tr></thead>
-          <tbody>{shop.saved.map(row => <tr key={row.id}><td>{thaiDay(row.doc_date)}</td><td>{row.doc_ref || '—'}</td><td>{dropText(row) || 'ยังไม่ระบุ'}</td><td>{baht(row.total)}</td></tr>)}</tbody></table>
+          <tbody>{shop.saved.map(row => <tr key={row.id}><td>{thaiDay(row.doc_date)}</td><td>{row.doc_ref || '—'}</td><td>{dropDetail(row) || 'ยังไม่ระบุ'}</td>
+            <td>{baht(amountOf(row))}{portionText(row) ? ` (จากบิล ${baht(row.total)})` : ''}</td></tr>)}</tbody></table>
       </section>)}
       {deferred.length > 0 && <section>
         <h3>ร้านวางบิลเดือนละครั้ง (ไม่รวมในยอดรอบนี้) · {deferredNote(round)}</h3>
@@ -533,7 +541,7 @@ export function Payables() {
   const startBill = (supplierKey, file, drop = null) => run(async () => {
     setPicking(true);
     try {
-      const created = await payablesAPI.create(supplierKey, date, dropBody(drop));
+      const created = await payablesAPI.create(supplierKey, date, choiceBody(drop));
       freshBill.current = created.id;
       showBill(created);
       await sendAndRead(created, 1, file);
@@ -550,8 +558,10 @@ export function Payables() {
     event.target.value = '';
     const ask = dropAsk;
     if (!file || !ask) return;
-    const drop = useDrop && validDrop(ask.drop) ? ask.drop : null;
-    if (drop) saveDropMemory(ask.shop.supplier_key, drop);
+    // "หลายที่" (16 ธ.ค. 69 แบ่งยอดในบิลเดียว): สร้างบิลแบบแบ่ง ยอดยังว่าง ใส่ในฟอร์มตรวจ · ไม่จำเป็นค่าเริ่มต้นของร้าน/เครื่อง
+    const multi = useDrop && ask.multi && multiReady(ask.picked);
+    const drop = multi ? { split: pickedPairs(ask.picked) } : useDrop && !ask.multi && validDrop(ask.drop) ? ask.drop : null;
+    if (drop && !multi) saveDropMemory(ask.shop.supplier_key, drop);
     setDropAsk(null);
     if (!ask.many) { startBill(ask.shop.supplier_key, file, drop); return; }
     setBatch({ shop: ask.shop, date: batchDate, drop, items: [] });
@@ -622,7 +632,7 @@ export function Payables() {
       let created = null;
       try {
         const image = await compressImage(file);
-        created = await payablesAPI.create(shop.supplier_key, docDate, dropBody(drop));
+        created = await payablesAPI.create(shop.supplier_key, docDate, choiceBody(drop));
         await payablesAPI.uploadPage(created.id, 1, image.dataUrl);
         patchItem(key, { id: created.id, state: 'queued' });
         setTick(value => value + 1); // กด "เสร็จ" ก่อนส่งครบ: หน้าแรกโหลดใหม่ให้การ์ดใบนี้ขึ้น
@@ -705,7 +715,7 @@ export function Payables() {
   const minDate = addDays(today, -MAX_BACK_DAYS);
   // การ์ดบิลบนหน้าแรก: เดี่ยว = ชื่อร้าน · ในการ์ดร้าน = วันที่บิลเป็นหัว (ชื่อร้านอยู่บนการ์ดร้านแล้ว)
   const homeCard = (row, inShop) => <BillCard key={row.id} title={inShop ? thaiDay(row.doc_date) : row.supplier_name}
-    detail={[inShop ? (row.doc_ref || 'ไม่มีเลขที่') : `${thaiDay(row.doc_date)}${row.doc_ref ? ` · ${row.doc_ref}` : ''}`, row.source === 'line' ? 'LINE' : '', row.note ? `หมายเหตุ: ${row.note}` : ''].filter(Boolean).join(' · ')}
+    detail={[inShop ? (row.doc_ref || 'ไม่มีเลขที่') : `${thaiDay(row.doc_date)}${row.doc_ref ? ` · ${row.doc_ref}` : ''}`, row.source === 'line' ? 'LINE' : '', splitTag(row), row.note ? `หมายเหตุ: ${row.note}` : ''].filter(Boolean).join(' · ')}
     state={billState(row)} tone={rowTone(row)} total={row.total}
     disabled={busy} onOpen={() => openBill(row.id)} onDelete={busy ? undefined : () => removeCard(row.id)} />;
   return <div ref={rootRef} className="solao rc-app sg-with-bar pb-app" data-chrome="standalone" data-theme={themeValue} lang="th">
@@ -738,8 +748,11 @@ export function Payables() {
           <label className="pb-field">ยอดรวม (บาท)<input className="pb-amount" inputMode="decimal" value={form.total} onChange={event => setForm({ ...form, total: event.target.value })} /></label>
           <label className="pb-field">เลขที่บิล<input maxLength={100} value={form.doc_ref} onChange={event => setForm({ ...form, doc_ref: event.target.value })} /></label>
           {/* ที่ลงของ (16 ธ.ค. 69): ไม่ระบุก็บันทึกได้ — ป้ายเตือนเบาๆ ไม่ใช่คำเตือนเรื่องเงิน */}
-          <div className="pb-field">{!(form.drop_place && form.drop_section) && <span className="pb-drop-none">{NO_DROP_TEXT}</span>}
-            <DropPicker compact value={{ place: form.drop_place, section: form.drop_section }} onChange={drop => setForm(current => ({ ...current, drop_place: drop.place, drop_section: drop.section }))} /></div>
+          {/* แบ่งหลายที่ (16 ธ.ค. 69): บิลเดียวของลงหลายที่ → แถวละที่พร้อมยอด รวมต้องเท่ายอดบิลจึงบันทึกได้ */}
+          {form.drop_split ? <div className="pb-field"><SplitEditor form={form} lines={bill.lines} disabled={busy} onChange={setForm} /></div>
+            : <div className="pb-field">{!(form.drop_place && form.drop_section) && <span className="pb-drop-none">{NO_DROP_TEXT}</span>}
+              <DropPicker compact value={{ place: form.drop_place, section: form.drop_section }} onChange={drop => setForm(current => ({ ...current, drop_place: drop.place, drop_section: drop.section }))} />
+              <button type="button" className="pb-chip pb-split-start" onClick={() => setForm(current => startSplit(current))}>แบ่งหลายที่ (ของลงหลายที่ในบิลเดียว)</button></div>}
           {/* หมายเหตุ + ปุ่มลัด (เจ้าของ 15 ธ.ค. 69): บิลไม่ตรง ของไม่ครบ ฯลฯ — เก็บไปกับบิลตอนกด "บันทึก" */}
           <div className="pb-field"><label className="pb-field">หมายเหตุ (ถ้ามี)
             <textarea className="pb-note" rows={2} maxLength={NOTE_MAX} placeholder="เช่น ยอดไม่ตรงบิล ของขาด 2 ลัง" value={form.note} onChange={event => setForm({ ...form, note: event.target.value })} /></label>
@@ -760,6 +773,7 @@ export function Payables() {
             </div>
           </details>
           <GlassBar label="บันทึกบิล" className="pb-actions">
+            {splitSaveReason(form) && <span className="pb-save-reason" role="status">{splitSaveReason(form)}</span>}
             <PrimaryAction icon="check" busy={busy} busyLabel="กำลังบันทึก" disabled={!canSave(form)} onClick={save}>บันทึก</PrimaryAction>
           </GlassBar>
         </>}
@@ -806,12 +820,21 @@ export function Payables() {
     </ReceivingDialog>}
     {dropAsk && !bill && <ReceivingDialog title={`${dropAsk.shop.name} · ที่ลงของ`} className="pb-drop-sheet" onClose={() => setDropAsk(null)}>
       <div className="rc-stack">
-        <DropPicker value={dropAsk.drop} onChange={drop => setDropAsk(current => current && { ...current, drop })} />
+        {/* ที่เดียว = 2 ขั้นเหมือนเดิม (เลือกไว้ให้แล้ว แตะยืนยันครั้งเดียว) · "หลายที่" = ติ๊ก 2 ที่ขึ้นไป บิลถูกสร้างแบบแบ่ง แล้วใส่ยอดของแต่ละที่ในฟอร์มตรวจ */}
+        {!dropAsk.multi && <DropPicker value={dropAsk.drop} onChange={drop => setDropAsk(current => current && { ...current, drop })} />}
+        {/* ปุ่มรอง (เส้นขอบ) ทั้งสองสถานะ: ป้ายบอกเองว่าแตะแล้วไปไหน ไม่ใช้ aria-pressed (ทำให้ดูเหมือนที่ที่ติ๊กหรือปุ่มหลัก) */}
+        <button type="button" className="pb-chip pb-multi-toggle"
+          onClick={() => setDropAsk(current => current && { ...current, multi: !current.multi, picked: current.picked || [] })}>{dropAsk.multi ? 'กลับไปเลือกที่เดียว' : `${MULTI_DROP_TEXT} · บิลนี้ของลงหลายที่`}</button>
+        {dropAsk.multi && <div className="pb-multi" role="group" aria-label="เลือกที่ลงของทั้งหมดของบิลนี้">
+          <span className="pb-step-label">ติ๊กทุกที่ที่ของบิลนี้ลง (อย่างน้อย 2 ที่) · ใส่ยอดของแต่ละที่ตอนตรวจบิล</span>
+          <div className="pb-multi-grid">{DROP_PAIRS.map(pair => <button key={pairKey(pair)} type="button" className="pb-drop-button sg-press" aria-pressed={(dropAsk.picked || []).includes(pairKey(pair))}
+            onClick={() => setDropAsk(current => current && { ...current, picked: togglePair(current.picked, pair) })}>{pair.label}</button>)}</div>
+        </div>}
         {dropAsk.many && <p className="pb-sheet-date"><Icon name="calendar" />ใช้กับทุกบิลในชุดนี้ · {thaiDay(batchDate)}</p>}
-        {validDrop(dropAsk.drop) ? <label className="sg-primary sg-press pb-shoot"><Icon name="camera" />
-          <span>{`${placeLabel(dropAsk.drop.place)} · ${DROP_SECTIONS.find(item => item.value === dropAsk.drop.section)?.label} · ${source === 'album' ? 'เลือกรูป' : 'ถ่ายรูป'}`}</span>
+        {(dropAsk.multi ? multiReady(dropAsk.picked) : validDrop(dropAsk.drop)) ? <label className="sg-primary sg-press pb-shoot"><Icon name="camera" />
+          <span>{`${dropAsk.multi ? `${MULTI_DROP_TEXT} (${pickedPairs(dropAsk.picked).length})` : `${placeLabel(dropAsk.drop.place)} · ${DROP_SECTIONS.find(item => item.value === dropAsk.drop.section)?.label}`} · ${source === 'album' ? 'เลือกรูป' : 'ถ่ายรูป'}`}</span>
           <input type="file" accept="image/*" capture={source === 'album' ? undefined : 'environment'} aria-label={source === 'album' ? 'เลือกรูปบิล' : 'ถ่ายรูปบิล'} onChange={event => dropPhoto(event, true)} />
-        </label> : <p className="pb-next-step"><Icon name="check" />เลือกให้ครบ 2 ขั้น แล้วปุ่มถ่ายรูปจะขึ้น</p>}
+        </label> : <p className="pb-next-step"><Icon name="check" />{dropAsk.multi ? 'ติ๊กอย่างน้อย 2 ที่ แล้วปุ่มถ่ายรูปจะขึ้น' : 'เลือกให้ครบ 2 ขั้น แล้วปุ่มถ่ายรูปจะขึ้น'}</p>}
         <label className="pb-chip pb-drop-skip">ไม่ระบุตอนนี้ · {source === 'album' ? 'เลือกรูป' : 'ถ่ายรูป'}
           <input type="file" accept="image/*" capture={source === 'album' ? undefined : 'environment'} aria-label="ไม่ระบุที่ลงของ แล้วถ่ายรูปบิล" onChange={event => dropPhoto(event, false)} />
         </label>

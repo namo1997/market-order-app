@@ -152,6 +152,10 @@ export function payableWarnings(bill, { duplicates = [], sameImage = [], sameDay
     warnings.push({ code: 'SUM_MISMATCH', message: `รวมรายการ ${Number(bill.line_sum).toFixed(2)} ไม่ตรงยอดบิล ${Number(bill.total).toFixed(2)}` });
   }
   if (!bill.doc_ref) warnings.push({ code: 'NO_REF', message: 'ไม่พบเลขที่บิล' });
+  // แบ่งหลายที่ (16 ธ.ค. 2569): ยังไม่ใส่ยอดครบ / รวมไม่เท่ายอดบิล = ต้องตรวจ (AI บันทึกเองไม่ได้)
+  const split = splitCheck(readSplit(bill), bill.total);
+  if (split.state === 'pending' && split.missing) warnings.push({ code: 'SPLIT_PENDING', message: 'แบ่งหลายที่แล้ว ยังไม่ได้ใส่ยอดของแต่ละที่' });
+  else if (split.state === 'diff') warnings.push({ code: 'SPLIT_SUM', message: `ยอดแบ่งหลายที่รวม ${bahtText(split.sum)} ไม่เท่ายอดบิล ${bahtText(bill.total)} (${splitGap(split.diff)})` });
   warnings.push(...duplicateWarnings({ sameImage, duplicates, sameDay }));
   warnings.push(...receivedWarnings({ ...bill, doc_date: date === undefined ? bill.doc_date : date }, received));
   return warnings;
@@ -206,7 +210,9 @@ export function matchShop(readName, { catalog = [], learned = [] } = {}) {
 // supplier_key = เลือกร้านให้บิลที่ส่งมาทาง LINE (หรือเปลี่ยนร้าน)
 // ---- ที่ลงของ (เจ้าของ 16 ธ.ค. 2569 "แบ่งเป็นแยกที่ลงของ 2 ที่ คันคลอง สันกำแพง พอเสร็จแล้วเป็น เลือกอีก 3 ที่ ผลิต หน้าร้าน ส่วนกลาง")
 // รายการตายตัวของวางบิลเท่านั้น ไม่ผูกกับตาราง branches/departments ของระบบสั่งของ (คนละความหมาย) · บิลเก่า/บิล LINE = NULL "ยังไม่ระบุ"
-// เป็นการจัดกลุ่ม ไม่ใช่เรื่องเงิน: ไม่กันบันทึก ไม่กัน AI บันทึกเอง ไม่ใช่คำเตือน และไม่ล็อกตามเครื่องหมายจ่าย
+// ที่เดียว (drop_place/drop_section) เป็นการจัดกลุ่ม ไม่ใช่เรื่องเงิน: ไม่กันบันทึก ไม่กัน AI บันทึกเอง ไม่ใช่คำเตือน และไม่ล็อกตามเครื่องหมายจ่าย
+// แบ่งหลายที่ (drop_split, เจ้าของ 16 ธ.ค. 2569 "ใน 1 บิลสินค้าเก็บหลายที่" เลือก "แบ่งยอดในบิลเดียว") เป็นเรื่องเงิน: ยอดของทุกที่ต้องรวมเท่ายอดบิล
+// ไม่งั้นบันทึกไม่ได้ (SPLIT_SUM) และ AI บันทึกเองไม่ได้ (คำเตือน SPLIT_PENDING / SPLIT_SUM) · ไม่ล็อกตามเครื่องหมายจ่าย (จัดใหม่ได้ แต่ต้องรวมเท่ายอดที่ล็อก)
 export const DROP_PLACES = Object.freeze({ kk: 'คันคลอง', sk: 'สันกำแพง' });
 export const DROP_SECTIONS = Object.freeze({ production: 'ผลิต', front: 'หน้าร้าน', central: 'ส่วนกลาง' });
 export const DROP_NONE = 'none'; // ตัวกรอง "ยังไม่ระบุ"
@@ -222,6 +228,71 @@ export function dropFromBody(body = {}) {
   }
   return { drop_place: place, drop_section: section };
 }
+
+// ---- แบ่งหลายที่: แถว { place, section, amount } 2–6 แถว (6 = ทุกคู่ที่ × ส่วน) · คู่ที่+ส่วนห้ามซ้ำ · amount = null (ยังไม่ใส่) หรือ 0.01–99,999,999.99 ทศนิยมไม่เกิน 2 ตำแหน่ง
+export const SPLIT_MIN = 2;
+export const SPLIT_MAX = 6;
+export const SPLIT_AMOUNT_MAX = 99999999.99;
+const satang = value => Math.round(Number(value) * 100);
+const splitAmount = value => {
+  if (value === null || value === undefined) return null;
+  const number = typeof value === 'number' ? value : typeof value === 'string' && /^\d{1,8}(\.\d{1,2})?$/.test(value.trim()) ? Number(value.trim()) : NaN;
+  if (!Number.isFinite(number) || number <= 0 || number > SPLIT_AMOUNT_MAX || Math.abs(number * 100 - Math.round(number * 100)) > 1e-6) {
+    fail('ยอดของแต่ละที่ต้องมากกว่า 0 ไม่เกิน 99,999,999.99 และทศนิยมไม่เกิน 2 ตำแหน่ง (หรือเว้นว่างไว้ก่อน)');
+  }
+  return Math.round(number * 100) / 100;
+};
+// ค่าที่ส่งมา (body.drop_split) → แถวที่ถูกต้อง หรือโยน VALIDATION_FAILED
+export function splitFromValue(value) {
+  if (!Array.isArray(value) || value.length < SPLIT_MIN || value.length > SPLIT_MAX) fail(`แบ่งหลายที่ต้องมี ${SPLIT_MIN}–${SPLIT_MAX} ที่ (ที่เดียวให้เลือกที่ลงของแบบปกติ)`);
+  const seen = new Set();
+  return value.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).some(key => !['place', 'section', 'amount'].includes(key))) fail('แถวของแบ่งหลายที่ไม่ถูกต้อง');
+    if (!inList(DROP_PLACES, row.place) || !inList(DROP_SECTIONS, row.section)) fail('แบ่งหลายที่: แต่ละแถวต้องเลือกที่ (คันคลอง/สันกำแพง) และส่วน (ผลิต/หน้าร้าน/ส่วนกลาง)');
+    const key = `${row.place}:${row.section}`;
+    if (seen.has(key)) fail(`แบ่งหลายที่: ${DROP_PLACES[row.place]}–${DROP_SECTIONS[row.section]} ซ้ำกัน`);
+    seen.add(key);
+    return { place: row.place, section: row.section, amount: splitAmount(row.amount) };
+  });
+}
+// อ่านจากฐาน (ไม่โยน): JSON ที่เสีย/ว่าง = ไม่แบ่ง · ใช้ทั้ง drop_split (แถวแล้ว) และ drop_split_json (ข้อความจากฐาน)
+export function readSplit(row) {
+  let value = row?.drop_split;
+  if (value === undefined && typeof row?.drop_split_json === 'string') { try { value = JSON.parse(row.drop_split_json); } catch { value = null; } }
+  if (!Array.isArray(value)) return null;
+  const rows = value.filter(item => item && inList(DROP_PLACES, item.place) && inList(DROP_SECTIONS, item.section))
+    .map(item => ({ place: item.place, section: item.section, amount: hasMoney(item.amount) ? Math.round(Number(item.amount) * 100) / 100 : null }));
+  return rows.length ? rows : null;
+}
+// ช่องที่ลงของจาก body ทั้งสองแบบ (ใช้ทั้งตอนสร้างและตอนแก้):
+// drop_split = [แถว] → ตั้งแบ่งหลายที่ + ล้างที่เดียว (ส่งที่เดียวที่ไม่ใช่ null มาด้วย = ผิด) · drop_split = null → ล้างแบ่ง (ที่เดียวไม่แตะ เว้นแต่ส่งมาด้วย)
+// ไม่ส่ง drop_split: ที่เดียวที่ถูกต้อง = ตั้งที่เดียว + ล้างแบ่ง (แก้หลายบิลพร้อมกันบนคอมพึ่งข้อนี้) · null/null = ล้างที่เดียวเท่านั้น ไม่ล้างแบ่ง
+// (หน้าเก่าที่ค้างในเครื่องส่ง null/null มากับทุกครั้งที่บันทึก ต้องไม่ทำให้แบ่งหลายที่หาย)
+export function dropEditsFromBody(body = {}) {
+  const single = dropFromBody(body);
+  if (!('drop_split' in body)) return single.drop_place ? { ...single, drop_split: null } : single;
+  if (body.drop_split === null) return { ...single, drop_split: null };
+  if (single.drop_place || single.drop_section) fail('เลือกได้อย่างเดียว: ที่ลงของที่เดียว หรือแบ่งหลายที่');
+  return { drop_place: null, drop_section: null, drop_split: splitFromValue(body.drop_split) };
+}
+// ยอดของบิลที่แบ่งหลายที่เทียบยอดบิล (เทียบเป็นสตางค์): none = ไม่แบ่ง · pending = ยังใส่ยอดไม่ครบ · diff = รวมไม่เท่า · ok = ครบ
+export function splitCheck(split, total) {
+  if (!Array.isArray(split) || !split.length) return { state: 'none' };
+  const filled = split.filter(row => hasMoney(row.amount));
+  const sum = filled.reduce((acc, row) => acc + satang(row.amount), 0) / 100;
+  if (filled.length < split.length) return { state: 'pending', sum, missing: split.length - filled.length };
+  if (!hasMoney(total)) return { state: 'pending', sum, missing: 0 };
+  const diff = (satang(total) - satang(sum)) / 100;
+  return { state: diff === 0 ? 'ok' : 'diff', sum, diff };
+}
+const splitGap = diff => (diff > 0 ? `ขาด ${bahtText(diff)}` : `เกิน ${bahtText(-diff)}`);
+// ข้อความเมื่อบันทึกไม่ได้ ('' = บันทึกได้) · ใช้ทุกทางที่ทำให้บิลเป็น "บันทึกแล้ว" (แก้ กู้คืน)
+export function splitSaveProblem(split, total) {
+  const check = splitCheck(split, total);
+  if (check.state === 'pending') return `แบ่งหลายที่ยังใส่ยอดไม่ครบทุกที่ (ใส่แล้ว ${bahtText(check.sum)}${hasMoney(total) ? ` จากยอดบิล ${bahtText(total)}` : ''}) ใส่ยอดให้ครบก่อนบันทึก`;
+  if (check.state === 'diff') return `ยอดแบ่งหลายที่รวม ${bahtText(check.sum)} ไม่เท่ายอดบิล ${bahtText(total)} (${splitGap(check.diff)}) แก้ให้เท่ากันก่อนบันทึก`;
+  return '';
+}
 // ตัวกรองของ /summary /bills /round: drop_place = kk|sk|none · drop_section = production|front|central|none (ไม่ส่ง = ทุกที่)
 export function dropQuery(query = {}) {
   const out = {};
@@ -233,32 +304,81 @@ export function dropQuery(query = {}) {
   }
   return out;
 }
-export const dropMatches = (row, filter = {}) => ['drop_place', 'drop_section'].every(key => !filter[key]
-  || (filter[key] === DROP_NONE ? !row[key] : row[key] === filter[key]));
+const filterOn = filter => Boolean(filter?.drop_place || filter?.drop_section);
+// แถวของบิลแบ่งหลายที่ที่ตรงตัวกรอง: ที่และส่วนต้องตรงในแถวเดียวกัน · none ไม่ตรงแถวไหนเลย (ทุกแถวมีที่และส่วน)
+const splitRowMatches = (item, filter) => (!filter.drop_place || item.place === filter.drop_place) && (!filter.drop_section || item.section === filter.drop_section);
+// กติกาเดียวของตัวกรองที่ลงของ (ใช้ทั้ง /summary /bills /round): ที่เดียว = เหมือนเดิม · แบ่งหลายที่ = มีอย่างน้อยหนึ่งแถวตรง
+// none = ไม่มีที่เดียวและไม่ได้แบ่ง
+export const dropMatches = (row, filter = {}) => {
+  const split = readSplit(row);
+  if (split) return !filterOn(filter) || split.some(item => splitRowMatches(item, filter));
+  return ['drop_place', 'drop_section'].every(key => !filter[key] || (filter[key] === DROP_NONE ? !row[key] : row[key] === filter[key]));
+};
+// ส่วนของบิลภายใต้ตัวกรอง: ไม่กรอง/ที่เดียว = ยอดบิล · แบ่งหลายที่ = ผลรวมแถวที่ตรง (ยังมีแถวที่ตรงแต่ไม่ใส่ยอด = null) · ไม่ตรง = null
+export function dropPortion(row, filter = {}) {
+  const total = hasMoney(row?.total) ? Math.round(Number(row.total) * 100) / 100 : null;
+  const split = readSplit(row);
+  if (!filterOn(filter) || !split) return total;
+  const hits = split.filter(item => splitRowMatches(item, filter));
+  if (!hits.length || hits.some(item => item.amount === null)) return null;
+  return hits.reduce((acc, item) => acc + satang(item.amount), 0) / 100;
+}
+// แถวที่ผ่านตัวกรอง พร้อมยอดเป็น "ส่วนของที่นี้" (total = ส่วน, drop_split = เฉพาะแถวที่ตรง) ให้ summarize/placeSplit นับเงินส่วนนั้นเท่านั้น
+// ไม่ตรง = null · ไม่กรอง = แถวเดิม (ยอดเต็ม)
+export function dropNarrow(row, filter = {}) {
+  if (!dropMatches(row, filter)) return null;
+  const split = readSplit(row);
+  if (!filterOn(filter) || !split) return row;
+  return { ...row, total: dropPortion(row, filter), drop_split: split.filter(item => splitRowMatches(item, filter)) };
+}
+// เงื่อนไข SQL ของตัวกรอง: ดึงชุดที่ใหญ่กว่า (บิลที่แบ่งหลายที่ทุกใบ) แล้วตัดสินใน JS ด้วย dropMatches ชุดเดียว
+// none ทั้งสองแบบตัดในฐานได้ตรงๆ (บิลแบ่งหลายที่ไม่มีวันเป็น none) · prefix = 'b.' สำหรับคำสั่งที่ใช้ชื่อตาราง b
+export function dropSql(filter = {}, prefix = '') {
+  const parts = [], params = [];
+  let none = false;
+  for (const key of ['drop_place', 'drop_section']) {
+    if (!filter[key]) continue;
+    if (filter[key] === DROP_NONE) { parts.push(`${prefix}${key} IS NULL`); none = true; } else { parts.push(`${prefix}${key} = ?`); params.push(filter[key]); }
+  }
+  if (!parts.length) return { sql: '', params };
+  if (none) return { sql: ` AND ${parts.join(' AND ')} AND ${prefix}drop_split_json IS NULL`, params };
+  return { sql: ` AND ((${parts.join(' AND ')}) OR ${prefix}drop_split_json IS NOT NULL)`, params };
+}
 // ยอดแยกที่ลงของ × ส่วน (นับแบบเดียวกับ summarize: บันทึกแล้วนับยอด ร่างนับแยก) · ทุกช่องมีเสมอ (ศูนย์ก็มี) · none = ยังไม่ระบุ
+// บิลแบ่งหลายที่: ยอดของแต่ละแถวเข้าช่องที่และช่องที่ × ส่วนของแถวนั้น — เงินบวกกันได้ (kk + sk + none = ยอดรวม)
+// จำนวนบิล: บิลแบ่งหลายที่นับ 1 ในทุกช่องที่มันแตะ (ช่องละครั้ง) จึงจำนวนบิลของแต่ละที่บวกกันอาจมากกว่าจำนวนบิลทั้งหมด · ร่างนับ draft_count แบบเดียวกัน ไม่นับเงิน
 export function placeSplit(rows = []) {
   const blank = () => ({ total: 0, bill_count: 0, draft_count: 0 });
   const out = {};
   for (const place of [...Object.keys(DROP_PLACES), DROP_NONE]) {
     out[place] = { ...blank(), sections: Object.fromEntries([...(place === DROP_NONE ? [] : Object.keys(DROP_SECTIONS)), DROP_NONE].map(key => [key, blank()])) };
   }
+  const count = (cell, row) => { if (row.status === 'draft') cell.draft_count += 1; else cell.bill_count += 1; };
+  const money = (cell, row, amount) => { if (row.status !== 'draft' && hasMoney(amount)) cell.total = Math.round((cell.total + Number(amount)) * 100) / 100; };
   for (const row of rows) {
     if (row.status === 'void') continue;
+    const split = readSplit(row);
+    if (split) {
+      const places = new Set();
+      for (const item of split) {
+        const cell = out[item.place].sections[item.section];
+        count(cell, row); money(cell, row, item.amount); money(out[item.place], row, item.amount);
+        if (!places.has(item.place)) { places.add(item.place); count(out[item.place], row); }
+      }
+      continue;
+    }
     const place = inList(DROP_PLACES, row.drop_place) ? row.drop_place : DROP_NONE;
     const section = place !== DROP_NONE && inList(DROP_SECTIONS, row.drop_section) ? row.drop_section : DROP_NONE;
-    for (const cell of [out[place], out[place].sections[section]]) {
-      if (row.status === 'draft') cell.draft_count += 1;
-      else { cell.bill_count += 1; if (row.total !== null && row.total !== undefined) cell.total = Math.round((cell.total + Number(row.total)) * 100) / 100; }
-    }
+    for (const cell of [out[place], out[place].sections[section]]) { count(cell, row); money(cell, row, row.total); }
   }
   return out;
 }
 
 export function editsFromBody(body = {}, { today } = {}) {
-  const allowed = ['doc_ref', 'doc_date', 'total', 'note', 'status', 'supplier_key', 'drop_place', 'drop_section'];
+  const allowed = ['doc_ref', 'doc_date', 'total', 'note', 'status', 'supplier_key', 'drop_place', 'drop_section', 'drop_split'];
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail('รูปแบบข้อมูลไม่ถูกต้อง');
   if (Object.keys(body).some(key => !allowed.includes(key))) fail('มีฟิลด์ที่ไม่รองรับ');
-  const edits = { ...dropFromBody(body) };
+  const edits = { ...dropEditsFromBody(body) };
   if ('supplier_key' in body) {
     if (typeof body.supplier_key !== 'string' || !SHOP_KEY_RE.test(body.supplier_key)) fail('รหัสร้านไม่ถูกต้อง');
     edits.supplier_key = body.supplier_key;

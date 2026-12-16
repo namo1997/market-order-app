@@ -1,5 +1,5 @@
-import { addDays, baht, daysBefore, deferredNote, DROP_NONE, DROP_PLACES, DROP_SECTIONS, dropText, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY, parseMoney, pickable, placeLabel, roundOf,
-  sectionLabel, shiftRound, thaiDay, validDay, validDrop } from './payables-logic.js';
+import { addDays, baht, daysBefore, deferredNote, DROP_NONE, DROP_PLACES, DROP_SECTIONS, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY, parseMoney, pickable, placeLabel, roundOf,
+  sectionLabel, shiftRound, thaiDay, validDay, validDrop, amountOf, dropLabel, isSplit, MULTI_DROP_TEXT, splitAddsUp, splitMatches, splitPortion, splitText } from './payables-logic.js';
 
 // วางบิลเจ้าหนี้แบบคอม (เจ้าของ 15 ธ.ค. 69 "สร้างหน้าเวอร์ชั่นคอมสำหรับจัดการได้หลากหลาย แยกจากแบบมือถือ")
 // ใช้ API เดิมของหน้ามือถือทั้งหมด: รายการตามช่วงวันที่บนบิล (ไม่เกิน 62 วัน ตรงกับ server), แก้/บันทึก/ลบทีละใบหรือหลายใบ
@@ -183,9 +183,9 @@ export function payTotals(rows = []) {
   for (const row of rows) {
     const state = payState(row);
     if (state === 'none') continue;
-    const value = Number(row.total);
+    const amount = amountOf(row), value = Number(amount);
     out[state] += 1;
-    if (row.total != null && row.total !== '' && Number.isFinite(value)) out[`${state}Total`] = Math.round((out[`${state}Total`] + value) * 100) / 100;
+    if (amount != null && amount !== '' && Number.isFinite(value)) out[`${state}Total`] = Math.round((out[`${state}Total`] + value) * 100) / 100;
   }
   return out;
 }
@@ -198,6 +198,9 @@ export const EMPTY_FILTERS = Object.freeze({ status: 'all', source: 'all', shop:
 export const filtersActive = ({ status = 'all', source = 'all', shop = '', q = '', warn = 'all', pay = 'all', place = 'all', section = 'all' } = {}) => Boolean(q || shop || status !== 'all' || source !== 'all'
   || warn !== 'all' || pay !== 'all' || place !== 'all' || section !== 'all');
 const placeOk = (row, place, section) => {
+  // แบ่งหลายที่ (16 ธ.ค. 69): ตรงเมื่อมีแถวที่ตรง (ที่และส่วนในแถวเดียวกัน) · "ยังไม่ระบุ" ไม่ตรง — กติกาเดียวกับ server
+  const split = splitMatches(row, place, sectionAllowed(place) ? section : 'all');
+  if (split !== null) return split;
   if (place === 'all') return true;
   if (place === DROP_NONE) return !row.drop_place;
   if (row.drop_place !== place) return false;
@@ -220,6 +223,14 @@ export function filterRows(rows = [], { status = 'all', source = 'all', shop = '
     const hay = fold([row.supplier_name, row.doc_ref, row.note, row.total == null ? '' : Number(row.total).toFixed(2), row.id].join(' '));
     return words.every(word => hay.includes(word));
   });
+}
+
+// ยอดภายใต้ตัวกรองที่ลงของ (16 ธ.ค. 69): ทุกแถวได้ drop_amount = ส่วนของที่ที่กรอง (บิลไม่แบ่ง = ยอดบิล) ให้ยอดรวม/ร้าน/ค้างจ่ายนับเฉพาะส่วน
+// ไม่กรองที่ลงของ = แถวเดิม (ไม่มี drop_amount) · จ่าย/ยังไม่จ่ายยังเป็นของทั้งบิล
+export function withPortions(rows = [], { place = 'all', section = 'all' } = {}) {
+  if (place === 'all' || place === DROP_NONE) return rows;
+  const pickSection = sectionAllowed(place) ? section : 'all';
+  return rows.map(row => ({ ...row, drop_amount: splitPortion(row, place, pickSection) }));
 }
 
 // เวลาที่ส่งบิล (created_at): server ส่ง TIMESTAMP เป็น ISO มี Z (mysql2 แปลงเป็น Date) — ถ้ามาเป็น "YYYY-MM-DD HH:MM:SS" ไม่มีเขตเวลา ถือเป็น UTC
@@ -269,7 +280,8 @@ export function deskTotals(rows = []) {
     if (row.status === 'void') continue;
     out.count += 1;
     const status = deskStatus(row);
-    const value = row.total == null || row.total === '' ? null : Number(row.total);
+    const amount = amountOf(row);
+    const value = amount == null || amount === '' ? null : Number(amount);
     if (value === null || !Number.isFinite(value)) out.noTotal += 1;
     if (status === 'saved') { out.saved += 1; out.savedTotal += value || 0; } else { out[status] += 1; out.draftTotal += value || 0; }
   }
@@ -286,7 +298,7 @@ export function shopSummary(rows = []) {
     const shop = shops.get(row.supplier_key) || { supplier_key: row.supplier_key, supplier_name: row.supplier_name, count: 0, saved: 0, savedTotal: 0, drafts: 0, draftTotal: 0, from: null, to: null,
       paid: 0, paidTotal: 0, unpaid: 0, unpaidTotal: 0 };
     shop.count += 1;
-    const value = Number(row.total) || 0;
+    const value = Number(amountOf(row)) || 0;
     if (row.status === 'saved') { shop.saved += 1; shop.savedTotal = Math.round((shop.savedTotal + value) * 100) / 100; } else { shop.drafts += 1; shop.draftTotal = Math.round((shop.draftTotal + value) * 100) / 100; }
     const state = payState(row);
     if (state !== 'none') { shop[state] += 1; shop[`${state}Total`] = Math.round((shop[`${state}Total`] + value) * 100) / 100; }
@@ -304,7 +316,8 @@ export const shopOptions = rows => [...new Map(rows.filter(row => row.status !==
 
 // บันทึกหลายใบทีละครั้ง: เฉพาะใบที่ยังไม่บันทึก มีร้าน วันที่ และยอดแล้ว และ AI อ่านเสร็จแล้ว
 export const bulkSavable = row => row.status !== 'saved' && row.status !== 'void' && deskStatus(row) !== 'reading'
-  && row.supplier_key !== PENDING_SHOP_KEY && validDay(row.doc_date) && row.total != null && row.total !== '' && Number.isFinite(Number(row.total));
+  && row.supplier_key !== PENDING_SHOP_KEY && validDay(row.doc_date) && row.total != null && row.total !== '' && Number.isFinite(Number(row.total))
+  && splitAddsUp(row); // แบ่งหลายที่ที่ยังไม่ครบ/ไม่เท่ายอดบิล บันทึกไม่ได้ (server ตอบ SPLIT_SUM) — เปิดแก้ทีละใบ
 
 // ยอดรวมของบิลที่เลือก (ทั้งบันทึกแล้วและร่าง) · missing = ใบที่ยังไม่มียอด (ไม่ได้รวม)
 export function pickedTotal(rows = []) {
@@ -372,12 +385,15 @@ export function bulkEditSummary(edit, rows = []) {
   if (edit.shop) changes.push(`เปลี่ยนร้านเป็น ${edit.shop.name}`);
   if (edit.notes.length) changes.push(`เพิ่มหมายเหตุ "${edit.notes.join(' · ')}"`);
   if (edit.drop) changes.push(`ตั้งที่ลงของเป็น ${placeLabel(edit.drop.place)} · ${sectionLabel(edit.drop.section)}`);
+  // บิลแบ่งหลายที่ที่จะถูกตั้งเป็นที่เดียว: การแบ่งเดิมหายทั้งหมด ต้องบอกก่อนยืนยัน
+  const replaced = edit.drop ? steps.filter(item => item.step.body?.drop_place && isSplit(item.row)).length : 0;
   const saved = steps.filter(item => item.step.body?.doc_date && item.row.status === 'saved').length;
   const notes = [same ? `${same} ใบเป็นแบบนั้นอยู่แล้ว` : '', reading ? `ข้าม ${reading} ใบที่ AI กำลังอ่าน` : '', full ? `ข้าม ${full} ใบที่หมายเหตุเต็ม` : '',
     paid ? `ข้าม ${paid} ใบที่จ่ายแล้ว (เปลี่ยนวันที่/ร้านไม่ได้ ยกเลิกจ่ายก่อน)` : '',
+    replaced ? `แทนการแบ่งหลายที่เดิมใน ${replaced} ใบ (ยอดที่แบ่งไว้จะหาย กลายเป็นที่เดียว)` : '',
     saved ? `บิลที่บันทึกแล้ว ${saved} ใบจะย้ายไปนับยอดตามวันที่ใหม่` : ''].filter(Boolean);
   const idle = send ? '' : reading === steps.length ? 'บิลที่เลือกทุกใบ AI กำลังอ่าน รออ่านเสร็จก่อน' : 'บิลที่เลือกไม่มีใบไหนต้องแก้ (เป็นแบบนั้นอยู่แล้ว หรือแก้ไม่ได้ตอนนี้)';
-  return { send, reading, same, full, paid, idle, text: `จะ${changes.join(' · ')} ใน ${send} ใบ${notes.length ? ` (${notes.join(' · ')})` : ''}` };
+  return { send, reading, same, full, paid, replaced, idle, text: `จะ${changes.join(' · ')} ใน ${send} ใบ${notes.length ? ` (${notes.join(' · ')})` : ''}` };
 }
 // สรุปหลังแก้หลายใบ (ใบที่ไม่สำเร็จแจ้งแยกพร้อมเหตุผล)
 export function bulkEditReport({ ok = 0, reading = 0, same = 0, full = 0, paid = 0, gone = 0, failed = 0, left = 0 } = {}) {
@@ -443,12 +459,16 @@ const cell = value => {
 };
 // คอลัมน์ใหม่ (คำเตือน ส่งโดย ส่งเมื่อ · การจ่าย วันที่จ่าย วิธีจ่าย) ต่อท้าย เพื่อไม่ให้ลำดับคอลัมน์เดิมเลื่อน · ร่าง = การจ่ายว่าง
 const PAY_CSV = { paid: 'จ่ายแล้ว', unpaid: 'ยังไม่จ่าย', none: '' };
-export function toCsv(rows = []) {
-  const head = ['วันที่บนบิล', 'ร้าน', 'เลขที่บิล', 'ยอดรวม', 'สถานะ', 'ช่องทาง', 'หมายเหตุ', 'รหัสบิล', 'คำเตือน', 'ส่งโดย', 'ส่งเมื่อ', 'การจ่าย', 'วันที่จ่าย', 'วิธีจ่าย', 'ที่ลงของ', 'ส่วน'];
+// แบ่งหลายที่ (16 ธ.ค. 69): ยังแถวละบิล · ที่ลงของ = "หลายที่" · คอลัมน์ "แบ่งหลายที่" = ทุกแถวพร้อมยอด · กรองที่ลงของอยู่ = คอลัมน์ "ส่วนของที่ที่กรอง" ท้ายสุด
+export function toCsv(rows = [], { portion = false } = {}) {
+  const head = ['วันที่บนบิล', 'ร้าน', 'เลขที่บิล', 'ยอดรวม', 'สถานะ', 'ช่องทาง', 'หมายเหตุ', 'รหัสบิล', 'คำเตือน', 'ส่งโดย', 'ส่งเมื่อ', 'การจ่าย', 'วันที่จ่าย', 'วิธีจ่าย', 'ที่ลงของ', 'ส่วน',
+    'แบ่งหลายที่', ...(portion ? ['ส่วนของที่ที่กรอง'] : [])];
   const body = rows.map(row => [row.doc_date || '', row.supplier_name, row.doc_ref || '', row.total == null ? '' : Number(row.total).toFixed(2),
     STATUS_TEXT[deskStatus(row)], sourceOf(row) === 'line' ? 'LINE' : 'แอป', row.note || '', row.id, warningText(row), row.created_by_name || '', sentCsv(row.created_at),
     PAY_CSV[payState(row)], payState(row) === 'paid' ? row.paid_at : '', payState(row) === 'paid' ? methodLabel(row.paid_method) : '',
-    placeLabel(row.drop_place), placeLabel(row.drop_place) ? sectionLabel(row.drop_section) : '']);
+    isSplit(row) ? MULTI_DROP_TEXT : placeLabel(row.drop_place), !isSplit(row) && placeLabel(row.drop_place) ? sectionLabel(row.drop_section) : '',
+    isSplit(row) ? splitText(row.drop_split) : '',
+    ...(portion ? [amountOf(row) == null || amountOf(row) === '' ? '' : Number(amountOf(row)).toFixed(2)] : [])]);
   return `\uFEFF${[head, ...body].map(line => line.map(cell).join(',')).join('\r\n')}\r\n`;
 }
 // ดูทั้งปีของร้านเดียว: ต่อชื่อร้านท้ายชื่อไฟล์ (ตัดอักษรที่ใช้ในชื่อไฟล์ไม่ได้)
@@ -548,7 +568,8 @@ export function restoreReport({ saved = 0, draft = 0, failed = 0, left = 0 } = {
 }
 
 // ---- ประวัติบิล: เหตุการณ์ละ 1 บรรทัดสั้นๆ (เวลาไทย · ใคร · ทำอะไร) · ชนิด/ช่องที่ไม่รู้จักยังขึ้นข้อความพออ่านได้
-const FIELD_LABELS = { total: 'ยอดรวม', doc_ref: 'เลขที่บิล', doc_date: 'วันที่บนบิล', note: 'หมายเหตุ', shop: 'ร้าน', status: 'สถานะ', drop_place: 'ที่ลงของ', drop_section: 'ส่วน' };
+const FIELD_LABELS = { total: 'ยอดรวม', doc_ref: 'เลขที่บิล', doc_date: 'วันที่บนบิล', note: 'หมายเหตุ', shop: 'ร้าน', status: 'สถานะ', drop_place: 'ที่ลงของ', drop_section: 'ส่วน',
+  drop_split: 'แบ่งที่ลงของ' };
 const PAY_FIELD_LABELS = { paid_at: 'วันที่จ่าย', method: 'วิธีจ่าย', note: 'หมายเหตุการจ่าย' };
 const short = (value, max = 40) => { const text = String(value).replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 function shown(field, value) {
@@ -558,6 +579,7 @@ function shown(field, value) {
   if (field === 'method') return methodLabel(value);
   if (field === 'drop_place') return placeLabel(value) || short(value);
   if (field === 'drop_section') return sectionLabel(value) || short(value);
+  if (field === 'drop_split') return Array.isArray(value) ? splitText(value) || '—' : '—';
   if (field === 'status') return value === 'saved' ? 'บันทึกแล้ว' : value === 'draft' ? 'ร่าง' : value === 'void' ? 'ลบแล้ว' : short(value);
   if (typeof value === 'object') return '…';
   return short(value);
@@ -566,10 +588,20 @@ function updateText(changes) {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return 'แก้บิล';
   const parts = [];
   // ที่ลงของ (16 ธ.ค. 69): เปลี่ยนทั้งที่และส่วน = บรรทัดเดียว "แก้ที่ลงของ คันคลอง · ผลิต → สันกำแพง · หน้าร้าน" · ไม่ระบุ = "ยังไม่ระบุ"
+  // แบ่งหลายที่ (16 ธ.ค. 69): "แบ่งที่ลงของ: คันคลอง–ผลิต 3,000.00 / สันกำแพง–หน้าร้าน 1,500.00" · เลิกแบ่ง/ตั้งที่เดียวแทน = บรรทัดเดียวกัน
   const both = Array.isArray(changes.drop_place) && Array.isArray(changes.drop_section);
-  const pairText = index => (changes.drop_place[index] ? `${shown('drop_place', changes.drop_place[index])} · ${shown('drop_section', changes.drop_section[index])}` : 'ยังไม่ระบุ');
+  const split = Array.isArray(changes.drop_split) ? changes.drop_split : null;
+  const splitSide = index => (Array.isArray(split?.[index]) ? `แบ่งหลายที่ ${shown('drop_split', split[index])}` : '');
+  const pairText = index => splitSide(index) || (both && changes.drop_place[index] ? `${shown('drop_place', changes.drop_place[index])} · ${shown('drop_section', changes.drop_section[index])}` : 'ยังไม่ระบุ');
   for (const [field, pair] of Object.entries(changes)) {
-    if (both && field === 'drop_section') continue;
+    if ((both || split) && field === 'drop_section') continue;
+    if (split && field === 'drop_place') continue;
+    if (split && field === 'drop_split') {
+      parts.push(!Array.isArray(split[0]) && Array.isArray(split[1]) && !both ? `แบ่งที่ลงของ: ${shown('drop_split', split[1])}`
+        : Array.isArray(split[0]) && Array.isArray(split[1]) ? `แก้แบ่งที่ลงของ: ${shown('drop_split', split[0])} → ${shown('drop_split', split[1])}`
+          : `แก้ที่ลงของ ${pairText(0)} → ${pairText(1)}`);
+      continue;
+    }
     if (both && field === 'drop_place') { parts.push(`แก้ที่ลงของ ${pairText(0)} → ${pairText(1)}`); continue; }
     if (field === 'agent_reason') continue; // เหตุผลของ Claude ขึ้นบรรทัดแยก (historyLine.reason)
     if (field === 'supplier_key' || field === 'total_source') continue; // เก็บไว้ย้อนค่า (คู่กับร้าน/ยอดที่ขึ้นอยู่แล้ว) ไม่ต้องขึ้นให้อ่าน
@@ -605,7 +637,7 @@ function aiText(changes = {}) {
   return `AI อ่านเสร็จ${changes.auto_saved ? ' บันทึกอัตโนมัติ' : ''}${parts.length ? ` · ${parts.join(' · ')}` : ' · อ่านยอดไม่ได้'}`;
 }
 const ACTION_TEXT = {
-  create: c => (c?.source === 'line' ? 'ส่งบิลทาง LINE' : `สร้างบิล${c?.shop ? ` · ${short(c.shop)}` : ''}${c?.doc_date ? ` · ${shown('doc_date', c.doc_date)}` : ''}${c?.drop_place ? ` · ${shown('drop_place', c.drop_place)} · ${shown('drop_section', c.drop_section)}` : ''}`),
+  create: c => (c?.source === 'line' ? 'ส่งบิลทาง LINE' : `สร้างบิล${c?.shop ? ` · ${short(c.shop)}` : ''}${c?.doc_date ? ` · ${shown('doc_date', c.doc_date)}` : ''}${c?.drop_place ? ` · ${shown('drop_place', c.drop_place)} · ${shown('drop_section', c.drop_section)}` : ''}${Array.isArray(c?.drop_split) ? ` · แบ่งที่ลงของ: ${shown('drop_split', c.drop_split)}` : ''}`),
   page: c => `แนบรูปหน้า ${Number(c?.page_no) || '?'}`,
   read_request: c => `ขอให้ AI อ่าน${c?.auto_save ? ' (ครบแล้วบันทึกเอง)' : ''}`,
   ai_result: c => aiText(c || {}),
@@ -633,5 +665,5 @@ export function historyLine(event, today) {
 // เหตุผลที่ Claude แก้บิลจริง: อยู่ใน payables-agent-logic.js (ไฟล์เล็ก ใช้ร่วมกับ api/payables.js ไม่ดึงตรรกะหน้าคอมเข้าหน้ามือถือ)
 export { baht };
 
-// ป้ายที่ลงของในตาราง/แผง: "คันคลอง · ผลิต" · ไม่ระบุ = ''
-export const deskDrop = row => dropText(row);
+// ป้ายที่ลงของในตาราง/แผง: "คันคลอง · ผลิต" · แบ่ง = "หลายที่ (2)" · ไม่ระบุ = ''
+export const deskDrop = row => dropLabel(row);

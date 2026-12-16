@@ -212,3 +212,5 @@
     --sg-line: #d6d9e0 !important; --sg-control-border: #737d92 !important; --sg-action: #1e3168 !important; --sg-on-action: #ffffff !important; --sg-ok: #17633e !important; --sg-ok-bg: #e8f4ec !important;
     --sg-review: #805300 !important; --sg-review-bg: #fff2d5 !important; --sg-error: #a12435 !important; --sg-error-bg: #ffedf0 !important; color-scheme: light !important; }
 }
+/* แบ่งหลายที่ (16 ธ.ค. 2569): ส่วนของที่ที่กรองใต้ยอด และหมายเหตุใต้ยอดรวม */
+.solao .pbd-portion { display: block; color: var(--sg-muted); font-size: 12px; font-weight: 400; }

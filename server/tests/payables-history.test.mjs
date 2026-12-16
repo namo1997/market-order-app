@@ -398,6 +398,8 @@ test('payables schema: the delete columns are added once to an existing table, a
     // ที่ลงของ (16 ธ.ค. 2569) ต่อท้ายรายการเดียวกัน
     'ALTER TABLE receiving_payable_bills ADD COLUMN drop_place VARCHAR(10) NULL',
     'ALTER TABLE receiving_payable_bills ADD COLUMN drop_section VARCHAR(12) NULL',
+    // แบ่งหลายที่ (16 ธ.ค. 2569 Stage I) ต่อท้ายรายการเดียวกัน
+    'ALTER TABLE receiving_payable_bills ADD COLUMN drop_split_json LONGTEXT NULL',
   ], 'only additive, nullable columns');
   const events = seen.find(s => s.startsWith('CREATE TABLE IF NOT EXISTS receiving_payable_bill_events'));
   assert.match(events, /KEY idx_payable_event_bill \(bill_id, id\)/);

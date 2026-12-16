@@ -250,3 +250,47 @@
 .solao .rc-morning > .pb-bill-head { flex-wrap: wrap; row-gap: var(--sg-space-2); }
 .solao .rc-morning > .pb-bill-head h1 { flex: 1 0 auto; white-space: nowrap; }
 .solao .pb-round-link + .pb-settings-link { margin-left: 0; }
+
+/* แบ่งหลายที่ (16 ธ.ค. 2569): ตัวแก้ที่ใช้ร่วมกันทั้งฟอร์มมือถือและแผงขวาหน้าคอม · สีจากตัวแปรธีม ใช้ได้ทั้งสว่างและมืด · มือถือ 375px แถวพับลงบรรทัดใหม่ */
+.solao .pb-split { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); color: var(--sg-text); }
+.solao .pb-split-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sg-space-2); flex-wrap: wrap; }
+.solao .pb-split-rows { display: grid; gap: var(--sg-space-2); margin: 0; padding: 0; list-style: none; }
+/* ที่ (เต็มแถว) แล้วยอด + เติมยอดที่เหลือ + ลบ: แผงขวาหน้าคอมแคบ ตัวเลือกที่ต้องอ่านออกเสมอ */
+.solao .pb-split-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sg-space-2); padding-bottom: var(--sg-space-2); border-bottom: 1px solid var(--sg-line); }
+.solao .pb-split-row:last-child { padding-bottom: 0; border-bottom: 0; }
+.solao .pb-split-row select { grid-column: 1 / -1; }
+.solao .pb-split-row select, .solao .pb-split-lines select { min-height: var(--sg-touch); min-width: 0; padding: 0 var(--sg-space-2); border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-sm);
+  background: var(--sg-surface); color: var(--sg-text); font: inherit; font-size: 16px; }
+.solao .pb-split-amount { min-height: var(--sg-touch); min-width: 0; padding: 0 var(--sg-space-2); border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-sm);
+  background: var(--sg-surface); color: var(--sg-text); font: inherit; font-size: 16px; text-align: right; font-variant-numeric: tabular-nums; }
+.solao .pb-split-fill { min-width: 0; min-height: var(--sg-touch); white-space: nowrap; }
+.solao .pb-split-remove { display: grid; place-items: center; width: var(--sg-touch); min-height: var(--sg-touch); padding: 0; border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-sm);
+  background: var(--sg-surface); color: var(--sg-error); font: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.solao .pb-split-row select:focus-visible, .solao .pb-split-amount:focus-visible, .solao .pb-split-remove:focus-visible, .solao .pb-split-lines select:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
+.solao .pb-split-add, .solao .pb-split-start, .solao .pb-multi-toggle { justify-self: start; }
+/* สลับที่เดียว/หลายที่ในหน้าถามที่ลงของ: ปุ่มรองเสมอ (เส้นขอบ ไม่ทึบ กว้างตามข้อความ) ไม่ให้ดูเหมือนช่องที่ติ๊กหรือปุ่มถ่ายรูป */
+.solao .pb-chip.pb-multi-toggle { align-self: flex-start; width: auto; max-width: 100%; background: transparent; color: var(--sg-text); border-color: var(--sg-control-border); font-weight: 600; }
+.solao .pb-split-status { margin: 0; padding: var(--sg-space-2) var(--sg-space-3); border-radius: var(--sg-radius-sm); background: var(--sg-review-bg); color: var(--sg-text); font-weight: 600;
+  font-variant-numeric: tabular-nums; }
+.solao .pb-split-status[data-state='ok'] { background: var(--sg-ok-bg); }
+.solao .pb-split-status[data-state='over'], .solao .pb-split-status[data-state='bad'] { background: var(--sg-error-bg); }
+.solao .pb-split-lines summary { min-height: var(--sg-touch); display: flex; align-items: center; cursor: pointer; color: var(--sg-text); }
+.solao .pb-split-lines ul { display: grid; gap: var(--sg-space-2); margin: 0; padding: 0; list-style: none; }
+.solao .pb-split-lines li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(120px, 11rem); align-items: center; gap: var(--sg-space-2); }
+.solao .pb-split-lines li strong { font-variant-numeric: tabular-nums; }
+.solao .pb-split-hint { margin: 0; color: var(--sg-muted); font-size: var(--sg-type-caption); }
+.solao .pb-multi { display: grid; gap: var(--sg-space-2); }
+.solao .pb-multi-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--sg-space-2); }
+.solao .pb-multi-grid .pb-drop-button { min-height: var(--sg-touch); font-size: var(--sg-type-body); }
+.solao .pb-portion { display: block; color: var(--sg-muted); font-size: var(--sg-type-caption); font-weight: 400; }
+.solao .pb-save-reason { flex: 1 1 100%; color: var(--sg-text); font-size: var(--sg-type-caption); }
+@media (max-width: 480px) {
+  .solao .pb-split-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .solao .pb-split-row select { grid-column: 1 / -1; }
+  .solao .pb-split-row .pb-split-amount { grid-column: 1 / 2; }
+  .solao .pb-split-row .pb-split-fill { grid-column: 1 / 2; justify-self: start; }
+  .solao .pb-split-row .pb-split-remove { grid-column: 2 / 3; grid-row: 2 / 3; }
+  .solao .pb-split-lines li { grid-template-columns: minmax(0, 1fr) auto; }
+  .solao .pb-split-lines li select { grid-column: 1 / -1; }
+  .solao .pb-multi-grid { grid-template-columns: 1fr 1fr; }
+}

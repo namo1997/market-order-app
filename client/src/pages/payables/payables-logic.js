@@ -130,6 +130,177 @@ export function rememberDrop(memory, shopKey, drop) {
   for (const key of keys.slice(0, Math.max(0, keys.length - DROP_MEMORY_SHOPS))) delete shops[key];
   return { last: { place: drop.place, section: drop.section }, shops };
 }
+
+// ---- แบ่งหลายที่ (เจ้าของ 16 ธ.ค. 2569 "ใน 1 บิลสินค้าเก็บหลายที่" → "แบบที่ 1 แบ่งยอดในบิลเดียว")
+// แถว { place, section, amount } 2–6 แถว (ตรงกับ server splitFromValue) · ยอดทุกแถวต้องรวมเท่ายอดบิลก่อนบันทึก (เทียบเป็นสตางค์)
+// ในฟอร์ม amount เป็นข้อความที่พิมพ์ ("3,000.00") · ส่ง server เป็นตัวเลขหรือ null
+export const SPLIT_MIN = 2;
+export const SPLIT_MAX = 6;
+export const MULTI_DROP_TEXT = 'หลายที่';
+export const DROP_PAIRS = Object.freeze(DROP_PLACES.flatMap(place => DROP_SECTIONS.map(section => ({ place: place.value, section: section.value, label: `${place.label}–${section.label}` }))));
+export const pairKey = row => `${row?.place}:${row?.section}`;
+export const pairLabel = row => DROP_PAIRS.find(pair => pair.place === row?.place && pair.section === row?.section)?.label || '';
+const satang = value => Math.round(Number(value) * 100);
+const fromSatang = value => value / 100;
+const amountText = value => (value === null || value === undefined || value === '' ? '' : Number(value).toFixed(2));
+// แถวจากบิล (server) → null = ไม่แบ่ง
+export const splitOfRow = row => (Array.isArray(row?.drop_split) && row.drop_split.length ? row.drop_split.filter(item => pairLabel(item)) : null);
+export const isSplit = row => Boolean(splitOfRow(row));
+// ป้ายบนการ์ด/รายการ: "หลายที่ (2)"
+export const splitTag = row => (isSplit(row) ? `${MULTI_DROP_TEXT} (${splitOfRow(row).length})` : '');
+// "คันคลอง–ผลิต 3,000.00 / สันกำแพง–หน้าร้าน 1,500.00" (ยังไม่ใส่ยอด = "ยังไม่ใส่ยอด")
+export const splitText = split => (Array.isArray(split) ? split.map(item => `${pairLabel(item)} ${item.amount === null || item.amount === undefined || item.amount === '' ? 'ยังไม่ใส่ยอด' : baht(item.amount)}`).join(' / ') : '');
+// ที่ลงของของบิลแบบสั้น: ที่เดียว "คันคลอง · ผลิต" · แบ่ง "หลายที่ (2)" · ไม่ระบุ ''
+export const dropLabel = row => splitTag(row) || dropText(row);
+// ที่ลงของแบบเต็ม (รายละเอียด/ใบพิมพ์): แบ่ง = ทุกแถวพร้อมยอด
+export const dropDetail = row => (isSplit(row) ? `${splitTag(row)}: ${splitText(splitOfRow(row))}` : dropText(row));
+// ส่วนของบิลภายใต้ตัวกรองที่ลงของ: server ส่ง drop_amount มากับรายการที่กรองแล้ว · ไม่มี = ยอดบิล
+export const amountOf = row => (row && 'drop_amount' in row ? row.drop_amount : row?.total);
+// "ส่วนของที่นี้ 3,000.00 จากบิล 4,500.00" เฉพาะบิลแบ่งหลายที่ที่มีส่วน (ที่เดียว = '')
+// บิลยังไม่มียอด/ส่วนยังไม่ใส่ยอด = "ส่วนของที่นี้ ยังไม่ใส่ยอด" (ไม่ขึ้น "จากบิล" ที่ว่าง)
+export const portionText = row => {
+  if (!(isSplit(row) && row && 'drop_amount' in row)) return '';
+  const part = row.drop_amount == null ? 'ยังไม่ใส่ยอด' : baht(row.drop_amount);
+  return row.total == null || row.total === '' ? `ส่วนของที่นี้ ${part}` : `ส่วนของที่นี้ ${part} จากบิล ${baht(row.total)}`;
+};
+export const hasPortions = rows => (rows || []).some(row => isSplit(row) && 'drop_amount' in row);
+export const PORTION_NOTE = 'ยอดเป็นส่วนของที่นี้ (บิลแบ่งหลายที่นับเฉพาะส่วนของที่นี้)';
+export const SPLIT_COUNT_NOTE = 'บิลแบ่งหลายที่นับจำนวนบิลในทุกที่ที่แบ่ง (จำนวนบิลแต่ละที่จึงรวมกันได้มากกว่าจำนวนบิลทั้งหมด) ยอดเงินรวมกันได้ตรง';
+// ตรงตัวกรองไหม (ที่และส่วนต้องตรงในแถวเดียวกัน) และส่วนของที่ที่กรอง — กติกาเดียวกับ server (dropMatches/dropPortion)
+// place/section: 'all' | DROP_NONE | ค่า · ใช้กับตัวกรองในเครื่องของหน้าคอม
+const pickOn = value => value && value !== 'all';
+export function splitMatches(row, place = 'all', section = 'all') {
+  const split = splitOfRow(row);
+  if (!split) return null; // ไม่ใช่บิลแบ่ง: ให้ผู้เรียกใช้กติกาที่เดียวเดิม
+  if (!pickOn(place) && !pickOn(section)) return true;
+  if (place === DROP_NONE || section === DROP_NONE) return false;
+  return split.some(item => (!pickOn(place) || item.place === place) && (!pickOn(section) || item.section === section));
+}
+export function splitPortion(row, place = 'all', section = 'all') {
+  const split = splitOfRow(row);
+  const total = row?.total === null || row?.total === undefined || row?.total === '' ? null : Number(row.total);
+  if (!split || (!pickOn(place) && !pickOn(section))) return total;
+  const hits = split.filter(item => (!pickOn(place) || item.place === place) && (!pickOn(section) || item.section === section));
+  if (!hits.length || hits.some(item => item.amount === null || item.amount === undefined || item.amount === '')) return null;
+  return fromSatang(hits.reduce((sum, item) => sum + satang(item.amount), 0));
+}
+// บิล (จาก server) ที่แบ่งหลายที่แล้วยอดครบและรวมเท่ายอดบิล (บันทึกได้) · ไม่แบ่ง = true
+export function splitAddsUp(row) {
+  const split = splitOfRow(row);
+  if (!split) return true;
+  if (row?.total === null || row?.total === undefined || row?.total === '' || split.some(item => item.amount === null || item.amount === undefined || item.amount === '')) return false;
+  return split.reduce((sum, item) => sum + satang(item.amount), 0) === satang(row.total);
+}
+// ---- ตัวแก้แบ่งหลายที่ (ฟอร์มมือถือและแผงขวาหน้าคอมใช้ชุดเดียวกัน) · form.drop_split = [{ place, section, amount: 'ข้อความ' }] | null
+export const splitFormRows = split => (Array.isArray(split) ? split.map(item => ({ place: item.place, section: item.section, amount: amountText(item.amount) })) : null);
+const freePair = rows => DROP_PAIRS.find(pair => !rows.some(row => pairKey(row) === pairKey(pair)));
+// เริ่มแบ่ง: ที่เดียวเดิม (ถ้ามี) เป็นแถวแรก + คู่ถัดไปที่ยังไม่ใช้ · ยอดยังว่าง
+export function startSplit(form) {
+  const first = form?.drop_place && form?.drop_section ? { place: form.drop_place, section: form.drop_section } : DROP_PAIRS[0];
+  const rows = [{ place: first.place, section: first.section, amount: '' }];
+  const next = freePair(rows);
+  rows.push({ place: next.place, section: next.section, amount: '' });
+  return { ...form, drop_place: '', drop_section: '', drop_split: rows };
+}
+// กลับเป็นที่เดียว: ใช้คู่ของแถวแรก
+export function toSingle(form, index = 0) {
+  const row = form?.drop_split?.[index] || form?.drop_split?.[0];
+  return { ...form, drop_split: null, drop_place: row?.place || '', drop_section: row?.section || '' };
+}
+export function addSplitRow(form) {
+  const rows = form?.drop_split || [];
+  const next = freePair(rows);
+  if (!next || rows.length >= SPLIT_MAX) return form;
+  return { ...form, drop_split: [...rows, { place: next.place, section: next.section, amount: '' }] };
+}
+// ลบแถว: เหลือแถวเดียว = กลับเป็นที่เดียว (คู่ของแถวที่เหลือ)
+export function removeSplitRow(form, index) {
+  const rows = (form?.drop_split || []).filter((_, at) => at !== index);
+  return rows.length < SPLIT_MIN ? { ...form, drop_split: null, drop_place: rows[0]?.place || '', drop_section: rows[0]?.section || '' } : { ...form, drop_split: rows };
+}
+export function setSplitRow(form, index, patch) {
+  const rows = (form?.drop_split || []).map((row, at) => (at === index ? { ...row, ...patch } : row));
+  return { ...form, drop_split: rows };
+}
+// คู่ที่แถวนี้เลือกได้ (ไม่ซ้ำกับแถวอื่น)
+export const pairsFor = (rows, index) => DROP_PAIRS.filter(pair => !(rows || []).some((row, at) => at !== index && pairKey(row) === pairKey(pair)));
+// "เติมยอดที่เหลือ": แถวนี้ = ยอดบิล − แถวอื่น (เทียบเป็นสตางค์) · ยอดบิล/แถวอื่นยังไม่ถูก หรือเหลือไม่ถึง 0.01 = ไม่เปลี่ยน
+export function fillRemainder(form, index) {
+  const total = parseMoney(form?.total);
+  const rows = form?.drop_split || [];
+  if (!Number.isFinite(total) || total === null || !rows[index]) return form;
+  let others = 0;
+  for (const [at, row] of rows.entries()) {
+    if (at === index) continue;
+    const value = parseMoney(row.amount);
+    if (value === null) continue;
+    if (!Number.isFinite(value)) return form;
+    others += satang(value);
+  }
+  const left = satang(total) - others;
+  return left > 0 ? setSplitRow(form, index, { amount: amountText(fromSatang(left)) }) : form;
+}
+// บรรทัดสด: "รวม 4,400.00 / ยอดบิล 4,500.00 · ขาด 100.00" | "· เกิน …" | "· ครบ"
+// state: ok | short | over | missing (ยังว่างบางแถว) | bad (พิมพ์ผิดรูป) | nototal
+export function splitStatus(form) {
+  const rows = form?.drop_split || [];
+  const total = parseMoney(form?.total);
+  let sum = 0, empty = 0, bad = 0;
+  for (const row of rows) {
+    const value = parseMoney(row.amount);
+    if (value === null) empty += 1; else if (!Number.isFinite(value) || value <= 0) bad += 1; else sum += satang(value);
+  }
+  const head = `รวม ${baht(fromSatang(sum))} / ยอดบิล ${Number.isFinite(total) && total !== null ? baht(total) : '—'}`;
+  if (bad) return { state: 'bad', sum: fromSatang(sum), line: `${head} · ยอดบางแถวไม่ถูกต้อง` };
+  if (!Number.isFinite(total) || total === null) return { state: 'nototal', sum: fromSatang(sum), line: `${head} · ใส่ยอดรวมของบิลก่อน` };
+  const diff = satang(total) - sum;
+  const gap = diff > 0 ? `ขาด ${baht(fromSatang(diff))}` : diff < 0 ? `เกิน ${baht(fromSatang(-diff))}` : 'ครบ';
+  if (empty) return { state: 'missing', sum: fromSatang(sum), diff: fromSatang(diff), line: `${head} · ${gap} · ยังไม่ใส่ยอด ${empty} ที่` };
+  return { state: diff === 0 ? 'ok' : diff > 0 ? 'short' : 'over', sum: fromSatang(sum), diff: fromSatang(diff), line: `${head} · ${gap}` };
+}
+// บันทึกได้ไหม (เฉพาะเรื่องแบ่งหลายที่): '' = ได้ · ข้อความ = เหตุผลที่บันทึกไม่ได้ (ขึ้นใต้ปุ่ม)
+export function splitSaveReason(form) {
+  if (!form?.drop_split) return '';
+  const status = splitStatus(form);
+  if (status.state === 'ok') return '';
+  if (status.state === 'missing') return 'แบ่งหลายที่: ใส่ยอดให้ครบทุกที่ก่อนบันทึก';
+  if (status.state === 'bad') return 'แบ่งหลายที่: ยอดบางแถวไม่ถูกต้อง';
+  if (status.state === 'nototal') return 'ใส่ยอดรวมของบิลก่อน';
+  return `แบ่งหลายที่รวม ${baht(status.sum)} ไม่เท่ายอดบิล ${baht(parseMoney(form.total))} (${status.state === 'short' ? 'ขาด' : 'เกิน'} ${baht(Math.abs(status.diff))})`;
+}
+// body ของแบ่งหลายที่: ยอดว่าง/ผิดรูป = null (ร่างเก็บได้ บันทึกถูกกันที่ splitSaveReason ก่อน)
+export const splitBody = rows => rows.map(row => {
+  const value = parseMoney(row.amount);
+  return { place: row.place, section: row.section, amount: Number.isFinite(value) && value > 0 ? value : null };
+});
+// ---- ตัวช่วยจากรายการในบิล (AI อ่านรายการที่มียอดได้): เลือกแต่ละรายการว่าเป็นของแถวไหน → ยอดแถว = ผลรวมรายการที่เลือก
+// เป็นแค่เครื่องคิดเลข server เก็บแค่แถว · ส่วนต่างจากรายการ (VAT/ส่วนลด) ให้ "เติมยอดที่เหลือ" ใส่ในแถวที่ต้องการ
+export const helperLines = lines => (Array.isArray(lines) ? lines : []).filter(line => line && line.amount !== null && line.amount !== undefined && Number.isFinite(Number(line.amount)));
+// assign = { [line_no]: pairKey } · แถวที่มีรายการเลือกอยู่ได้ยอดใหม่ · touched = แถวที่เพิ่งเปลี่ยน ถ้าไม่เหลือรายการ = ยอดว่าง · แถวอื่นไม่แตะ
+export function applyLines(form, lines, assign, touched = []) {
+  const sums = new Map();
+  for (const line of helperLines(lines)) {
+    const key = assign?.[line.line_no];
+    if (!key) continue;
+    sums.set(key, (sums.get(key) || 0) + satang(line.amount));
+  }
+  return { ...form, drop_split: (form?.drop_split || []).map(row => (sums.has(pairKey(row)) ? { ...row, amount: amountText(fromSatang(sums.get(pairKey(row)))) }
+    : touched.includes(pairKey(row)) ? { ...row, amount: '' } : row)) };
+}
+// ยอดบิล − ผลรวมรายการทั้งหมด (VAT/ส่วนลด/ค่าส่ง) · ไม่มียอดบิล = null
+export function linesRemainder(lines, total) {
+  const value = parseMoney(total);
+  if (!Number.isFinite(value) || value === null) return null;
+  return fromSatang(satang(value) - helperLines(lines).reduce((sum, line) => sum + satang(line.amount), 0));
+}
+// ตัวเลือก "หลายที่" ในหน้าต่างก่อนถ่าย: ติ๊ก 2+ คู่ → สร้างบิลแบบแบ่ง (ยอดยังว่าง ใส่ทีหลังในฟอร์ม) · ไม่จำเป็นค่าเริ่มต้นของเครื่อง
+export const togglePair = (picked, pair) => ((picked || []).includes(pairKey(pair)) ? picked.filter(key => key !== pairKey(pair)) : [...(picked || []), pairKey(pair)]);
+export const pickedPairs = picked => DROP_PAIRS.filter(pair => (picked || []).includes(pairKey(pair)));
+export const multiReady = picked => pickedPairs(picked).length >= SPLIT_MIN && pickedPairs(picked).length <= SPLIT_MAX;
+// สิ่งที่เลือกในหน้าต่าง → body ตอนสร้างบิล: { split: [...] } = แบ่ง (ยอด null) · { place, section } = ที่เดียว · อย่างอื่น = ไม่ระบุ
+export const choiceBody = choice => (Array.isArray(choice?.split) && choice.split.length >= SPLIT_MIN
+  ? { drop_split: choice.split.map(pair => ({ place: pair.place, section: pair.section, amount: null })) } : dropBody(choice));
+
 // แถบแยกยอดรอบตามที่ลงของ (by_place จาก server): "คันคลอง 1,000.00 · สันกำแพง 500.00 · ยังไม่ระบุ 20.00" (ที่ที่ไม่มีบิลไม่ขึ้น)
 export function placeSplitLine(byPlace) {
   if (!byPlace) return '';
@@ -158,7 +329,8 @@ export function groupByShop(items = []) {
   for (const bill of items) {
     if (bill.status === 'void') continue;
     const shop = shops.get(bill.supplier_key) || { supplier_key: bill.supplier_key, supplier_name: bill.supplier_name, total: 0, saved: [], drafts: [] };
-    if (bill.status === 'saved') { shop.saved.push(bill); shop.total = Math.round((shop.total + (Number(bill.total) || 0)) * 100) / 100; } else shop.drafts.push(bill);
+    // ภายใต้ตัวกรองที่ลงของ: ยอดของบิลแบ่งหลายที่ = ส่วนของที่นี้ (drop_amount จาก server)
+    if (bill.status === 'saved') { shop.saved.push(bill); shop.total = Math.round((shop.total + (Number(amountOf(bill)) || 0)) * 100) / 100; } else shop.drafts.push(bill);
     shops.set(bill.supplier_key, shop);
   }
   const byDate = (a, b) => (a.doc_date || '').localeCompare(b.doc_date || '') || a.id - b.id;
@@ -221,7 +393,9 @@ export const PENDING_SHOP_KEY = 'none';
 const SHOP_KEY = /^(sm|pg):[1-9]\d{0,9}$/;
 export const isShopKey = value => SHOP_KEY.test(value || '');
 export const formOf = bill => ({ doc_ref: bill?.doc_ref || '', doc_date: bill?.doc_date || '', total: bill?.total === null || bill?.total === undefined ? '' : Number(bill.total).toFixed(2),
-  supplier_key: bill?.supplier_key || '', supplier_name: bill?.supplier_name || '', note: bill?.note || '', drop_place: bill?.drop_place || '', drop_section: bill?.drop_section || '' });
+  supplier_key: bill?.supplier_key || '', supplier_name: bill?.supplier_name || '', note: bill?.note || '', drop_place: bill?.drop_place || '', drop_section: bill?.drop_section || '',
+  // แบ่งหลายที่ (16 ธ.ค. 69): แถวที่แก้ได้ · had_split = บิลนี้แบ่งอยู่ตอนเปิด (ยกเลิกการแบ่งโดยไม่เลือกที่ = ส่ง drop_split: null)
+  drop_split: splitFormRows(splitOfRow(bill)), had_split: isSplit(bill) });
 // ปุ่มลัดหมายเหตุ (เจ้าของ 15 ธ.ค. 69 "บางทีบิลไม่ตรง สร้างปุ่มลัดหมายเหตุด้วย"): แตะ = ใส่คำนั้นในหมายเหตุ แตะซ้ำ = เอาออก · พิมพ์เพิ่มเองได้
 export const NOTE_SHORTCUTS = ['ยอดไม่ตรงบิล', 'ของไม่ครบ', 'ราคาไม่ตรง', 'คืนของ / ของเสีย', 'รอใบลดหนี้', 'ไม่มีบิลตัวจริง'];
 export const NOTE_MAX = 500;
@@ -232,11 +406,12 @@ export const toggleNote = (note, phrase) => {
   const next = parts.includes(phrase) ? parts.filter(part => part !== phrase) : [...parts, phrase];
   return next.join(' · ').slice(0, NOTE_MAX);
 };
-export const canSave = form => validDay(form.doc_date) && Number.isFinite(parseMoney(form.total)) && form.supplier_key !== PENDING_SHOP_KEY;
+export const canSave = form => validDay(form.doc_date) && Number.isFinite(parseMoney(form.total)) && form.supplier_key !== PENDING_SHOP_KEY && !splitSaveReason(form);
 export const formBody = (form, status) => ({ doc_ref: form.doc_ref.trim(), doc_date: form.doc_date, total: parseMoney(form.total) ?? '', status, note: String(form.note || '').trim().slice(0, NOTE_MAX),
   ...(SHOP_KEY.test(form.supplier_key || '') ? { supplier_key: form.supplier_key } : {}),
-  // ที่ลงของส่งเมื่อเลือกครบทั้ง 2 ขั้นเท่านั้น (ยังไม่ระบุ = ไม่แตะ ไม่กันบันทึก)
-  ...dropBody({ place: form.drop_place, section: form.drop_section }) });
+  // ที่ลงของส่งเมื่อเลือกครบทั้ง 2 ขั้นเท่านั้น (ยังไม่ระบุ = ไม่แตะ ไม่กันบันทึก) · แบ่งหลายที่ = ส่งแถวไปพร้อมยอดรวมในคำขอเดียว
+  ...(form.drop_split?.length ? { drop_split: splitBody(form.drop_split) }
+    : { ...dropBody({ place: form.drop_place, section: form.drop_section }), ...(form.had_split && !validDrop({ place: form.drop_place, section: form.drop_section }) ? { drop_split: null } : {}) }) });
 
 // ---- ธีม (เจ้าของ 16 ธ.ค. 2569 "ขอปุ่มโหมดมืดสว่างด้วย"): ปุ่มเดียววน ตามเครื่อง → สว่าง → มืด · จำในเครื่องนี้ (หน้ามือถือและหน้าคอมใช้ค่าเดียวกัน)
 // ตามเครื่อง = ไม่ใส่ data-theme เลย (หน้าจอเหมือนก่อนมีปุ่มทุกอย่าง) · ใส่เฉพาะที่กล่อง .solao ของหน้าวางบิล ไม่แตะ <html> ที่โมดูลอื่นอ่าน

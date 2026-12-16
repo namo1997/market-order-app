@@ -122,8 +122,9 @@ test('desk filters: place then section; totals follow the filtered rows; the vie
   assert.deepEqual(readView(JSON.stringify({ filters: { place: 'none', section: 'front' } }), TODAY).filters, { ...EMPTY_FILTERS, place: 'none', section: 'all' });
   assert.deepEqual(readView(JSON.stringify({ filters: { place: 'cm', section: 'x' } }), TODAY).filters, EMPTY_FILTERS);
   const csv = toCsv(rows).split('\r\n');
-  assert.match(csv[0], /,ที่ลงของ,ส่วน$/);
-  assert.match(csv[1], /,คันคลอง,ผลิต$/); assert.match(csv[4], /,,$/);
+  // Stage I (16 ธ.ค. 69): ต่อท้ายคอลัมน์ "แบ่งหลายที่" (บิลไม่แบ่ง = ว่าง)
+  assert.match(csv[0], /,ที่ลงของ,ส่วน,แบ่งหลายที่$/);
+  assert.match(csv[1], /,คันคลอง,ผลิต,$/); assert.match(csv[4], /,,,$/);
 });
 
 test('desk bulk edit: place for many bills (both steps), also on paid bills; same place = skipped', () => {
