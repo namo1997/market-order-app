@@ -207,8 +207,8 @@ export const message = error => {
   if (error?.isAxiosError) return 'เชื่อมต่อไม่ได้ ลองอีกครั้ง';
   return error?.message || 'ทำรายการไม่สำเร็จ ลองอีกครั้ง';
 };
-// 401/403 จาก API = ต้องใส่ PIN (ใหม่)
-export const needsPin = error => [401, 403].includes(error?.response?.status);
+// 401/403 จาก API = ต้องใส่ PIN (ใหม่) · ยกเว้นคำตอบ "Claude ทำทางนี้ไม่ได้" (AGENT_*: 403) = ข้อความผิดพลาดธรรมดา ไม่ออกจากระบบ (16 ธ.ค. 69)
+export const needsPin = error => [401, 403].includes(error?.response?.status) && !String(error?.response?.data?.code || '').startsWith('AGENT_');
 // ฟอร์มตรวจ → body ที่ส่ง server; ยอดรับ "1,234.50"
 export const parseMoney = value => {
   const clean = String(value ?? '').replace(/[,\s฿]/g, '').replace(/บาท$/u, '');
@@ -237,3 +237,55 @@ export const formBody = (form, status) => ({ doc_ref: form.doc_ref.trim(), doc_d
   ...(SHOP_KEY.test(form.supplier_key || '') ? { supplier_key: form.supplier_key } : {}),
   // ที่ลงของส่งเมื่อเลือกครบทั้ง 2 ขั้นเท่านั้น (ยังไม่ระบุ = ไม่แตะ ไม่กันบันทึก)
   ...dropBody({ place: form.drop_place, section: form.drop_section }) });
+
+// ---- ธีม (เจ้าของ 16 ธ.ค. 2569 "ขอปุ่มโหมดมืดสว่างด้วย"): ปุ่มเดียววน ตามเครื่อง → สว่าง → มืด · จำในเครื่องนี้ (หน้ามือถือและหน้าคอมใช้ค่าเดียวกัน)
+// ตามเครื่อง = ไม่ใส่ data-theme เลย (หน้าจอเหมือนก่อนมีปุ่มทุกอย่าง) · ใส่เฉพาะที่กล่อง .solao ของหน้าวางบิล ไม่แตะ <html> ที่โมดูลอื่นอ่าน
+export const THEME_KEY = 'payables_theme_v1';
+export const THEMES = Object.freeze(['auto', 'light', 'dark']);
+export const THEME_LABEL = Object.freeze({ auto: 'ตามเครื่อง', light: 'สว่าง', dark: 'มืด' });
+export const readTheme = value => (THEMES.includes(value) ? value : 'auto');
+export const nextTheme = theme => THEMES[(THEMES.indexOf(readTheme(theme)) + 1) % THEMES.length];
+export const themeAttr = theme => (theme === 'light' || theme === 'dark' ? theme : undefined);
+export const themeButtonLabel = theme => `ธีม: ${THEME_LABEL[readTheme(theme)]} · แตะเพื่อเปลี่ยนเป็น${THEME_LABEL[nextTheme(theme)]}`;
+
+// ---- หน้าตั้งค่าร้าน (เจ้าของ 16 ธ.ค. 2569 "หน้าตั้งค่าซัพพลายเออยู่ไหน"): ร้านจาก GET /suppliers + รอบวางบิลจาก GET /suppliers/cycles
+export const SETTINGS_FILTERS = Object.freeze([{ value: 'all', label: 'ทุกร้าน' }, { value: 'month', label: 'ร้านวางบิลเดือนละครั้ง' }]);
+const lower = value => String(value ?? '').trim().toLocaleLowerCase('th');
+// เวลาไทยแบบสั้น "16 ธ.ค. 2569 14:05" (อ่านไม่ได้ = '')
+export const bangkokStamp = value => {
+  const time = value instanceof Date ? value.getTime() : Date.parse(String(value ?? ''));
+  if (!Number.isFinite(time)) return '';
+  const local = new Date(time + 7 * 3600 * 1000).toISOString();
+  return `${thaiDay(local.slice(0, 10))} ${local.slice(11, 16)}`;
+};
+// "ตั้งโดย … เมื่อ …" เฉพาะร้านที่เคยตั้ง (มีแถวในตารางรอบ)
+export const setByText = row => {
+  if (!row?.set) return '';
+  const when = bangkokStamp(row.updated_at);
+  return `ตั้งโดย ${String(row.updated_by_name || '').trim() || 'ไม่ทราบ'}${when ? ` เมื่อ ${when}` : ''}`;
+};
+// จำนวนร้านเดือนละครั้ง (นับจากตารางรอบทั้งหมด ไม่ขึ้นกับว่าร้านอยู่ในรายชื่อหน้าแรกหรือไม่)
+export const monthlyCount = cycles => (Array.isArray(cycles) ? cycles : []).filter(item => item?.cycle === 'month' && isShopKey(item.supplier_key)).length;
+// รวมรายชื่อร้าน + รอบ: ร้านที่วางล่าสุดก่อน → ร้านในทะเบียน (ตามลำดับของ server) → ร้านที่ตั้งรอบไว้แต่ไม่อยู่ในรายชื่อ (เรียงชื่อ)
+// ค้นหา: รายชื่อจาก server ค้นมาแล้ว (ใช้ตามนั้น) · ร้านที่ตั้งรอบไว้นอกรายชื่อ ค้นในเครื่องด้วยชื่อ/รหัส · ร้านรอระบุ (none) ไม่ขึ้น
+export function settingsRows({ catalog, cycles, q = '', filter = 'all' } = {}) {
+  const query = lower(q);
+  const byCycle = new Map((Array.isArray(cycles) ? cycles : []).filter(item => isShopKey(item?.supplier_key)).map(item => [item.supplier_key, item]));
+  const rows = new Map();
+  const add = (row, fromCatalog) => {
+    const key = row?.supplier_key;
+    if (!isShopKey(key) || rows.has(key)) return;
+    const cycle = byCycle.get(key);
+    const name = String(row.name ?? row.supplier_name ?? '').trim() || key;
+    rows.set(key, { supplier_key: key, name, code: row.code || null, inactive: row.inactive === true, fromCatalog,
+      cycle: cycle?.cycle === 'month' ? 'month' : 'half', set: Boolean(cycle), updated_by_name: cycle?.updated_by_name || null, updated_at: cycle?.updated_at || null });
+  };
+  for (const row of [...(catalog?.recent || []), ...(catalog?.items || [])]) add(row, true);
+  const extra = [...byCycle.values()].filter(item => !rows.has(item.supplier_key))
+    .map(item => ({ supplier_key: item.supplier_key, name: String(item.supplier_name || '').trim() || item.supplier_key, code: item.code || null }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'th') || a.supplier_key.localeCompare(b.supplier_key));
+  for (const row of extra) add(row, false);
+  const match = row => row.fromCatalog || !query || lower(row.name).includes(query) || lower(row.code).includes(query);
+  const list = [...rows.values()].filter(match);
+  return filter === 'month' ? list.filter(row => row.cycle === 'month').sort((a, b) => a.name.localeCompare(b.name, 'th') || a.supplier_key.localeCompare(b.supplier_key)) : list;
+}

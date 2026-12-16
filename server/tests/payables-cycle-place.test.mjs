@@ -51,7 +51,12 @@ function fakeDb() {
       clock += 1; cycles.set(params[0], { supplier_key: params[0], cycle: params[1], updated_by_name: params[2], updated_at: `t${clock}` }); return [{ affectedRows: 1 }];
     }
     if (s.startsWith('SELECT supplier_key, cycle, updated_by_name, updated_at FROM receiving_payable_supplier_cycles WHERE supplier_key = ?')) return [[cycles.get(params[0])].filter(Boolean)];
-    if (s.startsWith('SELECT supplier_key, cycle, updated_by_name, updated_at FROM receiving_payable_supplier_cycles')) return [[...cycles.values()].sort((a, b) => a.supplier_key.localeCompare(b.supplier_key))];
+    if (s.startsWith('SELECT c.supplier_key, c.cycle, c.updated_by_name, c.updated_at, sm.name AS sm_name')) { // ชื่อร้านมาด้วย (16 ธ.ค. 69 หน้าตั้งค่าร้าน)
+      const id = key => Number(key.slice(3));
+      return [[...cycles.values()].sort((a, b) => a.supplier_key.localeCompare(b.supplier_key)).map(row => ({ ...row,
+        sm_name: row.supplier_key.startsWith('sm:') && SHOPS[id(row.supplier_key)] ? ` ${SHOPS[id(row.supplier_key)]} ` : null, sm_code: row.supplier_key === 'sm:1' ? 'S001' : null,
+        pg_name: row.supplier_key === 'pg:7' ? 'กลุ่มเก่า' : null, pg_code: null }))];
+    }
     if (s.includes('LEFT JOIN receiving_payable_supplier_cycles c')) {
       return [[...bills.values()].filter(where(s, params)).sort((a, b) => b.doc_date.localeCompare(a.doc_date) || b.id - a.id)
         .map(b => ({ ...asRow(b), cycle: cycles.get(b.supplier_key)?.cycle ?? null }))];
@@ -289,4 +294,22 @@ test('round + place together: the monthly rule first, then the place filter on t
   const unknown = await model.roundView(db, { query: { round: '2026-11-2', drop_place: 'none' }, actor: human });
   assert.deepEqual(ids(unknown.items), [b.iceDraft, b.veg2]);
   await assert.rejects(model.roundView(db, { query: { round: '2026-11-2', drop_section: 'x' }, actor: human }), error => error.code === 'VALIDATION_FAILED');
+});
+
+test('cycle list (read-only, 16 Dec 2026 shop settings page): one query brings the shop name and code, so monthly shops outside the first catalog page still show a name', async () => {
+  const db = fakeDb();
+  await model.setCycle(db, { key: 'sm:1', body: { cycle: 'month' }, actor: human });
+  await model.setCycle(db, { key: 'pg:7', body: { cycle: 'month' }, actor: human });
+  await model.setCycle(db, { key: 'sm:2', body: { cycle: 'half' }, actor: human });
+  db.cycles.set('sm:77', { supplier_key: 'sm:77', cycle: 'month', updated_by_name: 'บัญชี (PIN)', updated_at: 't9' }); // ร้านหายจากทะเบียนไปแล้ว
+  db.sql.length = 0;
+  const { items } = await model.listCycles(db);
+  assert.equal(db.sql.length, 1, 'one query, no per-shop lookups');
+  assert.match(db.sql[0], /LEFT JOIN supplier_masters sm ON c\.supplier_key LIKE 'sm:%' AND sm\.id = CAST\(SUBSTRING\(c\.supplier_key, 4\) AS UNSIGNED\)/);
+  assert.match(db.sql[0], /LEFT JOIN product_groups pg ON c\.supplier_key LIKE 'pg:%' AND pg\.id = CAST\(SUBSTRING\(c\.supplier_key, 4\) AS UNSIGNED\) AND COALESCE\(pg\.is_internal, 0\) = 0/);
+  assert.doesNotMatch(db.sql[0], /COALESCE\(sm\.name|COALESCE\(TRIM/, 'names from two collations are chosen in JS, not mixed in SQL');
+  assert.deepEqual(items.map(item => [item.supplier_key, item.cycle, item.supplier_name, item.code]),
+    [['pg:7', 'month', 'กลุ่มเก่า', null], ['sm:1', 'month', 'เวียงพิงค์ไอซ์', 'S001'], ['sm:2', 'half', 'ผักสด', null], ['sm:77', 'month', null, null]]);
+  assert.deepEqual(Object.keys(items[1]), ['supplier_key', 'cycle', 'updated_by_name', 'updated_at', 'supplier_name', 'code'], 'no raw join columns leak');
+  assert.equal(items[1].updated_by_name, 'บัญชี (PIN)');
 });

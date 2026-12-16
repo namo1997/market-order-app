@@ -25,7 +25,7 @@
 | `GET /whoami` | ผู้ใช้ที่เข้าแล้ว | `{ name, agent }` (หน้าเว็บขึ้นป้าย "โหมดทดสอบ · Claude") |
 | `GET /agent/log?limit=&writes=1&real=1` | session Claude เท่านั้น (คนอื่น 404) | บันทึกการเข้าของ Claude ใหม่สุดก่อน ไม่เกิน 500 · `writes=1` เฉพาะคำขอที่ไม่ใช่ GET · `real=1` เฉพาะคำขอเขียนที่ชี้บิลจริง · มีช่อง `real_bill`, `reason` |
 | `GET /suppliers`, `GET /summary`, `GET /bills` | ผู้ใช้ | `summary`/`bills`: `from`+`to` (วันที่บนบิล) ไม่เกิน 62 วัน · ส่ง `supplier_key` ด้วย = ร้านเดียว ย้อนได้ถึง 366 วัน · `period`, `date`, `recent=1`, `deleted=1` · ตัวกรองที่ลงของ `drop_place` (`kk`/`sk`/`none`) `drop_section` (`production`/`front`/`central`/`none`) ไม่บังคับ (`deleted=1` ใช้ร่วมไม่ได้) · `summary` มี `by_place` (ดูด้านล่าง) |
-| `GET /suppliers/cycles` | ผู้ใช้ (Claude อ่านได้) | `{ items: [{ supplier_key, cycle, updated_by_name, updated_at }] }` เฉพาะร้านที่เคยตั้ง ไม่มีแถว = `half` |
+| `GET /suppliers/cycles` | ผู้ใช้ (Claude อ่านได้) | `{ items: [{ supplier_key, cycle, updated_by_name, updated_at, supplier_name, code }] }` เฉพาะร้านที่เคยตั้ง ไม่มีแถว = `half` · `supplier_name`/`code` (16 ธ.ค. 2569 อ่านอย่างเดียว) จาก `supplier_masters`/`product_groups` ในคำสั่งเดียว ร้านที่หายจากทะเบียน = null |
 | `PUT /suppliers/:key/cycle` | ผู้ใช้ PIN/แอดมิน · Claude = 403 `AGENT_READ_ONLY` | body `{ cycle: 'half' \| 'month' }` · `key` ต้องเป็น `sm:<id>`/`pg:<id>` แบบปกติ (`none`, `sm:01` = 422) · ร้านไม่มีในทะเบียน = 404 · upsert แถวเดียวต่อร้าน คืนแถวที่บันทึก |
 | `GET /round?round=YYYY-MM-1\|2` | ผู้ใช้ | ยอดรอบจ่ายตามรอบวางบิลของร้าน (หน้ามือถือ หน้าคอม "รอบนี้/รอบก่อน" และใบพิมพ์ใช้ทางนี้ทางเดียว) · ไม่บังคับ `supplier_key`, `drop_place`, `drop_section` · คืน `{ round, half, month, month_from, month_to, from, to, pay, totals: { total, bill_count, draft_count, paid_*, unpaid_*, shops: [{ supplier_key, supplier_name, total, bill_count, draft_count, cycle }], by_place }, items: [บิล + cycle], monthly }` · `monthly` (เฉพาะรอบ 1–15) = บิล 1–15 ของร้านเดือนละครั้ง `{ counts_in, from, to, total, bill_count, draft_count, shops, items }` ไม่รวมใน `totals` · รอบ 16–สิ้นเดือน `monthly` = null |
 | `POST /bills`, `GET/PUT/DELETE /bills/:id` | ผู้ใช้ | บิลที่จ่ายแล้วแก้ร้าน/วันที่/ยอด และลบไม่ได้ (`PAID_LOCKED`) · `GET` คืนบิลที่ลบแล้วด้วย (หน้าคอมแสดงแบบอ่านอย่างเดียว) · `POST`/`PUT` รับ `drop_place`+`drop_section` (ครบคู่ หรือ null ทั้งคู่ = ล้าง; ส่งข้างเดียว/ค่าอื่น = 422) |
@@ -96,6 +96,18 @@
 - **ไม่ล็อกตามการจ่าย** (แก้ได้แม้จ่ายแล้ว) · ลงประวัติ "แก้ที่ลงของ … → …" · Claude แก้บิลจริงตามกติกาเดิม (ต้องมีเหตุผล)
 - `by_place` ใน `summary`/`round` = `{ kk: { total, bill_count, draft_count, sections: { production, front, central, none } }, sk: {…}, none: { …, sections: { none } } }` มีครบทุกช่องเสมอ · ใน `round` คิดจากทั้งรอบ (ก่อนกรองที่ลงของ) ใช้ทำเส้นแบ่งและตารางที่ × ส่วนในใบพิมพ์
 - บิลซ้ำ ใบรับของ การจ่าย และงานของตัวอ่าน iMac ไม่ดูที่ลงของ
+
+## ตั้งค่าร้าน (เจ้าของ 16 ธ.ค. 2569 "หน้าตั้งค่าซัพพลายเออยู่ไหน")
+- มือถือ: ปุ่ม "ตั้งค่าร้าน" ข้าง "รอบจ่าย" บนหน้าแรก → หน้าย่อย (ปุ่มย้อนกลับ + ปุ่ม Back ของเครื่อง) · หน้าคอม: ปุ่ม "ตั้งค่าร้าน" บนหัวหน้า → หน้าต่าง
+- รายชื่อ: ร้านที่วางล่าสุด → ทะเบียน 200 ร้านแรก (`GET /suppliers`) → ร้านที่ตั้งรอบไว้แต่ไม่อยู่ในรายชื่อ (ชื่อจาก `GET /suppliers/cycles`) · พิมพ์ค้น = ค้นทั้งทะเบียนด้วย `q` (ร้านนอก 200 ร้านแรกก็เจอ) · ตัวกรอง "ร้านวางบิลเดือนละครั้ง (n)" นับจากตารางรอบทั้งหมด · ร้านรอระบุ `none` ไม่ขึ้น
+- สลับด้วยปุ่มเดียวกับหน้ารอบจ่าย/แผงขวา (แตะสองครั้ง) และ `PUT /suppliers/:key/cycle` เดิม · ร้านที่เคยตั้งขึ้น "ตั้งโดย … เมื่อ …" (เวลาไทย) · เปลี่ยนแล้วโหลดรายการใหม่ หน้าคอมโหลดรอบ/ตาราง/แผงขวาใหม่ด้วย · ไม่มีทางเขียนใหม่ใน server
+- session Claude: ดูได้ กดสลับแล้วขึ้นข้อความที่ server ปฏิเสธ (403 `AGENT_READ_ONLY`) ในหน้านั้น ไม่ถูกพาออกไปหน้า PIN (`needsPin` ไม่นับรหัส `AGENT_*` ว่า PIN หมดอายุ)
+
+## ธีมสว่าง/มืด (เจ้าของ 16 ธ.ค. 2569 "ขอปุ่มโหมดมืดสว่างด้วย")
+- ปุ่มเดียวบนหัวหน้า (มือถือ หน้าคอม หน้า PIN ทั้งสอง หน้าผูก LINE) วน ตามเครื่อง → สว่าง → มืด · ขึ้นค่าปัจจุบันบนปุ่ม
+- จำในเครื่อง localStorage `payables_theme_v1` (`auto`/`light`/`dark` อื่น = `auto`) ใช้ร่วมกันทั้งมือถือและหน้าคอม · อ่านตอนเปิดหน้า (ไม่กระพริบ) · เก็บไม่ได้ = ใช้ได้แต่ไม่จำ
+- ใส่ `data-theme` เฉพาะกล่อง `.solao` ของหน้าวางบิล (`design/tokens.css` รองรับอยู่แล้ว) · "ตามเครื่อง" = ไม่ใส่ attribute เลย จึงเหมือนก่อนมีปุ่มทุกอย่าง · ไม่แตะ `<html>` หรือคีย์ธีมของหน้ารับสินค้า (`solao.receiving.theme.v1`)
+- ใบพิมพ์ดำบนขาวเสมอ (ตอนพิมพ์ตัวแปรสีกลับเป็นค่าธีมสว่าง)
 
 ## บั๊กที่รู้แล้ว
 | รหัส | ระดับ | ตำแหน่ง | อาการ | วิธีแก้ที่เสนอ | สถานะ |

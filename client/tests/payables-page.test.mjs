@@ -134,7 +134,7 @@ test('payables back: every screen has a back button, back cancels, and the phone
   assert.match(page, /const fresh = target && freshBill\.current === target\.id && target\.status !== 'saved';/, 'a just-photographed unsaved bill is dropped');
   assert.match(page, /if \(fresh\) \{ payablesAPI\.remove\(target\.id\)/);
   assert.doesNotMatch(page, /payablesAPI\.update\(bill\.id, formBody\(form, bill\.status\)\)/, 'back never keeps edits');
-  assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(zoom \|\| dropAsk \|\| askDay \|\| showShops \|\| bill \|\| batch \|\| round\)\)/);
+  assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(zoom \|\| dropAsk \|\| askDay \|\| showShops \|\| bill \|\| batch \|\| round \|\| settings\)\)/);
 });
 
 // เจ้าของ 11 ธ.ค. 69 "วางบิล ต้องมีหน้ารวมด้วย" → แบ่งรอบ 1–15 / 16–สิ้นเดือน · ยอดรายร้าน แตะดูบิล · พิมพ์ได้

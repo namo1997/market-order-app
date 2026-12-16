@@ -4,7 +4,10 @@ import { payablesAgent, payablesAPI, payablesSession } from '../../api/payables'
 import { compressImage } from '../receiving/image-utils';
 import { Icon, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, bangkokToday, billState, canSave, formBody, formOf, hasNote, message, needsPin, NOTE_MAX, NOTE_SHORTCUTS,
-  PENDING_SHOP_KEY, pickable, thaiDay, toggleNote, CYCLE_HINT, CYCLE_LABEL, DROP_PLACES, DROP_SECTIONS, NO_DROP_TEXT, isShopKey, otherCycle } from './payables-logic';
+  PENDING_SHOP_KEY, pickable, thaiDay, toggleNote, CYCLE_HINT, CYCLE_LABEL, DROP_PLACES, DROP_SECTIONS, NO_DROP_TEXT, isShopKey, otherCycle, SETTINGS_FILTERS, monthlyCount, setByText,
+  settingsRows } from './payables-logic';
+import { ThemeButton } from './payables-theme';
+import { usePayablesTheme } from './use-payables-theme';
 import { DELETED_LIMIT, EMPTY_FILTERS, LIST_LIMIT, PAID_NOTE_MAX, PAY_FILTERS, PAY_METHODS, RANGE_PRESETS, SHOP_KEY_RE, SOURCE_FILTERS, STATUS_FILTERS, VIEW_KEY, WARN_FILTERS, baht, bulkEditOf,
   bulkEditProblem, bulkEditReport, bulkEditStep, bulkEditSummary, bulkPayReport, bulkPaySummary, bulkSavable, csvName, deletedBy, deletedWhen, deskStatus, deskTotals, draftOk, filterRows,
   filterSummary, filtersActive, firstDir, historyLine, isDuplicate, isPaid, mergeBill, paidInfo, payBody, payFormOf, payFormProblem, payLabel, payState, payStep, payTotals, pickedTotal,
@@ -527,10 +530,67 @@ function UploadBox({ today, onClose, onDone, onFail }) {
   </dialog>;
 }
 
+// ตั้งค่าร้าน (เจ้าของ 16 ธ.ค. 2569 "หน้าตั้งค่าซัพพลายเออยู่ไหน"): หน้าต่างรายชื่อร้าน + รอบวางบิล · สลับด้วยปุ่มเดียวกับแผงขวา (กดสองครั้ง)
+// เปลี่ยนแล้ว: โหลดรายการในหน้าต่างนี้ใหม่ และบอกหน้าหลัก (onChanged) ให้โหลดรอบ/ตาราง/แผงขวาใหม่ด้วย
+function ShopSettingsBox({ onClose, onChanged, onFail }) {
+  const [q, setQ] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [catalog, setCatalog] = useState(null);
+  const [cycles, setCycles] = useState(null);
+  const [tick, setTick] = useState(0);
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState('');
+  const dialog = useRef(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const failed = useCallback(failure => { if (needsPin(failure)) onFail(failure); else setProblem(message(failure)); }, [onFail]);
+  useEffect(() => {
+    let alive = true;
+    payablesAPI.cycles().then(result => { if (alive) setCycles(result?.items || []); }).catch(failure => { if (alive) failed(failure); });
+    return () => { alive = false; };
+  }, [tick, failed]);
+  useEffect(() => {
+    let alive = true;
+    const timer = setTimeout(() => {
+      payablesAPI.suppliers(q.trim().slice(0, 100)).then(result => { if (alive) setCatalog(result); }).catch(failure => { if (alive) failed(failure); });
+    }, q ? 250 : 0);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [q, failed]);
+  const changed = text => { setProblem(''); setNote(text); setTick(value => value + 1); onChanged(text); };
+  const ready = catalog && cycles;
+  const rows = ready ? settingsRows({ catalog, cycles, q, filter }) : [];
+  return <dialog ref={dialog} className="pbd-dialog pbd-settings" aria-labelledby="pbd-settings-title" onCancel={event => { event.preventDefault(); onClose(); }}>
+    <h2 id="pbd-settings-title">ตั้งค่าร้าน</h2>
+    <p className="pbd-muted">รอบวางบิลของแต่ละร้าน · {CYCLE_LABEL.half} ({CYCLE_HINT.half}) หรือ {CYCLE_LABEL.month} ({CYCLE_HINT.month})</p>
+    <div className="pbd-row">
+      <div className="pbd-row" role="group" aria-label="แสดง">
+        {SETTINGS_FILTERS.map(item => <button key={item.value} type="button" className="pbd-chip" aria-pressed={filter === item.value} onClick={() => setFilter(item.value)}>
+          {item.value === 'month' ? `${item.label} (${cycles ? monthlyCount(cycles) : '…'})` : item.label}</button>)}
+      </div>
+      <input type="search" className="pbd-search" maxLength={100} value={q} placeholder="ค้นหาชื่อร้านหรือรหัสซัพ" aria-label="ค้นหาร้าน" onChange={event => setQ(event.target.value)} />
+    </div>
+    {note && <Toast onDismiss={() => setNote('')}>{note}</Toast>}
+    {problem && <Toast status="error" onDismiss={() => setProblem('')}>{problem}</Toast>}
+    {!ready && !problem && <p role="status"><span className="sg-spinner" aria-hidden="true" /> กำลังโหลดร้าน…</p>}
+    {ready && <div className="pbd-settings-list">
+      {!rows.length && <p className="pbd-muted">{filter === 'month' ? (q.trim() ? 'ไม่พบร้านเดือนละครั้งที่ตรงกับคำค้น' : 'ยังไม่มีร้านวางบิลเดือนละครั้ง') : 'ไม่พบร้าน'}</p>}
+      {rows.length > 0 && <table className="pbd-table"><thead><tr><th>ร้าน</th><th>รหัส</th><th>รอบวางบิล</th></tr></thead>
+        <tbody>{rows.map(row => <tr key={row.supplier_key} data-cycle={row.cycle}>
+          <td><strong>{row.name}</strong>{row.inactive && <small className="pbd-muted"> · ปิดใช้ในระบบสั่งของ</small>}
+            {row.set && <small className="pbd-muted pbd-settings-by">{setByText(row)}</small>}</td>
+          <td>{row.code || '—'}</td>
+          <td><CycleBox shopKey={row.supplier_key} shopName={row.name} cycle={row.cycle} onChanged={changed} onFail={failed} /></td>
+        </tr>)}</tbody></table>}
+    </div>}
+    <div className="pbd-row pbd-end"><button type="button" className="pbd-btn" onClick={onClose}>ปิด</button></div>
+  </dialog>;
+}
+
 export function PayablesDesk() {
   const today = bangkokToday();
   const navigate = useNavigate();
   const [authed, setAuthed] = useState(() => !!payablesSession.get());
+  const [theme, changeTheme, themeValue] = usePayablesTheme();
+  const [settings, setSettings] = useState(false); // หน้าต่างตั้งค่าร้าน
   // มุมมองที่จำไว้จากครั้งก่อน (อ่านครั้งเดียวตอนเปิดหน้า; อ่านไม่ได้ = ค่าเริ่มต้น)
   const [saved] = useState(() => { try { return readView(window.localStorage.getItem(VIEW_KEY), today); } catch { return readView(null, today); } });
   const [preset, setPreset] = useState(saved.preset);
@@ -806,9 +866,9 @@ export function PayablesDesk() {
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
-  if (!authed) return <div className="solao pbd" lang="th"><main className="pbd-main"><DeskPin onDone={() => { setAuthed(true); setError(''); }} onBack={() => navigate('/login')} /></main></div>;
+  if (!authed) return <div className="solao pbd" data-theme={themeValue} lang="th"><div className="pbd-pin-theme"><ThemeButton theme={theme} onChange={changeTheme} /></div><main className="pbd-main"><DeskPin onDone={() => { setAuthed(true); setError(''); }} onBack={() => navigate('/login')} /></main></div>;
 
-  return <div className="solao pbd" lang="th" data-panel={activeId ? 'open' : undefined}>
+  return <div className="solao pbd" lang="th" data-theme={themeValue} data-panel={activeId ? 'open' : undefined}>
     <header className="pbd-top">
       <div className="pbd-title"><span className="rc-brand">SOLAO</span><h1>วางบิลเจ้าหนี้ <small>แบบคอม</small></h1>
         {agent && <span className="pbd-agent" role="status">โหมดทดสอบ · Claude</span>}
@@ -822,7 +882,9 @@ export function PayablesDesk() {
         <button type="button" className="pbd-btn" disabled={!filtered.length || view === 'deleted'} onClick={exportCsv}><Icon name="receipt" />ส่งออก CSV</button>
         <button type="button" className="pbd-btn" onClick={() => window.print()}>พิมพ์</button>
         <button type="button" className="pbd-btn" disabled={loading} onClick={() => { setDone(''); load(); }}><Icon name="retry" />{loading ? 'กำลังโหลด…' : 'โหลดใหม่'}</button>
+        <button type="button" className="pbd-btn" onClick={() => { setDone(''); setSettings(true); }}><Icon name="supplier" />ตั้งค่าร้าน</button>
         <a className="pbd-btn" href="/payables">แบบมือถือ</a>
+        <ThemeButton theme={theme} onChange={changeTheme} className="pbd-btn" />
       </div>
     </header>
 
@@ -963,6 +1025,7 @@ export function PayablesDesk() {
       {activeId && <BillPanel key={`${activeId}:${panelRev}`} id={activeId} today={today} leave={leave} cycles={cycles} onCycle={cycleChanged} onClose={() => openBill(null)} onChanged={changed} onRemoved={removed} onFail={fail}
         onDirty={onDirty} onDiscard={discard} onStay={() => setLeave(null)} onOpenBill={openBill} />}
     </div>
+    {settings && <ShopSettingsBox onClose={() => setSettings(false)} onChanged={cycleChanged} onFail={fail} />}
     {upload && <UploadBox today={today} onClose={() => setUpload(false)} onFail={fail}
       onDone={(note, close) => { setDone(note); if (close) setUpload(false); load(); }} />}
   </div>;

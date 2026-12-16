@@ -766,9 +766,16 @@ export async function listBills(db, { query = {}, actor = null }) {
 // ---- รอบวางบิลของร้าน (นักบัญชีขอ 16 ธ.ค. 2569 ผ่านเจ้าของ: ร้านวางบิลเดือนละครั้ง เช่น 1–30 พ.ย. แต่ระบบตัดเป็น 1–15 / 16–30)
 // ตั้งได้เฉพาะร้านจริงในทะเบียน (sm:/pg:) · ร้านที่ไม่ได้ตั้ง และบิลที่ยังไม่รู้ร้าน = 'half' · Claude ตั้งไม่ได้ (ไม่ใช่งานของบิล)
 const cycleView = row => ({ supplier_key: row.supplier_key, cycle: CYCLES.includes(row.cycle) ? row.cycle : 'half', updated_by_name: row.updated_by_name || null, updated_at: row.updated_at || null });
+// อ่านอย่างเดียว · ชื่อ/รหัสร้านมาด้วย (16 ธ.ค. 2569 หน้าตั้งค่าร้าน): ร้านเดือนละครั้งที่ไม่อยู่ใน 200 ร้านแรกของ GET /suppliers ก็ขึ้นชื่อได้
+// คำสั่งเดียว (ตารางรอบเล็ก) · ชื่อจากสองตารางคนละ collation จึงคืนแยกคอลัมน์แล้วเลือกใน JS ไม่ COALESCE ใน SQL · ร้านที่หายจากทะเบียน = supplier_name null
 export async function listCycles(db) {
-  const [rows] = await db.query('SELECT supplier_key, cycle, updated_by_name, updated_at FROM receiving_payable_supplier_cycles ORDER BY supplier_key');
-  return { items: rows.map(cycleView) };
+  const [rows] = await db.query(`SELECT c.supplier_key, c.cycle, c.updated_by_name, c.updated_at, sm.name AS sm_name, sm.code AS sm_code, pg.name AS pg_name, pg.code AS pg_code
+    FROM receiving_payable_supplier_cycles c
+    LEFT JOIN supplier_masters sm ON c.supplier_key LIKE 'sm:%' AND sm.id = CAST(SUBSTRING(c.supplier_key, 4) AS UNSIGNED)
+    LEFT JOIN product_groups pg ON c.supplier_key LIKE 'pg:%' AND pg.id = CAST(SUBSTRING(c.supplier_key, 4) AS UNSIGNED) AND COALESCE(pg.is_internal, 0) = 0
+    ORDER BY c.supplier_key`);
+  const text = value => (value === null || value === undefined ? '' : String(value).trim());
+  return { items: rows.map(row => ({ ...cycleView(row), supplier_name: text(row.sm_name) || text(row.pg_name) || null, code: text(row.sm_code) || text(row.pg_code) || null })) };
 }
 export async function setCycle(db, { key, body = {}, actor = null }) {
   if (isAgent(actor)) throw createReceivingError('AGENT_READ_ONLY', AGENT_READ_ONLY_MESSAGE, 403); // ด่านซ้ำ (route ปฏิเสธก่อนแล้ว)

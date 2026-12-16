@@ -6,7 +6,9 @@ import { compressImage } from '../receiving/image-utils';
 import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast, Segmented } from '../../design';
 import { CYCLE_HINT, CYCLE_LABEL, DROP_MEMORY_KEY, DROP_PLACES, DROP_SECTIONS, NO_DROP_TEXT, deferredNote, dropBody, dropOfRow, dropText, isShopKey, monthCycleTag, otherCycle, placeLabel,
-  placeSplitLine, placeTable, readDropMemory, rememberDrop, rememberedDrop, validDrop } from './payables-logic';
+  placeSplitLine, placeTable, readDropMemory, rememberDrop, rememberedDrop, validDrop, SETTINGS_FILTERS, monthlyCount, setByText, settingsRows } from './payables-logic';
+import { ThemeButton } from './payables-theme';
+import { usePayablesTheme } from './use-payables-theme';
 import { MAX_BACK_DAYS, addDays, baht, groupByShop, payDue, roundOf, sharePercent, shiftRound, bangkokToday, batchBusy, batchState, batchTotal, groupRecent, dayRange, billState, canSave, dayStrip, formBody, formOf, NOTE_SHORTCUTS, NOTE_MAX, hasNote, toggleNote,
   inQueue, message, needsPin, pickable, rateLimited, thaiDay, dayTag, stepDay, PENDING_SHOP_KEY } from './payables-logic';
 import '../receiving/receiving.css';
@@ -287,6 +289,9 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
   const [place, setPlace] = useState('all');
   const [tick, setTick] = useState(0);
   const [note, setNote] = useState('');
+  const [problem, setProblem] = useState('');
+  // สลับรอบไม่สำเร็จ (เช่น Claude ถูกปฏิเสธ 403): ข้อความขึ้นในหน้านี้ · PIN หมดอายุ = ส่งให้หน้าหลัก (ออกไปใส่ PIN)
+  const switchFailed = failure => { if (needsPin(failure)) onFail(failure); else { setNote(''); setProblem(message(failure)); } };
   useEffect(() => {
     let alive = true;
     setState(null);
@@ -295,7 +300,7 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
       .catch(failure => { if (alive) onFail(failure); });
     return () => { alive = false; };
   }, [round.key, place, tick, onFail]);
-  const changed = text => { setNote(text); setTick(value => value + 1); };
+  const changed = text => { setProblem(''); setNote(text); setTick(value => value + 1); };
   const totals = state?.data?.totals;
   const shops = state?.shops || [];
   const deferred = state?.deferred || [];
@@ -328,13 +333,14 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
         {split && <span className="pb-round-split">{split}</span>}
       </div>
       {note && <Toast onDismiss={() => setNote('')}>{note}</Toast>}
+      {problem && <Toast status="error" onDismiss={() => setProblem('')}>{problem}</Toast>}
       {state && !shops.length && <EmptyState title={placeName ? `ยังไม่มีบิลของ${placeName}ในรอบนี้` : 'ยังไม่มีบิลในรอบนี้'} icon="receipt" />}
-      {shops.map(shop => <RoundShop key={shop.supplier_key} shop={shop} round={round} total={totals?.total} onOpen={onOpen} onChanged={changed} onFail={onFail} />)}
+      {shops.map(shop => <RoundShop key={shop.supplier_key} shop={shop} round={round} total={totals?.total} onOpen={onOpen} onChanged={changed} onFail={switchFailed} />)}
       {/* รอบ 1–15: ร้านเดือนละครั้งไม่นับในยอดรอบนี้ แต่ต้องเห็นว่ามีอยู่ (ไม่ให้เงินหายเงียบ) */}
       {deferred.length > 0 && <section className="pb-deferred" aria-labelledby="pb-deferred-title">
         <h2 id="pb-deferred-title">ร้านวางบิลเดือนละครั้ง · ยอดสะสมเดือนนี้</h2>
         <p>{deferredNote(round)} · รวม {baht(monthly.total)} บาท {monthly.bill_count} บิล{monthly.draft_count ? ` · ร่าง ${monthly.draft_count}` : ''}</p>
-        {deferred.map(shop => <RoundShop key={shop.supplier_key} shop={shop} round={round} total={monthly.total} monthly onOpen={onOpen} onChanged={changed} onFail={onFail} />)}
+        {deferred.map(shop => <RoundShop key={shop.supplier_key} shop={shop} round={round} total={monthly.total} monthly onOpen={onOpen} onChanged={changed} onFail={switchFailed} />)}
       </section>}
       <GlassBar label="รอบจ่าย" className="pb-actions">
         <PrimaryAction icon="receipt" disabled={!state} onClick={() => window.print()}>พิมพ์</PrimaryAction>
@@ -368,9 +374,58 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
   </section>;
 }
 
+// หน้าตั้งค่าร้าน (เจ้าของ 16 ธ.ค. 2569 "หน้าตั้งค่าซัพพลายเออยู่ไหน"): รายชื่อร้าน + รอบวางบิล สลับได้แบบแตะสองครั้ง (ปุ่มเดียวกับในหน้ารอบจ่าย)
+// ร้านจาก GET /suppliers (ร้านที่วางล่าสุด + ทะเบียน 200 ร้านแรก · พิมพ์ = ค้นทั้งทะเบียน) · รอบจาก GET /suppliers/cycles (มีชื่อร้านมาด้วย)
+function ShopSettings({ onBack, onFail }) {
+  const [q, setQ] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [catalog, setCatalog] = useState(null);
+  const [cycles, setCycles] = useState(null);
+  const [tick, setTick] = useState(0);
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState('');
+  const failed = useCallback(failure => { if (needsPin(failure)) onFail(failure); else setProblem(message(failure)); }, [onFail]);
+  useEffect(() => {
+    let alive = true;
+    payablesAPI.cycles().then(result => { if (alive) setCycles(result?.items || []); }).catch(failure => { if (alive) failed(failure); });
+    return () => { alive = false; };
+  }, [tick, failed]);
+  useEffect(() => {
+    let alive = true;
+    const timer = setTimeout(() => {
+      payablesAPI.suppliers(q.trim().slice(0, 100)).then(result => { if (alive) setCatalog(result); }).catch(failure => { if (alive) failed(failure); });
+    }, q ? 250 : 0);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [q, failed]);
+  const changed = text => { setProblem(''); setNote(text); setTick(value => value + 1); };
+  const ready = catalog && cycles;
+  const rows = ready ? settingsRows({ catalog, cycles, q, filter }) : [];
+  const monthly = monthlyCount(cycles);
+  return <section className="rc-stack pb-settings" aria-labelledby="pb-settings-title">
+    <div className="pb-bill-head"><IconButton icon="back" label="ย้อนกลับ" onClick={onBack} /><h1 id="pb-settings-title">ตั้งค่าร้าน</h1></div>
+    <p className="rc-muted">รอบวางบิลของแต่ละร้าน · {CYCLE_LABEL.half} ({CYCLE_HINT.half}) หรือ {CYCLE_LABEL.month} ({CYCLE_HINT.month})</p>
+    <Segmented label="แสดง" value={filter} onChange={setFilter}
+      options={SETTINGS_FILTERS.map(item => ({ ...item, label: item.value === 'month' ? `${item.label} (${cycles ? monthly : '…'})` : item.label }))} />
+    <label className="pb-field">ค้นหาร้าน<input type="search" maxLength={100} value={q} placeholder="ชื่อร้านหรือรหัสซัพ" onChange={event => setQ(event.target.value)} /></label>
+    {note && <Toast onDismiss={() => setNote('')}>{note}</Toast>}
+    {problem && <Toast status="error" onDismiss={() => setProblem('')}>{problem}</Toast>}
+    {!ready && !problem && <p className="pb-reading" role="status" aria-busy="true"><span className="sg-spinner" aria-hidden="true" />กำลังโหลดร้าน</p>}
+    {ready && !rows.length && <EmptyState title={filter === 'month' ? (q.trim() ? 'ไม่พบร้านเดือนละครั้งที่ตรงกับคำค้น' : 'ยังไม่มีร้านวางบิลเดือนละครั้ง') : 'ไม่พบร้าน'} icon="supplier" />}
+    {rows.length > 0 && <ul className="pb-settings-list" aria-label="ร้าน">{rows.map(row => <li key={row.supplier_key} className="pb-settings-row" data-cycle={row.cycle}>
+      <div className="pb-settings-name"><strong>{row.name}</strong>
+        <small>{[row.code, row.inactive && 'ปิดใช้ในระบบสั่งของ'].filter(Boolean).join(' · ')}</small>
+        {row.cycle === 'month' && <small className="pb-cycle-tag">{CYCLE_LABEL.month}</small>}</div>
+      {row.set && <small className="pb-settings-by">{setByText(row)}</small>}
+      <CycleSwitch shop={{ supplier_key: row.supplier_key, supplier_name: row.name }} cycle={row.cycle} onChanged={changed} onFail={failed} />
+    </li>)}</ul>}
+  </section>;
+}
+
 export function Payables() {
   const today = bangkokToday();
   const [authed, setAuthed] = useState(() => !!payablesSession.get());
+  const [theme, changeTheme, themeValue] = usePayablesTheme();
+  const [settings, setSettings] = useState(false); // หน้าตั้งค่าร้านเปิดอยู่
   const [date, setDate] = useState(today);
   const [bills, setBills] = useState(null);
   const [showShops, setShowShops] = useState(false);
@@ -605,13 +660,13 @@ export function Payables() {
   const closeBatch = finishBatch;
   // ปุ่ม Back ของมือถือ/เบราว์เซอร์ = ปุ่มย้อนกลับบนจอ (กลไกเดียวกับหน้ารับสินค้า); หน้าแรกปล่อยให้ออกตามปกติ
   const backAction = useRef(null);
-  backAction.current = zoom ? () => setZoom(null) : dropAsk ? () => setDropAsk(null) : askDay ? () => setAskDay(false) : showShops ? () => setShowShops(false) : bill ? cancelBill : batch ? closeBatch : round ? () => setRound(null) : null;
+  backAction.current = zoom ? () => setZoom(null) : dropAsk ? () => setDropAsk(null) : askDay ? () => setAskDay(false) : showShops ? () => setShowShops(false) : bill ? cancelBill : batch ? closeBatch : round ? () => setRound(null) : settings ? () => setSettings(false) : null;
   const webBack = useRef(null);
   useEffect(() => {
     webBack.current = createWebBack(window, () => { if (!busy && !reading) backAction.current?.(); });
     return () => { webBack.current.dispose(); webBack.current = null; };
   }, []);
-  useEffect(() => { webBack.current?.want(Boolean(zoom || dropAsk || askDay || showShops || bill || batch || round)); }, [zoom, dropAsk, askDay, showShops, bill, batch, round]);
+  useEffect(() => { webBack.current?.want(Boolean(zoom || dropAsk || askDay || showShops || bill || batch || round || settings)); }, [zoom, dropAsk, askDay, showShops, bill, batch, round, settings]);
   const goLogin = () => navigate('/login');
   // คีย์บอร์ดมือถือ (กติกาเจ้าของ 24 ต.ค. 69): ยกแถบล่างขึ้นเหนือคีย์บอร์ด และเลื่อนช่องที่กำลังพิมพ์ให้อยู่เหนือแถบ
   const rootRef = useRef(null);
@@ -638,8 +693,8 @@ export function Payables() {
     return () => { clearTimeout(timer); root.removeEventListener('focusin', onFocus); viewport?.removeEventListener('resize', fit); window.removeEventListener('resize', fit); };
   }, [authed]);
 
-  if (!authed) return <div ref={rootRef} className="solao rc-app pb-app" data-chrome="standalone" lang="th">
-    <header className="rc-topbar"><div className="rc-identity"><span className="rc-brand">SOLAO</span></div></header>
+  if (!authed) return <div ref={rootRef} className="solao rc-app pb-app" data-chrome="standalone" data-theme={themeValue} lang="th">
+    <header className="rc-topbar"><div className="rc-identity"><span className="rc-brand">SOLAO</span></div><ThemeButton theme={theme} onChange={changeTheme} /></header>
     <main className="rc-main"><PinGate onDone={() => { setAuthed(true); setError(''); }} onBack={goLogin} /></main>
   </div>;
 
@@ -653,8 +708,8 @@ export function Payables() {
     detail={[inShop ? (row.doc_ref || 'ไม่มีเลขที่') : `${thaiDay(row.doc_date)}${row.doc_ref ? ` · ${row.doc_ref}` : ''}`, row.source === 'line' ? 'LINE' : '', row.note ? `หมายเหตุ: ${row.note}` : ''].filter(Boolean).join(' · ')}
     state={billState(row)} tone={rowTone(row)} total={row.total}
     disabled={busy} onOpen={() => openBill(row.id)} onDelete={busy ? undefined : () => removeCard(row.id)} />;
-  return <div ref={rootRef} className="solao rc-app sg-with-bar pb-app" data-chrome="standalone" lang="th">
-    <header className="rc-topbar"><div className="rc-identity"><span className="rc-brand">SOLAO</span></div></header>
+  return <div ref={rootRef} className="solao rc-app sg-with-bar pb-app" data-chrome="standalone" data-theme={themeValue} lang="th">
+    <header className="rc-topbar"><div className="rc-identity"><span className="rc-brand">SOLAO</span></div><ThemeButton theme={theme} onChange={changeTheme} /></header>
     <main className="rc-main rc-stack">
       {bill || reading || picking ? <section className="rc-stack" aria-labelledby="pb-bill-title">
         <div className="pb-bill-head">
@@ -710,12 +765,15 @@ export function Payables() {
         </>}
       </section> : batch ? <BatchView batch={batch}
         onNext={() => { setError(''); setAskDay(true); }} onFinish={finishBatch} onClose={closeBatch} onDelete={removeCard} onOpen={openBill} busy={busy} error={error} />
-      : round ? <RoundSummary round={round} today={today} onRound={setRound} onBack={() => setRound(null)} onOpen={openBill} onFail={fail} /> : <>
+      : round ? <RoundSummary round={round} today={today} onRound={setRound} onBack={() => setRound(null)} onOpen={openBill} onFail={fail} />
+      : settings ? <ShopSettings onBack={() => setSettings(false)} onFail={fail} /> : <>
         <div className="rc-morning"><div className="pb-bill-head"><IconButton icon="back" label="ย้อนกลับ" onClick={goLogin} /><h1>วางบิลเจ้าหนี้</h1>
           {/* รอบจ่ายแยกเป็นอีกหน้า (เจ้าของ 14 ธ.ค. 69) เปิดที่รอบของวันที่เลือก */}
           {/* จอคอม: ลิงก์ไปหน้าแบบคอม /payables/desk (เจ้าของ 15 ธ.ค. 69) — ซ่อนบนมือถือ */}
           <a className="pb-desk-link" href="/payables/desk">แบบคอม</a>
-          <button type="button" className="pb-round-link" onClick={() => { setDone(''); setRound(roundOf(date)); }}><Icon name="calendar" />รอบจ่าย</button></div>
+          <button type="button" className="pb-round-link" onClick={() => { setDone(''); setRound(roundOf(date)); }}><Icon name="calendar" />รอบจ่าย</button>
+          {/* ตั้งค่าร้าน (เจ้าของ 16 ธ.ค. 69 "หน้าตั้งค่าซัพพลายเออยู่ไหน"): รอบวางบิลของทุกร้านในหน้าเดียว */}
+          <button type="button" className="pb-round-link pb-settings-link" onClick={() => { setDone(''); setSettings(true); }}><Icon name="supplier" />ตั้งค่าร้าน</button></div>
           {/* ลูกศร = เลื่อนทีละวัน · แตะวันที่ = ปฏิทินของเครื่อง (ย้อนได้ 400 วัน) · แถบด้านล่าง = ย้อน 14 วันแตะเดียว */}
           <DayStepper label="วันที่บิล" value={date} today={today} minDate={minDate} onChange={setDate} />
         </div>
