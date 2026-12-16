@@ -57,7 +57,9 @@ export function pinLogin(req, res) {
 // ---- Claude เข้าทดสอบ (เจ้าของสั่ง 15 ธ.ค. 2569 "ทำทางเข้าระบบที่เป็น Claude โดยตรง ไว้ใช้ทดสอบ บันทึกว่าเป็น Claude ที่เข้ามา แต่ผู้ใช้ต้องไม่เห็น")
 // token แยกที่ env PAYABLES_AGENT_TOKEN (อย่างน้อย 32 ตัว ไม่มีค่าเริ่มต้น) → POST /agent/session แลกเป็น session 2 ชม. ใช้ header X-Payables-Token เดียวกับ PIN
 // ไม่ตั้ง/สั้นเกิน = ปิด: ทางของ Claude ตอบ 404 แบบเดียวกับทางที่ไม่มีอยู่ และ session ที่ออกไปแล้วใช้ไม่ได้ทันที
-// เปลี่ยน token = session เก่าใช้ไม่ได้ (session ผูกกับลายนิ้วมือของ token ตอนออก) · อ่านได้ทุกบิล เขียนได้เฉพาะบิลทดสอบ · ทุกคำขอบันทึกลง receiving_payable_agent_log
+// เปลี่ยน token = session เก่าใช้ไม่ได้ (session ผูกกับลายนิ้วมือของ token ตอนออก) · ทุกคำขอบันทึกลง receiving_payable_agent_log
+// อ่านได้ทุกบิล · บิลทดสอบของตัวเองแก้ได้ทุกอย่าง · บิลจริงแก้ได้ (เจ้าของสั่ง 16 ธ.ค. 2569 "ทางเข้าของผมสำหรับเทสต์ สามารถแก้ไขได้ด้วยแต่มี log บันทึก")
+// แต่ต้องส่งเหตุผล (header X-Payables-Agent-Reason) และทุกครั้งลงประวัติบิล (คนบัญชีเห็นว่า Claude แก้อะไร ทำไม) + บันทึกของ Claude
 const AGENT_TTL = '2h';
 export const agentToken = (env = process.env) => { const token = String(env.PAYABLES_AGENT_TOKEN || '').trim(); return token.length >= 32 ? token : ''; };
 const agentKid = token => crypto.createHash('sha256').update(`payables-agent:${token}`).digest('hex').slice(0, 16);
@@ -76,6 +78,7 @@ export const querySummary = query => {
 const agentAction = req => `${req.method} ${String(req.path || '').replace(/\/bills\/[^/]+/, '/bills/:id').replace(/\/pages\/[^/]+/, '/pages/:page')}`.slice(0, 60);
 const billIdOf = req => /^\/bills\/([1-9]\d{0,15})(?:\/|$)/.exec(req.path || '')?.[1] || null;
 const logAgent = entry => { model.logAgentAccess(pool, entry).catch(() => {}); };
+export const AGENT_REASON_HEADER = 'x-payables-agent-reason';
 
 export function agentSession(req, res) {
   res.set('Cache-Control', 'private, no-store');
@@ -140,39 +143,79 @@ export function agentAccessLog(req, res, next) {
   // จับทาง/เลขบิลตอนเข้า (ก่อน Express เปลี่ยน req.url ระหว่างทาง) แล้วเขียนครั้งเดียว: ตอบเสร็จ = รหัสผล, ตัดสายก่อนตอบ = ไม่มีรหัส
   const entry = { sid: actor.sid, method: req.method, path: agentPath(req), query_summary: querySummary(req.query), bill_id: billIdOf(req), action: agentAction(req) };
   let written = false;
-  const write = statusCode => { if (written) return; written = true; logAgent({ ...entry, status_code: statusCode }); };
+  // real_bill / reason: ด่านเขียน (agentWriteGuard) ใส่ไว้ที่ req.payablesAgentLog หลังรู้ว่าชี้บิลจริง — อ่านตอนเขียนบันทึก
+  const write = statusCode => { if (written) return; written = true; logAgent({ ...entry, ...(req.payablesAgentLog || {}), status_code: statusCode }); };
   const end = res.end;
   res.end = function agentLoggedEnd(...args) { const out = end.apply(this, args); write(res.statusCode); return out; };
   res.once('close', () => write(null));
   return next();
 }
-// ด่านเขียนของ Claude (ที่เดียวสำหรับทุกทาง): อ่าน (GET/HEAD) ผ่านได้ · สร้างบิล = บิลทดสอบเสมอ · ทางเขียนอื่นต้องชี้ /bills/<บิลทดสอบ>
-// ทางเขียนใหม่ในอนาคตที่ไม่ได้ชี้บิล ถูกปฏิเสธเองจนกว่าจะเพิ่มที่นี่ · ฝั่ง model ตรวจซ้ำอีกชั้น (writable)
+// ด่านเขียนของ Claude (ที่เดียวสำหรับทุกทาง): อ่าน (GET/HEAD) ผ่านได้ · สร้างบิล = บิลทดสอบเสมอ · บิลทดสอบของตัวเองเขียนได้ทุกทางใต้ /bills/:id
+// บิลจริง (16 ธ.ค. 2569): เฉพาะทางเขียนที่ชี้บิลใน AGENT_REAL_WRITES และต้องมีเหตุผล 3–200 ตัว · ขอให้ AI อ่านบิลจริงไม่ได้ (เข้าคิว iMac / บันทึกเอง / ตอบ LINE)
+// ทางเขียนอื่น (ไม่ชี้บิล หรือทางใหม่ใต้ /bills/:id ที่ยังไม่อยู่ในรายการ) ถูกปฏิเสธเองจนกว่าจะเพิ่มที่นี่ · ฝั่ง model ตรวจซ้ำอีกชั้น (writable)
 const AGENT_READS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const AGENT_REAL_WRITES = new Set(['PUT ', 'DELETE ', 'POST /pages', 'POST /restore', 'POST /pay', 'DELETE /pay']);
+// header: encodeURIComponent ของข้อความ (ภาษาไทยได้) · ถอดไม่ได้/สั้น/ยาวเกิน = ไม่มีเหตุผล
+export function agentReasonOf(req) {
+  const raw = req.headers?.[AGENT_REASON_HEADER];
+  if (typeof raw !== 'string' || !raw) return null;
+  let text;
+  try { text = decodeURIComponent(raw); } catch { return null; }
+  return model.cleanAgentReason(text);
+}
 export async function agentWriteGuard(req, res, next) {
   if (!req.payablesActor?.agent || AGENT_READS.has(req.method)) return next();
   if (req.method === 'POST' && req.path === '/bills') return next();
+  const match = /^\/bills\/([^/]+)(\/.*)?$/.exec(req.path);
+  // เลขบิลต้องเป็นแบบเดียวที่ route อ่านได้ตรงกัน (ไม่มี %xx, 0 นำหน้า, ช่องว่าง) ไม่งั้นบันทึกของ Claude จะชี้ผิดบิล → ปฏิเสธ
+  if (match && !/^[1-9]\d{0,15}$/.test(match[1])) return res.status(403).json({ success: false, code: 'AGENT_READ_ONLY', message: model.AGENT_READ_ONLY_MESSAGE });
+  let kind = null;
   try {
-    const match = /^\/bills\/([^/]+)(?:\/|$)/.exec(req.path);
     if (match) {
       await model.ensurePayablesTables(pool);
-      if (await model.isTestBill(pool, match[1])) return next();
+      kind = await model.billKind(pool, match[1]);
+      if (kind === 'test') return next(); // บิลทดสอบ: กติกาเดิม ไม่ต้องมีเหตุผล (header นี้ไม่ถูกใช้)
     }
   } catch (error) { return handleReceivingError(error, res, next, req); }
-  return res.status(403).json({ success: false, code: 'AGENT_READ_ONLY', message: model.AGENT_READ_ONLY_MESSAGE });
+  if (!match) return res.status(403).json({ success: false, code: 'AGENT_READ_ONLY', message: model.AGENT_READ_ONLY_MESSAGE });
+  const reason = agentReasonOf(req);
+  req.payablesAgentLog = { real_bill: kind === 'real' ? 1 : 0, reason };
+  const sub = (match[2] || '').replace(/\/+$/, '');
+  if (req.method === 'POST' && sub === '/read') return res.status(403).json({ success: false, code: 'AGENT_NO_READ_REQUEST', message: model.AGENT_NO_READ_MESSAGE });
+  if (!AGENT_REAL_WRITES.has(`${req.method} ${sub}`)) return res.status(403).json({ success: false, code: 'AGENT_READ_ONLY', message: model.AGENT_READ_ONLY_MESSAGE });
+  if (!reason) return res.status(400).json({ success: false, code: 'AGENT_REASON_REQUIRED', message: model.AGENT_REASON_MESSAGE });
+  // บิลที่ไม่มีอยู่ก็ผ่านไปให้ model ตอบ "ไม่พบบิล" ตามปกติ · ทำทั้งคำขอใน transaction เดียวกับประวัติบิล (endpoint)
+  req.payablesActor = { ...req.payablesActor, reason };
+  req.payablesAgentWrite = true;
+  return next();
 }
 // รหัสเฉพาะของวางบิล (Claude / จ่ายแล้ว) ไม่อยู่ในรายการรหัสของระบบรับสินค้า จึงตอบเองให้รหัสไม่หาย
-const AGENT_ERRORS = { AGENT_READ_ONLY: 403, AGENT_TEST_NO_READ: 409, PAID_LOCKED: 409, NOT_SAVED: 409, NOT_PAID: 409 };
+const AGENT_ERRORS = { AGENT_READ_ONLY: 403, AGENT_NO_READ_REQUEST: 403, AGENT_REASON_REQUIRED: 400, AGENT_BILL_READING: 409, AGENT_NO_PAGE_REPLACE: 409, AGENT_EVENT_FAILED: 500,
+  AGENT_TEST_NO_READ: 409, PAID_LOCKED: 409, NOT_SAVED: 409, NOT_PAID: 409 };
 const failed = (error, res, next, req) => (AGENT_ERRORS[error?.code]
   ? res.status(AGENT_ERRORS[error.code]).json({ success: false, code: error.code, message: error.message })
   : handleReceivingError(error, res, next, req));
 
+// Claude แก้บิลจริง: ทั้งคำขอ (แก้บิล + ประวัติบิล) อยู่ใน transaction เดียว · ประวัติเขียนไม่ได้ = ย้อนทั้งหมด ไม่มีการแก้บิลจริงที่ไม่มีประวัติ
+async function inTransaction(work) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const out = await work(conn);
+    await conn.commit();
+    return out;
+  } catch (error) {
+    try { await conn.rollback(); } catch { /* connection เสีย: MySQL ย้อนเองเมื่อหลุด */ }
+    throw error;
+  } finally { conn.release(); }
+}
 // สร้างตารางครั้งแรกหลังตรวจสิทธิ์แล้วเท่านั้น
 const endpoint = (action, status = 200) => async (req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   try {
     await model.ensurePayablesTables(pool);
-    return res.status(status).json({ success: true, data: await action(req) });
+    const data = req.payablesAgentWrite ? await inTransaction(db => action(req, db)) : await action(req, pool);
+    return res.status(status).json({ success: true, data });
   } catch (error) { return failed(error, res, next, req); }
 };
 const ctx = req => ({ actor: req.payablesActor, id: req.params.id });
@@ -221,23 +264,25 @@ router.get('/whoami', (req, res) => {
   return res.json({ success: true, data: { name: req.payablesActor.name, agent: req.payablesActor.agent === true } });
 });
 // ดูบันทึกการเข้า: session ของ Claude เท่านั้น (session อื่นได้ 404 เหมือนไม่มีทางนี้)
+// writes=1 เฉพาะคำขอเขียน · real=1 เฉพาะคำขอที่ชี้บิลจริง
 router.get('/agent/log', (req, res, next) => (req.payablesActor.agent === true ? next() : routeNotFound(res)),
-  endpoint(req => model.agentLog(pool, { limit: req.query.limit })));
+  endpoint(req => model.agentLog(pool, { limit: req.query.limit, writes: req.query.writes, real: req.query.real })));
 router.get('/suppliers', endpoint(req => model.searchSuppliers(pool, { query: req.query })));
 router.get('/summary', endpoint(req => model.summary(pool, { query: req.query, actor: req.payablesActor })));
 router.get('/bills', endpoint(req => model.listBills(pool, { query: req.query, actor: req.payablesActor })));
 router.post('/bills', express.json({ limit: '4kb' }), endpoint(req => model.createBill(pool, { ...ctx(req), body: req.body }), 201));
 router.get('/bills/:id', endpoint(req => model.getBill(pool, ctx(req))));
-router.post('/bills/:id/pages', express.json({ limit: '6mb' }), endpoint(req => model.uploadPage(pool, { ...ctx(req), body: req.body }), 201));
+// ทางเขียนที่ชี้บิล: ใช้ db ที่ endpoint ให้ (Claude แก้บิลจริง = connection ของ transaction, อื่นๆ = pool)
+router.post('/bills/:id/pages', express.json({ limit: '6mb' }), endpoint((req, db) => model.uploadPage(db, { ...ctx(req), body: req.body }), 201));
 router.post('/bills/:id/read', express.json({ limit: '1kb' }), endpoint(req => model.readBill(pool, { ...ctx(req), options: req.body || {} })));
-router.put('/bills/:id', express.json({ limit: '8kb' }), endpoint(req => model.updateBill(pool, { ...ctx(req), body: req.body })));
-router.delete('/bills/:id', endpoint(req => model.voidBill(pool, ctx(req))));
-// กู้คืนบิลที่ลบ + ประวัติบิล (15 ธ.ค. 2569) — ด่านของ Claude ใช้กติกาเดิม: กู้คืนได้เฉพาะบิลทดสอบ
-router.post('/bills/:id/restore', endpoint(req => model.restoreBill(pool, ctx(req))));
+router.put('/bills/:id', express.json({ limit: '8kb' }), endpoint((req, db) => model.updateBill(db, { ...ctx(req), body: req.body })));
+router.delete('/bills/:id', endpoint((req, db) => model.voidBill(db, ctx(req))));
+// กู้คืนบิลที่ลบ + ประวัติบิล (15 ธ.ค. 2569) — Claude กู้คืนบิลจริงได้ (มีเหตุผล) แต่ไม่ส่งเข้าคิว AI อ่านต่อ
+router.post('/bills/:id/restore', endpoint((req, db) => model.restoreBill(db, ctx(req))));
 router.get('/bills/:id/history', endpoint(req => model.billHistory(pool, ctx(req))));
-// จ่ายแล้ว / ยกเลิกจ่าย (15 ธ.ค. 2569): เครื่องหมายในบัญชีเท่านั้น · ด่านของ Claude ใช้กติกาเดิม: ทำได้เฉพาะบิลทดสอบ
-router.post('/bills/:id/pay', express.json({ limit: '2kb' }), endpoint(req => model.payBill(pool, { ...ctx(req), body: req.body })));
-router.delete('/bills/:id/pay', endpoint(req => model.unpayBill(pool, ctx(req))));
+// จ่ายแล้ว / ยกเลิกจ่าย (15 ธ.ค. 2569): เครื่องหมายในบัญชีเท่านั้น · Claude ทำกับบิลจริงได้เมื่อมีเหตุผล (กติกาเดียวกับคน)
+router.post('/bills/:id/pay', express.json({ limit: '2kb' }), endpoint((req, db) => model.payBill(db, { ...ctx(req), body: req.body })));
+router.delete('/bills/:id/pay', endpoint((req, db) => model.unpayBill(db, ctx(req))));
 router.get('/bills/:id/pages/:page', async (req, res, next) => {
   try {
     await model.ensurePayablesTables(pool);

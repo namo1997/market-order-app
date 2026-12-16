@@ -365,7 +365,7 @@ test('payables desk deleted view and history wiring: own API calls, filters hidd
   const page = await read('../src/pages/payables/PayablesDesk.jsx');
   const api = await read('../src/api/payables.js');
   assert.match(api, /deleted: \(\) => data\(apiClient\.get\(`\$\{base\}\/bills`, config\(\{ params: \{ deleted: 1 \} \}\)\)\)/);
-  assert.match(api, /restore: id => data\(apiClient\.post\(`\$\{bill\(id\)\}\/restore`, \{\}, config\(\)\)\)/);
+  assert.match(api, /restore: id => written\(apiClient\.post\(`\$\{bill\(id\)\}\/restore`, \{\}, writeConfig\(\)\)\)/, 'a write (16 ธ.ค. 2569: carries the agent reason header in Claude mode)');
   assert.match(api, /history: id => data\(apiClient\.get\(`\$\{bill\(id\)\}\/history`, config\(\)\)\)/);
   assert.match(page, /aria-pressed=\{view === 'deleted'\} onClick=\{\(\) => setView\('deleted'\)\}>ที่ลบ<\/button>/);
   assert.match(page, /\{view !== 'deleted' && <section className="pbd-filters"/, 'date range and filters do not apply to deleted bills: hidden');

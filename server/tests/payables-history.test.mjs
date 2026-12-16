@@ -9,7 +9,7 @@ import { signScopedToken } from '../src/utils/jwt.js';
 import pool from '../src/config/database.js';
 
 // เจ้าของ 15 ธ.ค. 2569: บิลที่ลบดูและกู้คืนได้ + ประวัติของแต่ละบิล (ใครทำอะไรเมื่อไร)
-// ทุกอย่างใหม่ใช้กติกาบิลทดสอบเดิม: คนทั่วไปไม่เห็นบิลทดสอบ / Claude เขียนได้เฉพาะบิลทดสอบ
+// ทุกอย่างใหม่ใช้กติกาบิลทดสอบเดิม: คนทั่วไปไม่เห็นบิลทดสอบ / Claude เขียนบิลจริงได้เมื่อมีเหตุผลเท่านั้น (16 ธ.ค. 2569)
 const realQuery = pool.query;
 after(async () => { pool.query = realQuery; await pool.end().catch(() => {}); });
 const AGENT_TOKEN = 'h'.repeat(20) + 'K'.repeat(20);
@@ -339,14 +339,14 @@ test('payables history and restore follow test-bill visibility: people never see
   await model.voidBill(db, { id: String(real.id), actor: human });
   assert.equal((await model.billHistory(db, { id: String(real.id), actor: human })).items[0].action, 'void');
   for (const action of [() => model.restoreBill(db, { id: String(real.id), actor: claude }), () => model.voidBill(db, { id: String(real.id), actor: claude })]) {
-    await assert.rejects(action(), error => error.code === 'AGENT_READ_ONLY' && error.statusCode === 403);
+    await assert.rejects(action(), error => error.code === 'AGENT_REASON_REQUIRED' && error.statusCode === 400);
   }
   assert.equal(db.bills.get(real.id).status, 'void');
   const restored = await model.restoreBill(db, { id: String(t.id), actor: claude });
   assert.equal(restored.status, 'draft'); assert.equal(restored.is_test, true);
 });
 
-test('payables routes: restore and history work for PIN users; Claude may restore only its own test bills', async () => {
+test('payables routes: restore and history work for PIN users; Claude restores its own test bills, a real bill needs a reason', async () => {
   process.env.PAYABLES_AGENT_TOKEN = AGENT_TOKEN;
   const db = fakeDb(); pool.query = db.query.bind(db);
   const server = app();
@@ -359,7 +359,7 @@ test('payables routes: restore and history work for PIN users; Claude may restor
   assert.equal((await call(server, '/api/payables/bills?deleted=1&recent=1', { token: pin })).status, 422);
   const token = await agentSession(server);
   const refused = await call(server, `/api/payables/bills/${real.id}/restore`, { method: 'POST', token });
-  assert.equal(refused.status, 403); assert.equal((await refused.json()).code, 'AGENT_READ_ONLY');
+  assert.equal(refused.status, 400); assert.equal((await refused.json()).code, 'AGENT_REASON_REQUIRED');
   assert.equal(db.bills.get(real.id).status, 'void', 'the guard stops it before the model');
   assert.equal((await call(server, `/api/payables/bills/${real.id}/history`, { token })).status, 200, 'Claude may read history of real bills');
   const restored = await call(server, `/api/payables/bills/${real.id}/restore`, { method: 'POST', token: pin });
@@ -384,7 +384,8 @@ test('payables schema: the delete columns are added once to an existing table, a
   const db = { async query(text) { const s = text.replace(/\s+/g, ' ').trim(); seen.push(s); return [s.startsWith('SELECT COLUMN_NAME') ? existing.map(name => ({ name })) : []]; } };
   model.resetPayablesTablesForTests();
   await model.ensurePayablesTables(db);
-  assert.deepEqual(seen.filter(s => s.startsWith('ALTER TABLE')), [
+  // ตารางบันทึกของ Claude มีคอลัมน์เพิ่มของตัวเอง (16 ธ.ค. 2569) ตรวจใน payables-agent-real.test.mjs
+  assert.deepEqual(seen.filter(s => s.startsWith('ALTER TABLE receiving_payable_bills')), [
     'ALTER TABLE receiving_payable_bills ADD COLUMN voided_at DATETIME NULL',
     'ALTER TABLE receiving_payable_bills ADD COLUMN voided_by_name VARCHAR(255) NULL',
     'ALTER TABLE receiving_payable_bills ADD COLUMN status_before_void VARCHAR(16) NULL',

@@ -517,6 +517,8 @@ function updateText(changes) {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return 'แก้บิล';
   const parts = [];
   for (const [field, pair] of Object.entries(changes)) {
+    if (field === 'agent_reason') continue; // เหตุผลของ Claude ขึ้นบรรทัดแยก (historyLine.reason)
+    if (field === 'supplier_key' || field === 'total_source') continue; // เก็บไว้ย้อนค่า (คู่กับร้าน/ยอดที่ขึ้นอยู่แล้ว) ไม่ต้องขึ้นให้อ่าน
     const [before, after] = Array.isArray(pair) ? pair : [undefined, pair];
     if (field === 'status' && after === 'saved') { parts.push('บันทึกบิล'); continue; }
     if (field === 'status' && after === 'draft' && before === 'saved') { parts.push('ย้ายกลับเป็นร่าง'); continue; }
@@ -557,7 +559,8 @@ const ACTION_TEXT = {
   update: c => updateText(c),
   void: () => 'ลบบิล',
   restore: c => `กู้คืน กลับเป็น${statusWord(c?.status)}${c?.wanted === 'saved' && c?.status !== 'saved' ? ' (ข้อมูลไม่ครบ บันทึกไม่ได้)' : ''}`
-    + (c?.read === 'queued' ? ' · เข้าคิว AI อ่านใหม่' : c?.read === 'none' ? ' · กด "ให้ AI อ่านใหม่" ได้' : '')
+    + (c?.read === 'queued' ? ' · เข้าคิว AI อ่านใหม่' : c?.read === 'none' && c?.read_skipped === 'agent' ? ' · ไม่ส่งเข้าคิว AI (Claude กู้คืน) กด "ให้ AI อ่านใหม่" ได้'
+      : c?.read === 'none' ? ' · กด "ให้ AI อ่านใหม่" ได้' : '')
     + (c?.paid_cleared ? ' · ล้างเครื่องหมายจ่าย' : ''),
   pay: c => payText(c),
   unpay: c => `ยกเลิกจ่าย${c?.paid_at ? ` (เดิมจ่าย ${shown('paid_at', c.paid_at)}${c?.method ? ` · ${methodLabel(c.method)}` : ''})` : ''}`,
@@ -568,6 +571,10 @@ export function historyLine(event, today) {
   const who = WHO_TEXT[kind] || String(event?.actor_name || '').trim() || (kind === 'pin' ? 'บัญชี (PIN)' : 'ไม่ทราบ');
   const make = ACTION_TEXT[event?.action];
   const what = make ? make(event?.changes) : `ทำรายการ${event?.action ? ` (${short(event.action, 30)})` : ''}`;
-  return { when: sentLabel(event?.created_at, today) || '—', full: sentFull(event?.created_at), who, what };
+  // Claude แก้บิลจริง (16 ธ.ค. 2569): เหตุผลที่ Claude ส่งมา ขึ้นให้ทุกคนที่ดูประวัติเห็น · ไม่มีเหตุผล = ไม่มีช่อง reason (คำตอบเหมือนเดิม)
+  const said = event?.changes && typeof event.changes === 'object' && typeof event.changes.agent_reason === 'string' ? event.changes.agent_reason.replace(/\s+/g, ' ').trim() : '';
+  return { when: sentLabel(event?.created_at, today) || '—', full: sentFull(event?.created_at), who, what, ...(said ? { reason: `เหตุผล: ${short(said, 200)}` } : {}) };
 }
+
+// เหตุผลที่ Claude แก้บิลจริง: อยู่ใน payables-agent-logic.js (ไฟล์เล็ก ใช้ร่วมกับ api/payables.js ไม่ดึงตรรกะหน้าคอมเข้าหน้ามือถือ)
 export { baht };

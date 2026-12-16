@@ -14,7 +14,8 @@ import pool from '../src/config/database.js';
 import { main as sessionCli, readAgentToken, sessionUrl } from '../scripts/payables-agent-session.mjs';
 
 // เจ้าของ 15 ธ.ค. 2569: "ทำทางเข้าระบบที่เป็น Claude โดยตรง ไว้ใช้ทดสอบ บันทึกว่าเป็น Claude ที่เข้ามา แต่ผู้ใช้ต้องไม่เห็น"
-// เลือกแล้ว: token แยก (env) → session 2 ชม. · อ่านได้ทุกบิล เขียนได้เฉพาะบิลทดสอบ · บิลทดสอบไม่โผล่ให้คน/ตัวอ่าน iMac/LINE · บันทึกทุกคำขอ
+// เลือกแล้ว: token แยก (env) → session 2 ชม. · อ่านได้ทุกบิล · บิลทดสอบไม่โผล่ให้คน/ตัวอ่าน iMac/LINE · บันทึกทุกคำขอ
+// 16 ธ.ค. 2569: แก้บิลจริงได้เมื่อมีเหตุผล (ดู payables-agent-real.test.mjs) — ที่นี่ตรวจว่าไม่มีเหตุผล = ไม่เปลี่ยนอะไร
 const realQuery = pool.query;
 after(async () => { pool.query = realQuery; await pool.end().catch(() => {}); });
 const AGENT_TOKEN = 'a'.repeat(20) + 'B'.repeat(20);
@@ -203,19 +204,20 @@ test('Claude access: a 2-hour session reads everything, sees its test bills mark
   assert.equal((await call(server, '/api/payables/whoami', { token })).status, 401, 'a new token ends sessions made with the old one');
 });
 
-test('Claude access: any write to a real bill is refused (route guard and model), and unknown write routes are refused by default', async () => {
+test('Claude access: a write to a real bill without a reason is refused (route guard and model), AI reads of real bills and unknown write routes are refused', async () => {
   process.env.PAYABLES_AGENT_TOKEN = AGENT_TOKEN;
   const db = fakeDb(); pool.query = db.query.bind(db);
   const real = await withRealBill(db);
   const before = JSON.stringify(db.bills.get(real.id));
   const server = app();
   const token = await agentSession(server);
-  for (const [method, url, body] of [['PUT', `/bills/${real.id}`, { total: 1 }], ['DELETE', `/bills/${real.id}`], ['POST', `/bills/${real.id}/pages`, { page_no: 1, image_data_url: JPEG }],
-    ['POST', `/bills/${real.id}/read`, {}], ['POST', '/bills/abc/read', {}], ['POST', '/some-future-write', {}]]) {
+  for (const [method, url, body, status, want] of [['PUT', `/bills/${real.id}`, { total: 1 }, 400, 'AGENT_REASON_REQUIRED'], ['DELETE', `/bills/${real.id}`, undefined, 400, 'AGENT_REASON_REQUIRED'],
+    ['POST', `/bills/${real.id}/pages`, { page_no: 1, image_data_url: JPEG }, 400, 'AGENT_REASON_REQUIRED'],
+    ['POST', `/bills/${real.id}/read`, {}, 403, 'AGENT_NO_READ_REQUEST'], ['POST', '/bills/abc/read', {}, 403, 'AGENT_READ_ONLY'], ['POST', '/some-future-write', {}, 403, 'AGENT_READ_ONLY']]) {
     const res = await call(server, `/api/payables${url}`, { method, token, body });
-    assert.equal(res.status, 403, `${method} ${url}`);
+    assert.equal(res.status, status, `${method} ${url}`);
     const json = await res.json();
-    assert.equal(json.code, 'AGENT_READ_ONLY'); assert.match(json.message, /บิลจริงอ่านได้อย่างเดียว/);
+    assert.equal(json.code, want, `${method} ${url}`);
   }
   assert.equal(JSON.stringify(db.bills.get(real.id)), before, 'the real bill is untouched');
   assert.equal(db.images.length, 0);
@@ -225,7 +227,7 @@ test('Claude access: any write to a real bill is refused (route guard and model)
     () => model.voidBill(db, { id: String(real.id), actor: claude }),
     () => model.uploadPage(db, { id: String(real.id), actor: claude, body: { page_no: 1, image_data_url: JPEG } }),
     () => model.readBill(db, { id: String(real.id), actor: claude, now: NOW }),
-  ]) await assert.rejects(action(), error => error.code === 'AGENT_READ_ONLY' && error.statusCode === 403);
+  ]) await assert.rejects(action(), error => ['AGENT_REASON_REQUIRED', 'AGENT_NO_READ_REQUEST'].includes(error.code) && [400, 403].includes(error.statusCode));
   assert.equal(JSON.stringify(db.bills.get(real.id)), before);
 });
 
@@ -312,7 +314,7 @@ test('Claude access: every request of the session is logged after it answers (al
   assert.deepEqual(rows, [
     { sid: true, method: 'POST', path: '/api/payables/agent/session', query_summary: null, status_code: 200, bill_id: null, action: 'session.create' },
     { sid: true, method: 'GET', path: '/api/payables/bills', query_summary: 'from=2026-12-01&to=2026-12-15&+1', status_code: 200, bill_id: null, action: 'GET /bills' },
-    { sid: true, method: 'PUT', path: `/api/payables/bills/${real.id}`, query_summary: null, status_code: 403, bill_id: real.id, action: 'PUT /bills/:id' },
+    { sid: true, method: 'PUT', path: `/api/payables/bills/${real.id}`, query_summary: null, status_code: 400, bill_id: real.id, action: 'PUT /bills/:id' },
     { sid: true, method: 'GET', path: '/api/payables/bills/999', query_summary: null, status_code: 404, bill_id: 999, action: 'GET /bills/:id' },
   ], 'PIN requests are not logged');
   assert.equal(new Set(db.agentLog.map(row => row.sid)).size, 1, 'one session id on every row');

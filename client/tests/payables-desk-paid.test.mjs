@@ -131,8 +131,8 @@ test('history: pay / edit pay / unpay / restore that cleared a stray mark read a
 test('page wiring: pay column, filter, stats, shop view, bulk pay/unpay, panel lock and controls, API, CSS', async () => {
   const page = await read('../src/pages/payables/PayablesDesk.jsx');
   const api = await read('../src/api/payables.js');
-  assert.match(api, /pay: \(id, body\) => data\(apiClient\.post\(`\$\{bill\(id\)\}\/pay`, body, config\(\)\)\)/);
-  assert.match(api, /unpay: id => data\(apiClient\.delete\(`\$\{bill\(id\)\}\/pay`, config\(\)\)\)/);
+  assert.match(api, /pay: \(id, body\) => written\(apiClient\.post\(`\$\{bill\(id\)\}\/pay`, body, writeConfig\(\)\)\)/);
+  assert.match(api, /unpay: id => written\(apiClient\.delete\(`\$\{bill\(id\)\}\/pay`, writeConfig\(\)\)\)/);
   assert.match(page, /<SortHead label="การจ่าย" field="pay" sort=\{sort\} onSort=\{onSort\} \/>/, 'sortable, and not hidden while the panel is open');
   assert.match(page, /<td className="pbd-date"><PayTag row=\{row\} today=\{today\} \/><\/td>/);
   assert.match(page, /PAY_FILTERS\.map\(item => <option key=\{item\.value\} value=\{item\.value\}>\{item\.label\}<\/option>\)/);

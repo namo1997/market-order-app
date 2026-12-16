@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { payablesAPI, payablesSession } from '../../api/payables';
+import { payablesAgent, payablesAPI, payablesSession } from '../../api/payables';
 import { compressImage } from '../receiving/image-utils';
 import { Icon, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, bangkokToday, billState, canSave, formBody, formOf, hasNote, message, needsPin, NOTE_MAX, NOTE_SHORTCUTS,
@@ -10,6 +10,7 @@ import { DELETED_LIMIT, EMPTY_FILTERS, LIST_LIMIT, PAID_NOTE_MAX, PAY_FILTERS, P
   filterSummary, filtersActive, firstDir, historyLine, isDuplicate, isPaid, mergeBill, paidInfo, payBody, payFormOf, payFormProblem, payLabel, payState, payStep, payTotals, pickedTotal,
   catalogShops, deskStateLabel, listQuery, longRange, longRangeShop, mergeShops, presetRange, rangeError, rangeLabel, readView, receivingDoc, restoreNote, restoreReport, rowWarnings, sentFull, sentLabel, shopOptions, shopSummary, sortRows, toCsv, unpayReport, uploadNote, viewToStore, warningBillId,
   warnCounts, warningText } from './payables-desk-logic';
+import { AGENT_REASON_MAX, reasonReady } from './payables-agent-logic';
 import '../receiving/receiving.css';
 import './payables.css';
 import './payables-desk.css';
@@ -343,7 +344,8 @@ function BillPanel({ id, today, leave, onClose, onChanged, onRemoved, onFail, on
           : history === null ? <p className="pbd-muted">กำลังโหลด…</p>
             : history.length ? <ol className="pbd-history-list">{history.map(event => {
               const line = historyLine(event, today);
-              return <li key={event.id}><time title={line.full}>{line.when}</time><span className="pbd-history-who">{line.who}</span><span>{line.what}</span></li>;
+              return <li key={event.id}><time title={line.full}>{line.when}</time><span className="pbd-history-who">{line.who}</span><span>{line.what}</span>
+                {line.reason && <span className="pbd-history-reason">{line.reason}</span>}</li>;
             })}</ol>
               : <p className="pbd-muted">ยังไม่มีประวัติ (บิลที่ทำก่อน 15 ธ.ค. 2569 ไม่มีบันทึก)</p>}
         <p className="pbd-muted pbd-history-pin">ทุกคนที่เข้าด้วย PIN บัญชีขึ้นชื่อเดียวกัน "บัญชี (PIN)"</p>
@@ -530,6 +532,12 @@ export function PayablesDesk() {
     return () => { alive = false; };
   }, [authed]);
   const agent = authed && who.agent && who.token === payablesSession.get();
+  // เหตุผลที่ Claude แก้บิลจริง (16 ธ.ค. 2569): ช่องนี้มีเฉพาะโหมด Claude · API ส่งเป็น header เฉพาะคำขอเขียนของ token ที่ยืนยันแล้วว่าเป็น Claude
+  // server ตอบว่าต้องมีเหตุผล = ข้อความผิดพลาดขึ้นตามปกติ และพาไปที่ช่องนี้
+  const [reason, setReason] = useState(() => payablesAgent.reason());
+  const reasonRef = useRef(null);
+  useEffect(() => { payablesAgent.set(agent ? who.token : ''); return () => payablesAgent.set(''); }, [agent, who.token]);
+  useEffect(() => { payablesAgent.onReasonMissing(() => reasonRef.current?.focus()); return () => payablesAgent.onReasonMissing(null); }, []);
   useEffect(() => {
     const text = viewToStore({ preset, range, filters, sort, view });
     if (!text) return;
@@ -756,7 +764,12 @@ export function PayablesDesk() {
   return <div className="solao pbd" lang="th" data-panel={activeId ? 'open' : undefined}>
     <header className="pbd-top">
       <div className="pbd-title"><span className="rc-brand">SOLAO</span><h1>วางบิลเจ้าหนี้ <small>แบบคอม</small></h1>
-        {agent && <span className="pbd-agent" role="status">โหมดทดสอบ · Claude</span>}</div>
+        {agent && <span className="pbd-agent" role="status">โหมดทดสอบ · Claude</span>}
+        {agent && <label className="pbd-agent-reason">เหตุผลที่แก้บิลจริง
+          <input ref={reasonRef} type="text" maxLength={AGENT_REASON_MAX} value={reason} placeholder="เช่น ทดสอบแก้ยอดตามที่เจ้าของสั่ง" aria-describedby="pbd-agent-reason-hint"
+            onChange={event => { setReason(event.target.value); payablesAgent.setReason(event.target.value); }} />
+          <small id="pbd-agent-reason-hint" className="pbd-muted">{reasonReady(reason) ? 'ส่งไปกับทุกการแก้บิลจริง และขึ้นในประวัติบิล' : 'ต้องมีอย่างน้อย 3 ตัว จึงแก้บิลจริงได้'}</small>
+        </label>}</div>
       <div className="pbd-row">
         <button type="button" className="pbd-btn pbd-primary" onClick={() => { setDone(''); setUpload(true); }}><Icon name="plus" />เพิ่มบิลจากไฟล์</button>
         <button type="button" className="pbd-btn" disabled={!filtered.length || view === 'deleted'} onClick={exportCsv}><Icon name="receipt" />ส่งออก CSV</button>

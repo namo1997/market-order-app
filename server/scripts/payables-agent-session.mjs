@@ -3,6 +3,8 @@
 // อ่าน token จากไฟล์ (PAYABLES_AGENT_TOKEN_FILE, ค่าเริ่มต้น ~/.config/payables-agent/token สิทธิ์ 600) → POST /api/payables/agent/session
 // พิมพ์เฉพาะ session token ทาง stdout (ใช้ใส่ header X-Payables-Token หรือ sessionStorage 'payables_token') ข้อผิดพลาดออก stderr
 // ไม่พิมพ์ token ของไฟล์ไม่ว่ากรณีใด · ไม่พึ่ง npm package
+// session นี้แก้บิลจริงได้ (16 ธ.ค. 2569) แต่ทุกคำขอเขียนบิลจริงต้องมี header X-Payables-Agent-Reason: encodeURIComponent('เหตุผล 3–200 ตัว')
+// และลงประวัติบิลที่คนบัญชีเห็น · บิลทดสอบไม่ต้องมีเหตุผล
 //
 //   node payables-agent-session.mjs https://<host>          # หรือตั้ง PAYABLES_BASE_URL
 import fs from 'node:fs/promises';

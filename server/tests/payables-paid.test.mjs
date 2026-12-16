@@ -250,7 +250,7 @@ test('re-pay edits the details and records what changed; identical details write
     changed: { paid_at: ['2026-12-14', '2026-12-15'], method: ['transfer', 'cash'], note: [null, 'เงินสดหน้าร้าน'] } });
   const cleared = await unpay(db, bill);
   assert.ok(!('paid_at' in cleared) && !('paid_method' in cleared), 'back to the unpaid answer');
-  assert.deepEqual(eventsOf(db, bill.id).at(-1).changes, { paid_at: '2026-12-15', method: 'cash' });
+  assert.deepEqual(eventsOf(db, bill.id).at(-1).changes, { paid_at: '2026-12-15', method: 'cash', note: 'เงินสดหน้าร้าน' }, 'the cleared pay note is kept in the history (16 ธ.ค. 2569)');
   assert.equal(eventsOf(db, bill.id).at(-1).action, 'unpay');
   await assert.rejects(unpay(db, bill), error => code('NOT_PAID')(error) && /ยังไม่ได้ทำเครื่องหมายจ่าย/.test(error.message));
   const items = (await model.billHistory(db, { id: String(bill.id), actor: human })).items;
@@ -290,7 +290,7 @@ test('summary: paid and unpaid amounts of saved bills, overall and per shop, for
   assert.deepEqual(keys.slice(0, 5), ['period', 'shops', 'total', 'bill_count', 'draft_count'], 'old fields first and unchanged; new ones appended');
 });
 
-test('Claude may mark paid only its own test bills (route guard and model); people never see a test bill or its pay history', async () => {
+test('Claude marks paid its test bills freely, but a real bill needs a reason (route guard and model); people never see a test bill or its pay history', async () => {
   process.env.PAYABLES_AGENT_TOKEN = AGENT_TOKEN;
   const db = fakeDb(); pool.query = db.query.bind(db);
   const server = app();
@@ -298,12 +298,12 @@ test('Claude may mark paid only its own test bills (route guard and model); peop
   const token = await agentSession(server);
   for (const [method, body] of [['POST', { paid_at: TODAY, method: 'cash' }], ['DELETE', undefined]]) {
     const res = await call(server, `/api/payables/bills/${real.id}/pay`, { method, token, body });
-    assert.equal(res.status, 403, method); assert.equal((await res.json()).code, 'AGENT_READ_ONLY');
+    assert.equal(res.status, 400, method); assert.equal((await res.json()).code, 'AGENT_REASON_REQUIRED');
   }
   assert.equal(db.bills.get(real.id).paid_at, null);
-  await assert.rejects(pay(db, real, undefined, claude), code('AGENT_READ_ONLY', 403));
+  await assert.rejects(pay(db, real, undefined, claude), code('AGENT_REASON_REQUIRED', 400));
   await pay(db, real);
-  await assert.rejects(unpay(db, real, claude), code('AGENT_READ_ONLY', 403));
+  await assert.rejects(unpay(db, real, claude), code('AGENT_REASON_REQUIRED', 400));
   const t = await savedBill(db, { ref: 'T-1', total: 42, actor: claude });
   const paid = await call(server, `/api/payables/bills/${t.id}/pay`, { method: 'POST', token, body: { paid_at: TODAY, method: 'other', note: 'ทดสอบ' } });
   assert.equal(paid.status, 200);

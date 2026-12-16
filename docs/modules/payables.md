@@ -23,11 +23,11 @@
 | `POST /pin` | ทุกคน | ผิด 5 ครั้ง/10 นาทีต่อเครื่อง หรือ 30 ครั้งรวม = รอ |
 | `POST /agent/session` | Claude (ทดสอบ) | `Authorization: Bearer <PAYABLES_AGENT_TOKEN>` → session 2 ชม. ใช้ใน `X-Payables-Token` · ไม่ได้ตั้ง env = 404 |
 | `GET /whoami` | ผู้ใช้ที่เข้าแล้ว | `{ name, agent }` (หน้าเว็บขึ้นป้าย "โหมดทดสอบ · Claude") |
-| `GET /agent/log?limit=` | session Claude เท่านั้น (คนอื่น 404) | บันทึกการเข้าของ Claude ใหม่สุดก่อน ไม่เกิน 500 |
+| `GET /agent/log?limit=&writes=1&real=1` | session Claude เท่านั้น (คนอื่น 404) | บันทึกการเข้าของ Claude ใหม่สุดก่อน ไม่เกิน 500 · `writes=1` เฉพาะคำขอที่ไม่ใช่ GET · `real=1` เฉพาะคำขอเขียนที่ชี้บิลจริง · มีช่อง `real_bill`, `reason` |
 | `GET /suppliers`, `GET /summary`, `GET /bills` | ผู้ใช้ | `summary`/`bills`: `from`+`to` (วันที่บนบิล) ไม่เกิน 62 วัน · ส่ง `supplier_key` ด้วย = ร้านเดียว ย้อนได้ถึง 366 วัน · `period`, `date`, `recent=1`, `deleted=1` |
 | `POST /bills`, `GET/PUT/DELETE /bills/:id` | ผู้ใช้ | บิลที่จ่ายแล้วแก้ร้าน/วันที่/ยอด และลบไม่ได้ (`PAID_LOCKED`) · `GET` คืนบิลที่ลบแล้วด้วย (หน้าคอมแสดงแบบอ่านอย่างเดียว) |
 | `POST /bills/:id/pages`, `GET /bills/:id/pages/:page` | ผู้ใช้ | รูปบิล |
-| `POST /bills/:id/read` | ผู้ใช้ | บิลทดสอบส่งให้ AI อ่านไม่ได้ (`AGENT_TEST_NO_READ`) |
+| `POST /bills/:id/read` | ผู้ใช้ | บิลทดสอบส่งให้ AI อ่านไม่ได้ (`AGENT_TEST_NO_READ`) · Claude ขอให้ AI อ่านบิลจริงไม่ได้ (`AGENT_NO_READ_REQUEST` 403) |
 | `POST /bills/:id/restore` | ผู้ใช้ | กลับเป็นสถานะก่อนลบ (ข้อมูลไม่ครบ = ร่าง) คำเตือนคิดใหม่ |
 | `GET /bills/:id/history` | ผู้ใช้ | |
 | `POST/DELETE /bills/:id/pay` | ผู้ใช้ | เฉพาะบิลบันทึกแล้ว · `paid_at` (ไม่เกินวันนี้ ย้อนได้ 400 วัน), `method` transfer/cash/cheque/other, `note` ≤ 255 · เป็นเครื่องหมายในบัญชีเท่านั้น ระบบไม่ได้จ่ายเงิน |
@@ -39,14 +39,15 @@
 - `PAYABLES_RUNNER_TOKEN` — ตัวอ่าน iMac อย่างน้อย 24 ตัว ไม่ตั้ง = `/runner/*` ตอบ 503
 - `PAYABLES_AI_READER` — `imac` (ค่าเริ่มต้น) หรือ `api`
 - `PAYABLES_AGENT_TOKEN` — ทางเข้าทดสอบของ Claude อย่างน้อย 32 ตัว ไม่มีค่าเริ่มต้น ไม่ตั้งหรือสั้นกว่า = ปิด (ทุกทางของ Claude ตอบ 404) · เปลี่ยนค่า = session เดิมใช้ไม่ได้ทันที (ผูกด้วย fingerprint `kid`) · ตั้งบน Railway ด้วย `--skip-deploys` ตามกติกาถือกุญแจ
+- `X-Payables-Agent-Reason` (header ไม่ใช่ env) — เหตุผลที่ Claude แก้บิลจริง ส่งแบบ `encodeURIComponent` (ภาษาไทยได้) ยาว 3–200 ตัวหลังถอด · session PIN ส่งมาก็ไม่มีผลและไม่ถูกเก็บ · หน้าคอมโหมด Claude มีช่อง "เหตุผลที่แก้บิลจริง" (sessionStorage `payables_agent_reason`)
 - ตัวช่วยขอ session: `node server/scripts/payables-agent-session.mjs https://<host>` (หรือ `PAYABLES_BASE_URL`) อ่าน token จากไฟล์ `PAYABLES_AGENT_TOKEN_FILE` (ค่าเริ่มต้น `~/.config/payables-agent/token` สิทธิ์ 600 เท่านั้น) พิมพ์เฉพาะ session ไม่พิมพ์ token · https เท่านั้น (http ได้แค่ localhost) ไม่ตาม redirect
 - LINE: `PAYABLES_LINE_CHANNEL_SECRET`, `PAYABLES_LINE_CHANNEL_ACCESS_TOKEN`, `PAYABLES_LINE_ALLOWED_LOGIN_IDS`, `LINE_LOGIN_REDIRECT_URI`
 
 ## ตาราง (สร้าง/เติมเองตอนเรียกครั้งแรก `ensurePayablesTables`)
 - `receiving_payable_bills` — บิล · `status` draft/saved/void · คอลัมน์ที่เติมภายหลัง (ALTER ADD COLUMN ครั้งเดียว ตรวจ `INFORMATION_SCHEMA.COLUMNS` ก่อน): คิวอ่าน `read_keep_date`, `read_auto_save`, `ocr_claim`, `ocr_claimed_at`, `ocr_queued_at`, `ocr_attempts`, `ocr_error`; LINE `source`, `line_message_id`; `is_test` (บิลทดสอบของ Claude); ลบ/กู้คืน `voided_at`, `voided_by_name`, `status_before_void`; จ่ายแล้ว `paid_at`, `paid_method`, `paid_note`, `paid_by_name`, `paid_marked_at`
 - `receiving_payable_bill_images` — รูปบิล (MEDIUMBLOB) + `sha256` · index `idx_payable_image_sha (sha256)` (15 ธ.ค. 2569 ใช้หา "รูปเดียวกัน"; ตารางเดิมสร้างครั้งเดียวแบบ online `ALGORITHM=INPLACE LOCK=NONE` ด้วย connection ที่รอ lock ไม่เกิน 5 วินาที สร้างไม่ได้ = ข้ามไป ลองใหม่ตอนเซิร์ฟเวอร์เริ่มครั้งหน้า)
-- `receiving_payable_bill_events` — ประวัติบิล (`changes_json` เก็บแค่ช่องที่เปลี่ยน) · `idx_payable_event_bill (bill_id, id)`
-- `receiving_payable_agent_log` — ทุกคำขอของ session Claude (ทาง ชื่อ query ที่อนุญาต ผลตอบ เลขบิล; ไม่เก็บ token/ค่าใน query/body) ไม่มีหน้าให้ผู้ใช้ดู
+- `receiving_payable_bill_events` — ประวัติบิล (`changes_json` เก็บแค่ช่องที่เปลี่ยน; Claude แก้บิลจริง = มี `agent_reason`, กู้คืนที่ไม่ส่งเข้าคิว AI = `read_skipped: 'agent'`) · `idx_payable_event_bill (bill_id, id)`
+- `receiving_payable_agent_log` — ทุกคำขอของ session Claude (ทาง ชื่อ query ที่อนุญาต ผลตอบ เลขบิล; ไม่เก็บ token/ค่าใน query/body) ไม่มีหน้าให้ผู้ใช้ดู · คอลัมน์ที่เติมภายหลัง `real_bill` (1 = คำขอเขียนที่ชี้บิลจริง), `reason` (เหตุผลที่ส่งมา) · คำขอที่ถูกปฏิเสธก็บันทึกพร้อมรหัสผล
 - `receiving_payable_line_users`, `receiving_payable_line_links`, `receiving_payable_line_notices` — ช่องทาง LINE OA
 - อ่านอย่างเดียว: `supplier_masters`, `product_groups`, `receiving_documents`
 
@@ -62,7 +63,10 @@
 | `NO_TOTAL`, `SUM_MISMATCH`, `TOTAL_FROM_LINES`, `NOT_A_BILL`, `NO_DATE`, `DATE_ODD`, `DATE_DIFFERS`, `NO_SHOP` | เรื่องยอด/วันที่/ร้าน | ไม่ได้ |
 
 ## กติกา (ห้ามผิด)
-- บิลทดสอบ (`is_test = 1`, สร้างจาก session Claude เท่านั้น): คนทั่วไป/ตัวอ่าน iMac/LINE ไม่เห็น ทุกคำสั่งรายการ/สรุป/คิวต่อท้าย `AND is_test = 0` · Claude อ่านได้ทุกบิล เขียนได้เฉพาะบิลทดสอบ · บิลจริงไม่ถูกเทียบบิลซ้ำกับบิลทดสอบ แต่บิลทดสอบเทียบกับบิลจริงได้
+- บิลทดสอบ (`is_test = 1`, สร้างจาก session Claude เท่านั้น): คนทั่วไป/ตัวอ่าน iMac/LINE ไม่เห็น ทุกคำสั่งรายการ/สรุป/คิวต่อท้าย `AND is_test = 0` · Claude อ่านได้ทุกบิล สร้างได้แค่บิลทดสอบ (เปลี่ยน `is_test` ไม่ได้ทั้งสองทาง) · บิลจริงไม่ถูกเทียบบิลซ้ำกับบิลทดสอบ แต่บิลทดสอบเทียบกับบิลจริงได้
+- Claude แก้บิลจริง (เจ้าของสั่ง 16 ธ.ค. 2569 "ทางเข้าของผมสำหรับเทสต์ สามารถแก้ไขได้ด้วยแต่มี log บันทึก"): ได้เฉพาะ `PUT`/`DELETE /bills/:id`, `POST /bills/:id/pages`, `POST /bills/:id/restore`, `POST`/`DELETE /bills/:id/pay` ด้วยกติกาเดียวกับคน (`PAID_LOCKED`, `NOT_SAVED`, `NOT_PAID`, คำเตือนคิดใหม่) · ต้องมีเหตุผล ไม่มี/สั้น/ถอดไม่ได้ = 400 `AGENT_REASON_REQUIRED` ไม่เปลี่ยนอะไร · ทั้งคำขออยู่ใน transaction เดียวกับประวัติบิล ประวัติเขียนไม่ได้ = ย้อนทั้งหมด (500 `AGENT_EVENT_FAILED`) · คนบัญชีเห็น "Claude (ทดสอบ)" และเหตุผลในประวัติของบิลนั้น (ตั้งใจ: แก้บิลจริงต้องไม่มีวันมองไม่เห็น)
+- Claude แก้บิลจริงต้องย้อนได้จากประวัติ: รูปบิลจริง **เพิ่มหน้าใหม่ได้ แทนหน้าเดิมไม่ได้** (409 `AGENT_NO_PAGE_REPLACE` รูปเดิมไม่หาย; UNIQUE `(bill_id, page_no)` กันสองคำขอพร้อมกัน) · แก้บิลเก็บ ก่อน→หลัง ทุกช่องที่เปลี่ยน รวม `supplier_key` และ `total_source` · ยกเลิกจ่ายเก็บหมายเหตุการจ่ายเดิม · เลขบิลใน path ต้องเป็นตัวเลขแบบปกติ (`%35`, `05`, `5%20` = 403 `AGENT_READ_ONLY`) ให้บันทึกของ Claude ชี้บิลถูกเสมอ
+- Claude กับบิลจริงห้ามทำให้มีงานเข้าคิว iMac หรือข้อความ LINE: ขอให้ AI อ่านไม่ได้ (`AGENT_NO_READ_REQUEST`) · บิลที่รอ AI อ่าน/กำลังอ่านแก้ไม่ได้ (409 `AGENT_BILL_READING`) · กู้คืนบิลที่ลบระหว่างรออ่าน = ไม่เข้าคิวใหม่ (`ocr_status` 'none') · ทางเขียนอื่นทั้งหมด (ไม่ชี้บิล หรือทางใหม่ใต้ `/bills/:id`) = 403 `AGENT_READ_ONLY` "ทางนี้ Claude ใช้ไม่ได้"
 - บิลซ้ำ: บิลที่ลบแล้ว (`void`) ไม่นับ · ใบอื่นใบเดียวขึ้นเตือนข้อเดียว (รูปเดียวกัน > เลขที่เดียวกัน > ร้าน/วัน/ยอด) แต่ละแบบไม่เกิน 3 ใบ · เลขที่เทียบแบบไม่สนช่องว่าง ขีด จุด # และตัวพิมพ์
 - คำเตือนเป็นภาพตอนคิด: คิดใหม่เมื่ออ่านผล AI แก้บิล หรือกู้คืนเท่านั้น บิลที่วางก่อนไม่รู้ว่ามีใบใหม่มาซ้ำ และคำเตือนค้างแม้อีกใบถูกลบ/แก้ไปแล้ว (หน้าคอมเปิด "เปิดบิล #x" ได้แม้ใบนั้นถูกลบ แสดงว่า "ถูกลบแล้ว")
 - ใบรับของ: เทียบยอดเฉพาะใบรับที่วันที่ (บนบิล ไม่มี = วันที่รับของ) ห่างจากวันที่บิลนี้ไม่เกิน 31 วัน และมียอดทั้งสองฝั่ง (เลขที่ของร้านวนใหม่ได้) · มีใบรับที่ยอดตรงอีกใบ = ไม่ขึ้นยอดไม่ตรง · ค้นใบรับไม่ได้ = ไม่มีเตือน การบันทึกไม่พัง
