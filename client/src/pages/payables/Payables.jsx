@@ -7,8 +7,9 @@ import { ReceivingDialog } from '../receiving/ReceivingDialog';
 import { GlassBar, PrimaryAction, IconButton, Icon, EmptyState, Toast, Segmented } from '../../design';
 import { CYCLE_HINT, CYCLE_LABEL, DROP_MEMORY_KEY, DROP_PLACES, DROP_SECTIONS, NO_DROP_TEXT, deferredNote, dropOfRow, isShopKey, monthCycleTag, otherCycle, placeLabel,
   placeSplitLine, placeTable, readDropMemory, rememberDrop, rememberedDrop, validDrop, SETTINGS_FILTERS, monthlyCount, setByText, settingsRows,
-  DROP_PAIRS, MULTI_DROP_TEXT, PORTION_NOTE, amountOf, choiceBody, dropDetail, dropLabel, hasPortions, multiReady, pairKey, pickedPairs, portionText, splitSaveReason, splitTag,
-  startSplit, togglePair } from './payables-logic';
+  DROP_PAIRS, MULTI_DROP_TEXT, PORTION_NOTE, amountOf, choiceBody, dropDetail, dropLabel, hasPortions, multiReady, pairKey, pickedPairs, portionText, splitTag,
+  startSplit, togglePair, BACK_DELETED, BACK_KEPT, BACK_LABEL, backFailed, backPlan, dropChanged, dropText, formProblem, moneyError, paidRow, restoreDrop, roundPay,
+  shopPayText } from './payables-logic';
 import { SplitEditor } from './payables-split';
 import { ThemeButton } from './payables-theme';
 import { usePayablesTheme } from './use-payables-theme';
@@ -223,13 +224,14 @@ function BatchView({ batch, onNext, onFinish, onClose, onOpen, onDelete, busy, e
 }
 
 // ที่ลงของ 2 ขั้น (เจ้าของ 16 ธ.ค. 2569): 1 คันคลอง/สันกำแพง → 2 ผลิต/หน้าร้าน/ส่วนกลาง · เปลี่ยนที่ = ล้างส่วน (ต้องเลือกใหม่)
+// uxfix1 (H07): แตะที่ที่เลือกอยู่ซ้ำ = กลับเป็น "ไม่ระบุ" (ทางถอยเมื่อเลือกที่แล้วไม่อยากเลือกส่วน)
 function DropPicker({ value, onChange, compact = false }) {
   const place = value?.place || '', section = value?.section || '';
   return <div className="pb-drop" data-compact={compact || undefined}>
-    <span className="pb-step-label"><b>1</b>ที่ลงของ</span>
-    <div className="pb-drop-row" role="group" aria-label="ที่ลงของ">
+    <span className="pb-step-label"><b>1</b>ที่ลงของ{place && <small className="pb-drop-hint"> · แตะซ้ำ = ไม่ระบุ</small>}</span>
+    <div className="pb-drop-row" role="group" aria-label="ที่ลงของ (แตะที่ที่เลือกอยู่ซ้ำ = ไม่ระบุ)">
       {DROP_PLACES.map(item => <button key={item.value} type="button" className="pb-drop-button sg-press" aria-pressed={place === item.value}
-        onClick={() => onChange({ place: item.value, section: place === item.value ? section : '' })}>{item.label}</button>)}
+        onClick={() => onChange(place === item.value ? { place: '', section: '' } : { place: item.value, section: '' })}>{item.label}</button>)}
     </div>
     <span className="pb-step-label"><b>2</b>{place ? `ส่วน · ${placeLabel(place)}` : 'ส่วน · เลือกที่ลงของก่อน'}</span>
     <div className="pb-drop-row" role="group" aria-label="ส่วน">
@@ -271,11 +273,11 @@ function RoundShop({ shop, round, total, monthly, onOpen, onChanged, onFail }) {
       <span className="pb-shop-name">{shop.supplier_name}{cycle === 'month' && !monthly && <small className="pb-cycle-tag">{monthCycleTag(round)}</small>}</span>
       <strong className="pb-shop-total">{shop.saved.length ? baht(shop.total) : '—'}</strong>
       <span className="pb-share" aria-hidden="true"><i style={{ width: `${sharePercent(shop.total, total)}%` }} /></span>
-      <small>{shop.saved.length} บิล{shop.drafts.length ? ` · ร่าง ${shop.drafts.length}` : ''}</small>
+      <small>{shop.saved.length} บิล{shop.drafts.length ? ` · ร่าง ${shop.drafts.length}` : ''}{shopPayText(shop) && <b className="pb-shop-pay" data-paid={shop.unpaid_count === 0 || undefined}> · {shopPayText(shop)}</b>}</small>
     </summary>
     <ul>{[...shop.saved, ...shop.drafts].map(row => <li key={row.id}>
-      <button type="button" onClick={() => onOpen(row.id)} data-state={row.status}>
-        <span>{thaiDay(row.doc_date)}<small>{row.doc_ref || 'ไม่มีเลขที่'}{row.status === 'saved' ? '' : ` · ${billState(row)}`} · {dropLabel(row) || NO_DROP_TEXT}{row.note ? ` · หมายเหตุ: ${row.note}` : ''}</small>
+      <button type="button" onClick={() => onOpen(row.id)} data-state={row.status} data-paid={paidRow(row) || undefined}>
+        <span>{thaiDay(row.doc_date)}<small>{paidRow(row) && <b className="pb-paid-tag">จ่ายแล้ว · </b>}{row.doc_ref || 'ไม่มีเลขที่'}{row.status === 'saved' ? '' : ` · ${billState(row)}`} · {dropLabel(row) || NO_DROP_TEXT}{row.note ? ` · หมายเหตุ: ${row.note}` : ''}</small>
           {portionText(row) && <small className="pb-portion">{portionText(row)}</small>}</span>
         <strong>{amountOf(row) == null ? '—' : baht(amountOf(row))}</strong>
       </button>
@@ -319,6 +321,9 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
   const tag = shop => (shopCycle(shop) === 'month' ? ` (${monthCycleTag(round)})` : '');
   // ภายใต้ที่ลงของที่เลือก: บิลแบ่งหลายที่นับเฉพาะส่วนของที่นี้ (server ส่ง drop_amount) — บอกให้รู้ว่ายอดเป็นส่วน
   const portions = place !== 'all' && hasPortions([...(state?.data?.items || []), ...(monthly?.items || [])]);
+  // uxfix1 (H01): ตัวเลขใหญ่ = ยังต้องจ่าย (server summarize: unpaid_total) · จ่ายแล้วบางใบ/ครบ = บรรทัดรอง
+  const pay = roundPay(totals);
+  const monthPay = roundPay(monthly);
   return <section className="rc-stack pb-round" aria-labelledby="pb-summary-title">
     <div className="pb-noprint rc-stack">
       <div className="pb-bill-head">
@@ -333,10 +338,12 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
       <Segmented label="ที่ลงของ" value={place} onChange={setPlace} options={PLACE_SWITCH} />
       <div className="pb-round-hero" aria-live="polite">
         <span className="pb-round-due"><Icon name="calendar" />จ่าย {thaiDay(round.pay)}{due && <b>{due}</b>}</span>
-        <strong className="pb-round-amount">{state ? baht(totals.total) : '…'}<small>บาท{placeName ? ` · ${placeName}` : ''}</small></strong>
+        <strong className="pb-round-amount">{state ? baht(pay.owed) : '…'}<small>บาท · ยังต้องจ่าย{placeName ? ` · ${placeName}` : ''}</small></strong>
+        {state && pay.note && <span className="pb-round-paid" data-state={pay.state}>{pay.state === 'all' && <Icon name="check" />}{pay.note}</span>}
         <span className="pb-round-stats"><span><b>{paidShops}</b> ร้าน</span><span><b>{savedCount}</b> บิล</span></span>
         {draftCount > 0 && <span className="pb-round-drafts"><Icon name="warning" />ร่าง {draftCount} ใบ ยังไม่นับ</span>}
-        {split && <span className="pb-round-split">{split}</span>}
+        {/* uxfix1b: ตัวเลขใหญ่คือยังต้องจ่าย แต่บรรทัดนี้เป็นยอดบันทึกแล้วแยกตามที่ลงของ — บอกให้ชัด */}
+        {split && <span className="pb-round-split">บันทึกแล้ว: {split}</span>}
         {portions && <span className="pb-round-split">{PORTION_NOTE}</span>}
       </div>
       {note && <Toast onDismiss={() => setNote('')}>{note}</Toast>}
@@ -346,7 +353,8 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
       {/* รอบ 1–15: ร้านเดือนละครั้งไม่นับในยอดรอบนี้ แต่ต้องเห็นว่ามีอยู่ (ไม่ให้เงินหายเงียบ) */}
       {deferred.length > 0 && <section className="pb-deferred" aria-labelledby="pb-deferred-title">
         <h2 id="pb-deferred-title">ร้านวางบิลเดือนละครั้ง · ยอดสะสมเดือนนี้</h2>
-        <p>{deferredNote(round)} · รวม {baht(monthly.total)} บาท {monthly.bill_count} บิล{monthly.draft_count ? ` · ร่าง ${monthly.draft_count}` : ''}</p>
+        <p>{deferredNote(round)} · รวม {baht(monthly.total)} บาท {monthly.bill_count} บิล{monthly.draft_count ? ` · ร่าง ${monthly.draft_count}` : ''}
+          {monthPay.state === 'some' && ` · จ่ายแล้ว ${baht(monthPay.paid)} (${monthPay.paidCount} บิล) · ยังต้องจ่าย ${baht(monthPay.owed)}`}{monthPay.state === 'all' && ' · จ่ายครบแล้ว'}</p>
         {deferred.map(shop => <RoundShop key={shop.supplier_key} shop={shop} round={round} total={monthly.total} monthly onOpen={onOpen} onChanged={changed} onFail={switchFailed} />)}
       </section>}
       <GlassBar label="รอบจ่าย" className="pb-actions">
@@ -356,10 +364,11 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
     {/* print-document = กติกาพิมพ์กลางของแอป (index.css): ตอนพิมพ์เห็นเฉพาะส่วนนี้ */}
     {state && <div className="pb-print print-document" aria-hidden="true">
       <h2>สรุปวางบิลเจ้าหนี้ · {round.label} · {placeName || 'ทุกที่ลงของ'}</h2>
-      <p>กำหนดจ่าย {thaiDay(round.pay)} · ยอดรวม {baht(totals.total)} บาท · {savedCount} บิล{draftCount ? ` · ร่างยังไม่บันทึก ${draftCount} ใบ (ไม่รวมในยอด)` : ''}{portions ? ` · ${PORTION_NOTE}` : ''}</p>
-      <table><thead><tr><th>ร้าน</th><th>บิล</th><th>ยอด (บาท)</th></tr></thead>
-        <tbody>{shops.filter(shop => shop.saved.length).map(shop => <tr key={shop.supplier_key}><td>{shop.supplier_name}{tag(shop)}</td><td>{shop.saved.length}</td><td>{baht(shop.total)}</td></tr>)}</tbody>
-        <tfoot><tr><td>รวม</td><td>{savedCount}</td><td>{baht(totals.total)}</td></tr></tfoot></table>
+      <p>กำหนดจ่าย {thaiDay(round.pay)} · ยอดรวม {baht(totals.total)} บาท · จ่ายแล้ว {baht(pay.paid)} บาท ({pay.paidCount} บิล) · <b>ยังต้องจ่าย {baht(pay.owed)} บาท</b> · {savedCount} บิล{draftCount ? ` · ร่างยังไม่บันทึก ${draftCount} ใบ (ไม่รวมในยอด)` : ''}{portions ? ` · ${PORTION_NOTE}` : ''}</p>
+      <table><thead><tr><th>ร้าน</th><th>บิล</th><th className="pb-num">ยอด (บาท)</th><th className="pb-num">จ่ายแล้ว</th><th className="pb-num">ยังต้องจ่าย</th></tr></thead>
+        <tbody>{shops.filter(shop => shop.saved.length).map(shop => <tr key={shop.supplier_key}><td>{shop.supplier_name}{tag(shop)}</td><td>{shop.saved.length}</td><td className="pb-num">{baht(shop.total)}</td>
+          <td className="pb-num">{baht(shop.paid_total)}</td><td className="pb-num">{baht(shop.unpaid_total)}</td></tr>)}</tbody>
+        <tfoot><tr><td>รวม</td><td>{savedCount}</td><td className="pb-num">{baht(totals.total)}</td><td className="pb-num">{baht(pay.paid)}</td><td className="pb-num">{baht(pay.owed)}</td></tr></tfoot></table>
       {place === 'all' && <section>
         <h3>แยกตามที่ลงของ (ยอดบันทึกแล้ว บาท)</h3>
         <table><thead><tr><th>ที่ลงของ</th>{DROP_SECTIONS.map(item => <th key={item.value}>{item.label}</th>)}<th>ยังไม่ระบุส่วน</th><th>รวม</th></tr></thead>
@@ -367,16 +376,18 @@ function RoundSummary({ round, today, onRound, onBack, onOpen, onFail }) {
             {row.cells.map((value, index) => <td key={index}>{value === null ? '' : baht(value)}</td>)}<td>{baht(row.total)}</td></tr>)}</tbody></table>
       </section>}
       {shops.filter(shop => shop.saved.length).map(shop => <section key={shop.supplier_key}>
-        <h3>{shop.supplier_name}{tag(shop)} · {baht(shop.total)}</h3>
-        <table><thead><tr><th>วันที่บิล</th><th>เลขที่</th><th>ที่ลงของ</th><th>ยอด (บาท)</th></tr></thead>
+        <h3>{shop.supplier_name}{tag(shop)} · {baht(shop.total)}{shopPayText(shop) ? ` · ${shopPayText(shop)}` : ''}</h3>
+        <table><thead><tr><th>วันที่บิล</th><th>เลขที่</th><th>ที่ลงของ</th><th>จ่าย</th><th>ยอด (บาท)</th></tr></thead>
           <tbody>{shop.saved.map(row => <tr key={row.id}><td>{thaiDay(row.doc_date)}</td><td>{row.doc_ref || '—'}</td><td>{dropDetail(row) || 'ยังไม่ระบุ'}</td>
+            <td>{paidRow(row) ? 'จ่ายแล้ว' : 'ยังไม่จ่าย'}</td>
             <td>{baht(amountOf(row))}{portionText(row) ? ` (จากบิล ${baht(row.total)})` : ''}</td></tr>)}</tbody></table>
       </section>)}
       {deferred.length > 0 && <section>
         <h3>ร้านวางบิลเดือนละครั้ง (ไม่รวมในยอดรอบนี้) · {deferredNote(round)}</h3>
-        <table><thead><tr><th>ร้าน</th><th>บิล</th><th>ยอดสะสม (บาท)</th></tr></thead>
-          <tbody>{deferred.map(shop => <tr key={shop.supplier_key}><td>{shop.supplier_name}</td><td>{shop.saved.length}{shop.drafts.length ? ` (+ร่าง ${shop.drafts.length})` : ''}</td><td>{baht(shop.total)}</td></tr>)}</tbody>
-          <tfoot><tr><td>รวม</td><td>{monthly.bill_count}</td><td>{baht(monthly.total)}</td></tr></tfoot></table>
+        <table><thead><tr><th>ร้าน</th><th>บิล</th><th className="pb-num">ยอดสะสม (บาท)</th><th className="pb-num">จ่ายแล้ว</th><th className="pb-num">ยังต้องจ่าย</th></tr></thead>
+          <tbody>{deferred.map(shop => <tr key={shop.supplier_key}><td>{shop.supplier_name}</td><td>{shop.saved.length}{shop.drafts.length ? ` (+ร่าง ${shop.drafts.length})` : ''}</td><td className="pb-num">{baht(shop.total)}</td>
+            <td className="pb-num">{baht(shop.paid_total)}</td><td className="pb-num">{baht(shop.unpaid_total)}</td></tr>)}</tbody>
+          <tfoot><tr><td>รวม</td><td>{monthly.bill_count}</td><td className="pb-num">{baht(monthly.total)}</td><td className="pb-num">{baht(monthPay.paid)}</td><td className="pb-num">{baht(monthPay.owed)}</td></tr></tfoot></table>
       </section>}
     </div>}
   </section>;
@@ -458,7 +469,7 @@ export function Payables() {
   const sourceRef = useRef('camera');
   const pickSource = value => { sourceRef.current = value; setSource(value); };
   const navigate = useNavigate();
-  const freshBill = useRef(null);
+  const [freshId, setFreshId] = useState(null); // บิลที่เพิ่งถ่ายในหน้านี้ (ย้อนกลับ = เก็บไว้รอ AI หรือยกเลิก ตาม backPlan)
   const [tick, setTick] = useState(0);
   const commits = useRef(Promise.resolve());
   const reads = useRef(Promise.resolve());
@@ -542,7 +553,7 @@ export function Payables() {
     setPicking(true);
     try {
       const created = await payablesAPI.create(supplierKey, date, choiceBody(drop));
-      freshBill.current = created.id;
+      setFreshId(created.id);
       showBill(created);
       await sendAndRead(created, 1, file);
     } finally { setPicking(false); }
@@ -571,7 +582,7 @@ export function Payables() {
   // ใบถัดไป: กด "สแกนบิล" ที่หน้าแรก หรือใช้ "หลายบิล" ถ้าร้านเดียวหลายใบ
   const save = () => run(async () => {
     const saved = await payablesAPI.update(bill.id, formBody(form, 'saved'));
-    freshBill.current = null;
+    setFreshId(null);
     if (dropOfRow(saved) && isShopKey(saved.supplier_key)) saveDropMemory(saved.supplier_key, dropOfRow(saved));
     setDone(`บันทึกแล้ว · ${saved.supplier_name} ${baht(saved.total)} · ${thaiDay(saved.doc_date)}`);
     patchById(saved.id, { state: 'saved', bill: saved });
@@ -590,13 +601,21 @@ export function Payables() {
   };
   // ย้อนกลับ = ยกเลิก (เจ้าของ 11 ธ.ค. 69): ไม่เก็บที่แก้; บิลที่เพิ่งถ่ายแล้วยังไม่บันทึกถูกลบทิ้ง
   // บิลเดิมที่เปิดจากรายการ (หรือจากชุดหลายบิล) แค่ปิด ไม่ลบ
+  // uxfix1 (H05): บิลที่เพิ่งถ่ายแต่ยังรอ AI อ่าน = เก็บไว้ (ขึ้นการ์ดใน "ล่าสุด" ยอดขึ้นเองเมื่ออ่านเสร็จ) — เดิมลบทิ้งเงียบๆ
+  // · ลบจริงเฉพาะใบที่ AI อ่านแล้วแต่ยังไม่บันทึก และบอก "ยกเลิกบิลแล้ว" หลังลบสำเร็จเท่านั้น (ไม่สำเร็จ = บอกว่าบิลยังอยู่)
   const cancelBill = () => {
     const target = bill;
-    const fresh = target && freshBill.current === target.id && target.status !== 'saved';
-    freshBill.current = null;
+    const plan = backPlan(target, freshId);
+    setFreshId(null);
     setBill(null); setError(''); setConfirmDelete(false); setZoom(null);
-    if (fresh) { payablesAPI.remove(target.id).catch(() => {}); setDone('ยกเลิกบิลแล้ว'); }
+    if (plan === 'keep') setDone(BACK_KEPT);
+    if (plan === 'delete') {
+      setDone('');
+      payablesAPI.remove(target.id).then(() => setDone(BACK_DELETED), failure => { if (needsPin(failure)) fail(failure); else setError(backFailed(message(failure))); })
+        .finally(() => setTick(value => value + 1));
+    }
   };
+  const backPlanNow = backPlan(bill, freshId);
   // ลบจากการ์ด (ปัดซ้ายแล้วแตะ "ลบ"): ในชุดหลายบิลการ์ดขีดฆ่าเป็น "ลบแล้ว" · หน้าแรกโหลดรายการใหม่
   const removeCard = id => run(async () => { await payablesAPI.remove(id); patchById(id, { state: 'deleted' }); setDone('ลบบิลแล้ว'); if (!batch) await load(); });
   const openBill = id => run(async () => { setDone(''); showBill(await payablesAPI.get(id)); });
@@ -723,7 +742,7 @@ export function Payables() {
     <main className="rc-main rc-stack">
       {bill || reading || picking ? <section className="rc-stack" aria-labelledby="pb-bill-title">
         <div className="pb-bill-head">
-          <IconButton icon="back" label="ย้อนกลับ (ยกเลิก)" disabled={busy || reading} onClick={cancelBill} />
+          <IconButton icon="back" label={BACK_LABEL[backPlanNow]} disabled={busy || reading} onClick={cancelBill} />
           <h1 id="pb-bill-title">{(bill && form.supplier_key !== PENDING_SHOP_KEY && form.supplier_name) || bill?.supplier_name || 'บิลใหม่'}</h1>
         </div>
         {error && <Toast status="error">{error}</Toast>}
@@ -731,7 +750,7 @@ export function Payables() {
           {/* รูปบิล แตะดูเต็มจอ · ปุ่มแก้รูปย้ายไปพับไว้ล่างสุด ให้หน้านี้เหลือแค่ ตรวจ → บันทึก */}
           {bill.pages?.length > 0 && <div className="pb-pages">{bill.pages.map(page => <BillPage key={page.id} id={bill.id} page={page.page_no} onZoom={setZoom} />)}</div>}
           {!inQueue(bill) && <p className="pb-next-step"><Icon name="check" />ตรวจวันที่กับยอด แล้วกด "บันทึก"</p>}
-          {inQueue(bill) && <p className="pb-queue" role="status"><span className="sg-spinner" aria-hidden="true" />{bill.ocr_status === 'reading' ? 'AI บน iMac กำลังอ่าน' : 'รอ AI บน iMac อ่าน'} · กลับไปถ่ายใบอื่นได้</p>}
+          {inQueue(bill) && <p className="pb-queue" role="status"><span className="sg-spinner" aria-hidden="true" />{bill.ocr_status === 'reading' ? 'AI บน iMac กำลังอ่าน' : 'รอ AI บน iMac อ่าน'} · กลับไปถ่ายใบอื่นได้ บิลนี้เก็บไว้ ยอดขึ้นเองเมื่ออ่านเสร็จ</p>}
           {/* เลือกร้านแล้ว (บิลจาก LINE) = เตือน "ไม่รู้ร้าน" หายทันที ไม่ต้องรอบันทึก */}
           {(() => { const shown = (bill.warnings || []).filter(warning => warning.code !== 'NO_SHOP' || form.supplier_key === PENDING_SHOP_KEY);
             return shown.length > 0 && <ul className="pb-warnings">{shown.map((warning, index) => <li key={index} data-code={warning.code}><Icon name="warning" />{warning.message}</li>)}</ul>; })()}
@@ -745,13 +764,18 @@ export function Payables() {
             {pickable(readDate, today) && readDate !== form.doc_date && <button type="button" className="pb-use-bill-date sg-press" onClick={() => setForm(current => ({ ...current, doc_date: readDate }))}>
               <Icon name="receipt" />ใช้วันที่ตามบิล {thaiDay(readDate)}</button>}
           </div>
-          <label className="pb-field">ยอดรวม (บาท)<input className="pb-amount" inputMode="decimal" value={form.total} onChange={event => setForm({ ...form, total: event.target.value })} /></label>
+          <label className="pb-field">ยอดรวม (บาท)<input className="pb-amount" inputMode="decimal" value={form.total} aria-invalid={moneyError(form.total) ? true : undefined}
+            aria-describedby={moneyError(form.total) ? 'pb-amount-error' : undefined} onChange={event => setForm({ ...form, total: event.target.value })} />
+            {moneyError(form.total) && <small id="pb-amount-error" className="pb-field-error" role="alert">{moneyError(form.total)}</small>}</label>
           <label className="pb-field">เลขที่บิล<input maxLength={100} value={form.doc_ref} onChange={event => setForm({ ...form, doc_ref: event.target.value })} /></label>
           {/* ที่ลงของ (16 ธ.ค. 69): ไม่ระบุก็บันทึกได้ — ป้ายเตือนเบาๆ ไม่ใช่คำเตือนเรื่องเงิน */}
           {/* แบ่งหลายที่ (16 ธ.ค. 69): บิลเดียวของลงหลายที่ → แถวละที่พร้อมยอด รวมต้องเท่ายอดบิลจึงบันทึกได้ */}
           {form.drop_split ? <div className="pb-field"><SplitEditor form={form} lines={bill.lines} disabled={busy} onChange={setForm} /></div>
             : <div className="pb-field">{!(form.drop_place && form.drop_section) && <span className="pb-drop-none">{NO_DROP_TEXT}</span>}
               <DropPicker compact value={{ place: form.drop_place, section: form.drop_section }} onChange={drop => setForm(current => ({ ...current, drop_place: drop.place, drop_section: drop.section }))} />
+              {/* uxfix1 (H07): เปลี่ยนจากที่เดิมแล้ว = คืนค่าเดิมได้แตะเดียว */}
+              {dropChanged(form) && <button type="button" className="pb-chip pb-drop-restore" onClick={() => setForm(current => restoreDrop(current))}>
+                คืนค่าเดิม: {dropText({ drop_place: form.had_place, drop_section: form.had_section })}</button>}
               <button type="button" className="pb-chip pb-split-start" onClick={() => setForm(current => startSplit(current))}>แบ่งหลายที่ (ของลงหลายที่ในบิลเดียว)</button></div>}
           {/* หมายเหตุ + ปุ่มลัด (เจ้าของ 15 ธ.ค. 69): บิลไม่ตรง ของไม่ครบ ฯลฯ — เก็บไปกับบิลตอนกด "บันทึก" */}
           <div className="pb-field"><label className="pb-field">หมายเหตุ (ถ้ามี)
@@ -773,7 +797,7 @@ export function Payables() {
             </div>
           </details>
           <GlassBar label="บันทึกบิล" className="pb-actions">
-            {splitSaveReason(form) && <span className="pb-save-reason" role="status">{splitSaveReason(form)}</span>}
+            {formProblem(form) && <span className="pb-save-reason" role="status">{formProblem(form)}</span>}
             <PrimaryAction icon="check" busy={busy} busyLabel="กำลังบันทึก" disabled={!canSave(form)} onClick={save}>บันทึก</PrimaryAction>
           </GlassBar>
         </>}

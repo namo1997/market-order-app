@@ -1,4 +1,4 @@
-import { addDays, baht, daysBefore, deferredNote, DROP_NONE, DROP_PLACES, DROP_SECTIONS, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY, parseMoney, pickable, placeLabel, roundOf,
+import { addDays, amountProblem, baht, daysBefore, deferredNote, dropProblem, DROP_NONE, DROP_PLACES, DROP_SECTIONS, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY, parseMoney, pickable, placeLabel, roundOf,
   sectionLabel, shiftRound, thaiDay, validDay, validDrop, amountOf, dropLabel, isSplit, MULTI_DROP_TEXT, splitAddsUp, splitMatches, splitPortion, splitText } from './payables-logic.js';
 
 // วางบิลเจ้าหนี้แบบคอม (เจ้าของ 15 ธ.ค. 69 "สร้างหน้าเวอร์ชั่นคอมสำหรับจัดการได้หลากหลาย แยกจากแบบมือถือ")
@@ -315,9 +315,29 @@ export const shopOptions = rows => [...new Map(rows.filter(row => row.status !==
   .map(([key, name]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name, 'th'));
 
 // บันทึกหลายใบทีละครั้ง: เฉพาะใบที่ยังไม่บันทึก มีร้าน วันที่ และยอดแล้ว และ AI อ่านเสร็จแล้ว
-export const bulkSavable = row => row.status !== 'saved' && row.status !== 'void' && deskStatus(row) !== 'reading'
-  && row.supplier_key !== PENDING_SHOP_KEY && validDay(row.doc_date) && row.total != null && row.total !== '' && Number.isFinite(Number(row.total))
-  && splitAddsUp(row); // แบ่งหลายที่ที่ยังไม่ครบ/ไม่เท่ายอดบิล บันทึกไม่ได้ (server ตอบ SPLIT_SUM) — เปิดแก้ทีละใบ
+// uxfix1 (16 ธ.ค. 69 H03): ใบที่มีคำเตือน (บิลซ้ำทุกแบบ ยอดไม่ตรงใบรับ ฯลฯ — ชุดเดียวกับเครื่องหมายในตาราง) ไม่บันทึกแบบหลายใบ ต้องเปิดดูทีละใบ
+// เหตุที่ข้าม: saved = บันทึกอยู่แล้ว/ลบแล้ว · reading = AI ยังอ่าน · warn = มีคำเตือน · missing = ยังไม่มียอด/ร้าน/วันที่ (หรือแบ่งหลายที่ไม่ครบ) · '' = บันทึกได้
+export function bulkSaveSkip(row) {
+  if (!row || row.status === 'saved' || row.status === 'void') return 'saved';
+  if (deskStatus(row) === 'reading') return 'reading';
+  if (rowWarnings(row).length) return 'warn';
+  if (row.supplier_key === PENDING_SHOP_KEY || !validDay(row.doc_date) || row.total == null || row.total === '' || !Number.isFinite(Number(row.total))) return 'missing';
+  if (!splitAddsUp(row)) return 'missing'; // แบ่งหลายที่ที่ยังไม่ครบ/ไม่เท่ายอดบิล บันทึกไม่ได้ (server ตอบ SPLIT_SUM) — เปิดแก้ทีละใบ
+  return '';
+}
+export const bulkSavable = row => bulkSaveSkip(row) === '';
+// นับเหตุที่ข้ามของใบที่เลือก (ใช้ทั้งก่อนกดและข้อความหลังบันทึก)
+export function bulkSaveSkips(rows = []) {
+  const count = { warn: 0, missing: 0, saved: 0, reading: 0 };
+  for (const row of rows) { const why = bulkSaveSkip(row); if (why) count[why] += 1; }
+  return count;
+}
+const SKIP_TEXT = [['warn', 'ที่มีคำเตือน (เปิดดูทีละใบ)'], ['missing', 'ที่ยังไม่มียอด/ร้าน/วันที่'], ['reading', 'ที่ AI ยังอ่าน'], ['saved', 'ที่บันทึกอยู่แล้ว']];
+// "ข้าม 2 ใบที่มีคำเตือน (เปิดดูทีละใบ) · 1 ใบที่ยังไม่มียอด/ร้าน/วันที่" · ไม่มีที่ข้าม = ''
+export function bulkSkipText(count, { saved = true } = {}) {
+  const parts = SKIP_TEXT.filter(([key]) => (saved || key !== 'saved') && count?.[key]).map(([key, text]) => `${count[key]} ใบ${text}`);
+  return parts.length ? `ข้าม ${parts.join(' · ')}` : '';
+}
 
 // ยอดรวมของบิลที่เลือก (ทั้งบันทึกแล้วและร่าง) · missing = ใบที่ยังไม่มียอด (ไม่ได้รวม)
 export function pickedTotal(rows = []) {
@@ -349,9 +369,12 @@ export const bulkEditOf = ({ date = '', shop = null, phrases = [], text = '', dr
   notes: notePhrases([...phrases, text]),
   // ที่ลงของ (16 ธ.ค. 69): ต้องครบทั้ง 2 ขั้น · ไม่ล็อกตามเครื่องหมายจ่าย (บิลที่จ่ายแล้วก็ตั้งได้)
   drop: validDrop(drop) ? { place: drop.place, section: drop.section } : null,
+  // uxfix1 (H07): เลือกที่แล้วยังไม่เลือกส่วน = ส่งไม่ได้ (เดิมทิ้งที่ลงของเงียบๆ แล้วแก้อย่างอื่นต่อ)
+  ...(!validDrop(drop) && drop?.place ? { drop_half: drop.place } : {}),
 });
 // ยังส่งไม่ได้เพราะอะไร ('' = พร้อม)
 export function bulkEditProblem(edit, today) {
+  if (edit.drop_half) return `ที่ลงของ: เลือกส่วนของ${placeLabel(edit.drop_half) || 'ที่ลงของ'}ก่อน`;
   if (!edit.doc_date && !edit.shop && !edit.notes.length && !edit.drop) return 'เลือกอย่างน้อย 1 อย่างที่จะแก้';
   if (edit.doc_date && !pickable(edit.doc_date, today)) return 'วันที่ต้องไม่เกินวันนี้ และย้อนได้ไม่เกิน 400 วัน';
   if (edit.notes.join(' · ').length > NOTE_MAX) return `หมายเหตุยาวเกิน ${NOTE_MAX} ตัวอักษร`;
@@ -480,7 +503,8 @@ export const csvName = (from, to, shopName = '') => {
 // ยอดในฟอร์มแบบคอม: พิมพ์ได้ทั้ง 1,234.50 และ 1234.5 (ใช้ตัวแปลงเดียวกับมือถือ)
 export const moneyOk = value => Number.isFinite(parseMoney(value));
 // เก็บร่าง: ต้องมีวันที่ และยอดต้องว่างหรือเป็นตัวเลข — ยอดที่พิมพ์ผิดรูปแบบ (เช่น "12o") ห้ามส่ง เพราะ server จะเก็บเป็น "ไม่มียอด" ทับยอดเดิม
-export const draftOk = form => validDay(form.doc_date) && (String(form.total ?? '').trim() === '' || moneyOk(form.total));
+// uxfix1: ยอดแถวแบ่งหลายที่ผิดรูปแบบก็ห้าม (เดิมส่งเป็น null ทับยอดเดิม) · เลือกที่แล้วยังไม่เลือกส่วน = ห้าม (เดิมเก็บค่าเก่า)
+export const draftOk = form => validDay(form.doc_date) && (String(form.total ?? '').trim() === '' || moneyOk(form.total)) && !amountProblem(form) && !dropProblem(form);
 // server ส่งรายการช่วงวันที่ได้ไม่เกิน 2000 ใบ (listBills) — ชนเพดาน = ยอดรวมไม่ครบ ต้องเตือน
 export const LIST_LIMIT = 2000;
 // ข้อความหลังเพิ่มบิลจากไฟล์: ใบที่ขอให้ AI อ่านไม่สำเร็จต้องบอก ไม่รวมไปกับ "AI กำลังอ่าน"

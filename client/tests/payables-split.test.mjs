@@ -185,7 +185,8 @@ test('wiring: phone form and desk panel share one editor; the editor only uses s
     assert.match(page, /import \{ SplitEditor \} from '\.\/payables-split'/);
     assert.match(page, /<SplitEditor form=\{form\} lines=\{bill\.lines\}/);
     assert.match(page, /startSplit\(current\)/);
-    assert.match(page, /splitSaveReason\(form\)/, 'the reason save is blocked is shown');
+    // uxfix1 (16 ธ.ค. 69): มือถือแสดง formProblem(form) (= ที่ลงของครึ่งๆ / ยอดผิดรูปแบบ / splitSaveReason) — หน้าคอมยังเรียก splitSaveReason ตรงๆ
+    assert.match(page, /splitSaveReason\(form\)|formProblem\(form\)/, 'the reason save is blocked is shown');
   }
   assert.match(editor, /เติมยอดที่เหลือ/); assert.match(editor, /กลับเป็นที่เดียว/); assert.match(editor, /aria-live="polite"/);
   assert.match(phone, /pickedPairs\(ask\.picked\)/); assert.match(phone, /if \(drop && !multi\) saveDropMemory/, '"หลายที่" is not remembered');

@@ -352,6 +352,51 @@ test('summary, list and round answer the same: split bills match by row, money u
   assert.equal(roundAll.totals.total, 4870); assert.ok(roundAll.items.every(item => !('drop_amount' in item)));
 });
 
+// uxfix1 (16 ธ.ค. 2569 H01): หน้ารอบจ่ายมือถือใช้ unpaid_total เป็นตัวเลขใหญ่ — ต้องได้ จ่ายแล้ว + ยังต้องจ่าย = ยอด (เป็นสตางค์)
+// ทุกตัวกรองที่ลงของ ทั้งยอดรวมและรายร้าน รวมบิลแบ่งหลายที่ที่จ่ายแล้ว (นับส่วนของที่นั้น) และทศนิยมที่บวกแล้วเพี้ยนง่าย (0.1 + 0.2)
+test('uxfix1: paid + unpaid = total in satang for summary and round, overall and per shop, under every place filter (split portions included)', async () => {
+  const db = fakeDb(); december(db);
+  put(db, { doc_date: '2026-12-09', total: 100.3, drop_split: [{ place: 'kk', section: 'front', amount: 33.1 }, { place: 'sk', section: 'central', amount: 67.2 }], paid_at: '2026-12-10' });
+  put(db, { doc_date: '2026-12-10', total: 0.1, drop_place: 'sk', drop_section: 'central', paid_at: '2026-12-11', supplier_key: 'sm:2', supplier_name: SHOPS[2] });
+  put(db, { doc_date: '2026-12-11', total: 0.2, drop_place: 'sk', drop_section: 'central', supplier_key: 'sm:2', supplier_name: SHOPS[2] });
+  put(db, { doc_date: '2026-12-12', total: 0.7, drop_split: [{ place: 'kk', section: 'production', amount: 0.3 }, { place: 'kk', section: 'central', amount: 0.4 }] });
+  const sat = value => Math.round(Number(value) * 100);
+  const adds = (label, part) => {
+    assert.equal(sat(part.paid_total) + sat(part.unpaid_total), sat(part.total), `${label}: ${part.paid_total} + ${part.unpaid_total} = ${part.total}`);
+    assert.equal(part.paid_count + part.unpaid_count, part.bill_count, `${label}: counts`);
+  };
+  const filters = [{}, { drop_place: 'kk' }, { drop_place: 'sk' }, { drop_place: 'sk', drop_section: 'central' }, { drop_place: 'kk', drop_section: 'front' }, { drop_place: 'none' }];
+  for (const filter of filters) {
+    const label = JSON.stringify(filter);
+    const summary = await model.summary(db, { query: { ...RANGE, ...filter }, actor: human });
+    adds(`summary ${label}`, summary);
+    const round = await model.roundView(db, { query: { round: '2026-12-1', ...filter }, actor: human });
+    adds(`round ${label}`, round.totals);
+    for (const shop of round.totals.shops) adds(`round ${label} ${shop.supplier_key}`, shop);
+    // ตัวเลขของรอบตรงกับรายการที่หน้าเว็บได้ (ส่วนของที่นี้ภายใต้ตัวกรอง) — มือถือรวมใหม่จากรายการได้ตัวเลขเดียวกัน
+    const amount = item => ('drop_amount' in item ? item.drop_amount : item.total);
+    const saved = round.items.filter(item => item.status === 'saved');
+    assert.equal(saved.filter(item => item.paid_at).reduce((sum, item) => sum + sat(amount(item)), 0), sat(round.totals.paid_total), `round ${label}: paid from items`);
+    assert.equal(saved.filter(item => !item.paid_at).reduce((sum, item) => sum + sat(amount(item)), 0), sat(round.totals.unpaid_total), `round ${label}: unpaid from items`);
+  }
+  const sk = await model.roundView(db, { query: { round: '2026-12-1', drop_place: 'sk' }, actor: human });
+  assert.deepEqual([sk.totals.total, sk.totals.paid_total, sk.totals.unpaid_total], [1667.5, 1567.3, 100.2], 'sk: 1,500 + 67.20 + 0.10 paid · 100 + 0.20 unpaid');
+});
+
+// uxfix1 (H07): ฟอร์มใหม่ส่ง null/null เมื่อคนตั้งใจเปลี่ยนบิลที่มีที่เดียวเป็น "ไม่ระบุ" — server ล้างที่เดียวจริง ลงประวัติ และไม่แตะบิลแบ่งหลายที่
+test('uxfix1: intentional "none" (null/null) clears a single place and is recorded; the same body leaves a split bill alone; one-sided pairs are refused', async () => {
+  const db = fakeDb(); const b = december(db);
+  const cleared = await model.updateBill(db, { id: String(b.kkFront), actor: human, body: { doc_ref: 'K-1', note: '', total: 200, status: 'saved', drop_place: null, drop_section: null }, now: NOW });
+  assert.deepEqual([cleared.drop_place, cleared.drop_section, cleared.drop_split], [null, null, null]);
+  assert.deepEqual([db.bills.get(b.kkFront).drop_place, db.bills.get(b.kkFront).drop_section], [null, null]);
+  assert.deepEqual(db.events.at(-1).changes, { doc_ref: [null, 'K-1'], drop_place: ['kk', null], drop_section: ['front', null] });
+  const kept = await model.updateBill(db, { id: String(b.split), actor: human, body: { drop_place: null, drop_section: null }, now: NOW });
+  assert.deepEqual(kept.drop_split, KK_SK);
+  assert.throws(() => dropEditsFromBody({ drop_place: 'sk' }), code('VALIDATION_FAILED'));
+  assert.throws(() => dropEditsFromBody({ drop_place: 'sk', drop_section: '' }), code('VALIDATION_FAILED'));
+  assert.throws(() => dropEditsFromBody({ drop_place: 'sk', drop_section: null }), code('VALIDATION_FAILED'));
+});
+
 test('routes: bad split → 422 VALIDATION_FAILED with a Thai message; unequal save → 422 SPLIT_SUM; valid split round-trips', async () => {
   const db = fakeDb(); pool.query = db.query.bind(db);
   const server = express(); server.use('/api/payables', payablesRoutes);

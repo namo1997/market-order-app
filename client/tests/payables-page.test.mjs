@@ -129,10 +129,12 @@ test('payables back: every screen has a back button, back cancels, and the phone
   assert.match(page, /<PinGate onDone=\{[^}]*\}\} onBack=\{goLogin\} \/>/, 'PIN screen → login');
   assert.match(page, /<IconButton icon="back" label="ย้อนกลับ" onClick=\{onBack\} \/><h1>วางบิลเจ้าหนี้<\/h1>/);
   assert.match(page, /<IconButton icon="back" label="ย้อนกลับ" onClick=\{goLogin\} \/><h1>วางบิลเจ้าหนี้<\/h1>/, 'home → login');
-  assert.match(page, /label="ย้อนกลับ \(ยกเลิก\)" disabled=\{busy \|\| reading\} onClick=\{cancelBill\}/, 'bill → cancel');
+  // uxfix1 (16 ธ.ค. 69 H05): ป้ายปุ่มตามสิ่งที่จะเกิดจริง (ปิด / เก็บไว้รอ AI / ยกเลิกลบ) — ตรรกะอยู่ที่ backPlan (เทสต์ใน payables-uxfix1.test.mjs)
+  assert.match(page, /label=\{BACK_LABEL\[backPlanNow\]\} disabled=\{busy \|\| reading\} onClick=\{cancelBill\}/, 'bill → cancel');
   assert.match(page, /<IconButton icon="back" label="ย้อนกลับ \(ยกเลิก\)" onClick=\{onClose\} \/>/, 'many bills → cancel, also while a photo is held');
-  assert.match(page, /const fresh = target && freshBill\.current === target\.id && target\.status !== 'saved';/, 'a just-photographed unsaved bill is dropped');
-  assert.match(page, /if \(fresh\) \{ payablesAPI\.remove\(target\.id\)/);
+  // uxfix1: บิลที่เพิ่งถ่ายและ AI อ่านแล้วยังลบเหมือนเดิม แต่ใบที่ยังรอ AI เก็บไว้ · "ยกเลิกบิลแล้ว" หลังลบสำเร็จเท่านั้น
+  assert.match(page, /const plan = backPlan\(target, freshId\);/, 'a just-photographed unsaved bill is dropped (unless AI is still reading it)');
+  assert.match(page, /if \(plan === 'delete'\) \{[\s\S]{0,80}payablesAPI\.remove\(target\.id\)\.then\(\(\) => setDone\(BACK_DELETED\)/);
   assert.doesNotMatch(page, /payablesAPI\.update\(bill\.id, formBody\(form, bill\.status\)\)/, 'back never keeps edits');
   assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(zoom \|\| dropAsk \|\| askDay \|\| showShops \|\| bill \|\| batch \|\| round \|\| settings\)\)/);
 });

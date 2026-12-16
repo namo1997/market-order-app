@@ -42,7 +42,8 @@ test('theme scope: only the payables .solao roots get data-theme (phone, desk, b
   assert.equal((phone.match(/<ThemeButton theme=\{theme\} onChange=\{changeTheme\} \/><\/header>/g) || []).length, 2);
   assert.match(phone, /const \[theme, changeTheme, themeValue\] = usePayablesTheme\(\);\n  const \[settings, setSettings\]/, 'hook before the PIN early return');
   assert.match(desk, /if \(!authed\) return <div className="solao pbd" data-theme=\{themeValue\} lang="th"><div className="pbd-pin-theme"><ThemeButton theme=\{theme\} onChange=\{changeTheme\} \/><\/div>/);
-  assert.match(desk, /<div className="solao pbd" lang="th" data-theme=\{themeValue\} data-panel=/);
+  // uxfix1 (16 ธ.ค. 69): หน้าคอมมี print-document ที่กล่องนอกสุด (พิมพ์ได้ ไม่ว่างเปล่า) — data-theme ยังอยู่ที่กล่องเดียวกัน
+  assert.match(desk, /<div className="solao pbd print-document" lang="th" data-theme=\{themeValue\} data-panel=/);
   assert.match(desk, /<ThemeButton theme=\{theme\} onChange=\{changeTheme\} className="pbd-btn" \/>/);
   assert.match(link, /data-theme=\{themeValue\}/); assert.match(link, /<ThemeButton theme=\{theme\} onChange=\{changeTheme\} \/>/);
   for (const source of [phone, desk, link]) assert.doesNotMatch(source, /documentElement|theme-preference/);

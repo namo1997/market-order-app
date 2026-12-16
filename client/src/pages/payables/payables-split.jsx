@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { SPLIT_MAX, addSplitRow, applyLines, baht, fillRemainder, helperLines, linesRemainder, pairKey, pairLabel, pairsFor, removeSplitRow, setSplitRow, splitStatus,
+import { SPLIT_MAX, addSplitRow, applyLines, baht, fillRemainder, helperLines, linesRemainder, moneyError, pairKey, pairLabel, pairsFor, removeSplitRow, setSplitRow, splitStatus,
   toSingle } from './payables-logic';
 
 // ตัวแก้ "แบ่งหลายที่" (เจ้าของ 16 ธ.ค. 2569 "ใน 1 บิลสินค้าเก็บหลายที่" → แบ่งยอดในบิลเดียว) ใช้ทั้งฟอร์มมือถือและแผงขวาหน้าคอม
@@ -31,13 +31,14 @@ export function SplitEditor({ form, onChange, lines = [], disabled = false }) {
           {pairsFor(rows, index).map(pair => <option key={pairKey(pair)} value={pairKey(pair)}>{pair.label}</option>)}
         </select>
         <input className="pb-split-amount" inputMode="decimal" aria-label={`ยอดของ ${pairLabel(row)} (บาท)`} placeholder="ยอด (บาท)" value={row.amount} disabled={disabled}
+          aria-invalid={moneyError(row.amount) ? true : undefined} aria-describedby={`${id}-status`}
           onChange={event => change(setSplitRow(form, index, { amount: event.target.value }))} />
         <button type="button" className="pb-chip pb-split-fill" disabled={disabled} onClick={() => change(fillRemainder(form, index))}>เติมยอดที่เหลือ</button>
         <button type="button" className="pb-split-remove" aria-label={`เอา ${pairLabel(row)} ออก`} disabled={disabled} onClick={() => change(removeSplitRow(form, index))}>×</button>
       </li>)}
     </ol>
     <button type="button" className="pb-chip pb-split-add" disabled={disabled || rows.length >= SPLIT_MAX} onClick={() => change(addSplitRow(form))}>+ เพิ่มที่</button>
-    <p className="pb-split-status" data-state={status.state} aria-live="polite">{status.line}</p>
+    <p className="pb-split-status" id={`${id}-status`} data-state={status.state} aria-live="polite">{status.line}</p>
     {helper.length > 0 && <details className="pb-split-lines">
       <summary>แบ่งจากรายการในบิล ({helper.length})</summary>
       <p className="pb-split-hint">เลือกว่าแต่ละรายการเป็นของที่ไหน ยอดของที่นั้นจะเป็นผลรวมรายการที่เลือก</p>

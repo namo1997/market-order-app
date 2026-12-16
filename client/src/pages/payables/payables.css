@@ -5,7 +5,7 @@
 .solao .pb-stepper { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: stretch; gap: var(--sg-space-2); width: 100%; }
 .solao .pb-step { display: grid; place-items: center; width: 56px; min-height: 60px; padding: 0; color: var(--sg-text); background: var(--sg-surface);
   border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-md); cursor: pointer; }
-.solao .pb-step:disabled { color: var(--sg-muted); border-color: var(--sg-line); opacity: .45; cursor: default; }
+.solao .pb-step:disabled { color: var(--sg-muted); border-color: var(--sg-line); opacity: .6; cursor: default; }
 .solao .pb-step.pb-next svg { transform: scaleX(-1); }
 .solao .pb-step:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
 .solao .pb-date-pick { position: relative; display: flex; align-items: center; justify-content: center; gap: var(--sg-space-3); min-height: 60px; min-width: 0; padding: var(--sg-space-2) var(--sg-space-3);
@@ -15,7 +15,7 @@
 .solao .pb-date-text small { font-size: var(--sg-type-caption); color: var(--sg-muted); }
 .solao .pb-date-pick[data-empty] { border-color: var(--sg-review); border-width: 2px; }
 .solao .pb-date-pick[data-empty] strong { color: var(--sg-review); }
-.solao .rc-option-card:disabled { opacity: .45; cursor: default; }
+.solao .rc-option-card:disabled { opacity: .6; cursor: default; }
 .solao .pb-date-pick:focus-within { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
 .solao .pb-date-pick input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .solao .pb-date-pick input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
@@ -26,7 +26,7 @@
 .solao .pb-day, .solao .pb-chip { position: relative; flex: 0 0 auto; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   min-height: var(--sg-touch); min-width: 64px; padding: var(--sg-space-2) var(--sg-space-3); scroll-snap-align: start;
   font: inherit; font-size: var(--sg-type-label); color: var(--sg-text); background: var(--sg-surface); border: 1px solid var(--sg-control-border); border-radius: var(--sg-radius-pill); cursor: pointer; }
-.solao .pb-day small { font-size: 11px; }
+.solao .pb-day small { font-size: 14px; }
 .solao .pb-day[aria-pressed='true'], .solao .pb-chip[aria-pressed='true'] { background: var(--sg-action); color: var(--sg-on-action); border-color: var(--sg-action); font-weight: 700; }
 .solao .pb-day[aria-pressed='true'] small { color: inherit; }
 .solao .pb-day:focus-visible, .solao .pb-chip:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
@@ -90,7 +90,7 @@
 /* เลขขั้นตอนในชีตหลายบิล: 1 วันที่ → 2 ร้าน */
 .solao .pb-step-label { display: flex; align-items: center; gap: var(--sg-space-2); font-weight: 600; }
 .solao .pb-step-label b { display: grid; place-items: center; flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--sg-action); color: var(--sg-on-action); font-size: var(--sg-type-label); }
-.solao .pb-chip small { font-size: 11px; }
+.solao .pb-chip small { font-size: 14px; }
 .solao .pb-chip[aria-pressed='true'] small { color: inherit; }
 /* การ์ดแบบประวัติ (หน้าแรก + ถ่ายหลายบิล): ชื่อร้าน+ยอด บรรทัดบน · วันที่+ป้ายสถานะ บรรทัดล่าง */
 .solao .pb-recent-title { margin: var(--sg-space-2) 0 0; font-size: var(--sg-type-label); font-weight: 600; color: var(--sg-muted); }
@@ -175,6 +175,7 @@
   .solao .pb-print th:last-child, .solao .pb-print td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
   .solao .pb-print tfoot td { font-weight: 700; border-top: 1pt solid #000; }
   .solao .pb-print tr { break-inside: avoid; }
+  .solao .pb-print th.pb-num, .solao .pb-print td.pb-num { text-align: right; font-variant-numeric: tabular-nums; } /* uxfix1: ยอด/จ่ายแล้ว/ยังต้องจ่าย ชิดขวา */
 }
 
 /* คีย์บอร์ดมือถือ: แถบล่างลอยเหนือคีย์บอร์ด (--pb-keyboard วัดจาก visualViewport ใน Payables.jsx) */
@@ -211,7 +212,7 @@
 .solao .pb-drop-button { min-height: 56px; padding: var(--sg-space-2); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); color: var(--sg-text); font: inherit; font-weight: 600; font-size: var(--sg-type-title); cursor: pointer; }
 .solao .pb-drop[data-compact] .pb-drop-button { min-height: var(--sg-touch); font-size: var(--sg-type-body); }
 .solao .pb-drop-button[aria-pressed='true'] { background: var(--sg-action); color: var(--sg-on-action); border-color: var(--sg-action); }
-.solao .pb-drop-button:disabled { opacity: 0.45; cursor: default; }
+.solao .pb-drop-button:disabled { opacity: 0.6; cursor: default; }
 .solao .pb-drop-button:focus-visible { outline: 3px solid var(--sg-focus); outline-offset: 2px; }
 .solao .pb-drop-none { justify-self: start; padding: 2px var(--sg-space-3); border-radius: var(--sg-radius-pill); background: var(--sg-surface-secondary); color: var(--sg-muted); font-size: var(--sg-type-caption); }
 .solao .pb-drop-skip { position: relative; align-self: center; cursor: pointer; }
@@ -250,6 +251,30 @@
 .solao .rc-morning > .pb-bill-head { flex-wrap: wrap; row-gap: var(--sg-space-2); }
 .solao .rc-morning > .pb-bill-head h1 { flex: 1 0 auto; white-space: nowrap; }
 .solao .pb-round-link + .pb-settings-link { margin-left: 0; }
+
+/* ---- อ่านง่าย (เจ้าของ 17 ธ.ค. 2569 "ui สี ฟอนต์ การแสดงผล ยังอ่านยาก") ----
+   ตัวหนังสือใหญ่ขึ้นทั้งหน้ามือถือ (ทับ token เฉพาะหน้าวางบิล ไม่แตะ tokens.css ที่ใช้ร่วมกับระบบรับของ) */
+.solao.pb-app { --sg-type-caption: .9375rem; --sg-type-label: 1rem; --sg-type-body: 1.0625rem; }
+/* สีป้ายเขียว/เหลือง/แดง เข้มขึ้น (ธีมสว่าง ≥ 7:1) · ธีมมืดใช้ค่าเดิม · ใบพิมพ์กลับเป็นค่าเดิม (!important ในชุดพิมพ์) */
+.solao.pb-app:not([data-theme='dark']) { --sg-ok: #0f5032; --sg-review: #6b4500; --sg-error: #8a1c2c; }
+.solao.pb-app ::placeholder { color: var(--sg-muted); opacity: 1; }
+/* ป้ายทอง "อีก n วัน" ในกล่องรอบจ่าย: ตัวหนังสือดำสนิท (เดิม #1b1b1b ได้ 6.3:1 → 7.7:1) */
+.solao .pb-round-due b { color: #000; }
+/* ตัวเลขเงินไม่ขาดกลางตัวเลข (receiving.css ตั้ง overflow-wrap: anywhere ให้ทั้งหน้า) — ตัดคำเฉพาะเมื่อไม่มีทางอื่น */
+.solao.rc-app.pb-app { overflow-wrap: break-word; }
+.solao .pb-round-amount { flex-wrap: wrap; column-gap: var(--sg-space-2); row-gap: 0; font-size: clamp(30px, 10vw, 44px); }
+.solao .pb-round-amount, .solao .pb-batch-sum-amount { white-space: nowrap; }
+.solao .pb-round-amount small, .solao .pb-batch-sum-amount small { white-space: normal; }
+/* การ์ดร้านหน้าแรก: บรรทัดรอง (จำนวนบิล · ช่วงวันที่) อ่านครบ ขึ้นบรรทัดใหม่ได้ ป้ายสถานะตกบรรทัดทั้งป้าย */
+.solao .pb-card-sub { flex-wrap: wrap; row-gap: var(--sg-space-1); }
+.solao .pb-card-sub > span:first-child { overflow: visible; text-overflow: clip; white-space: normal; }
+/* ธีมมืด: กล่องสรุปรอบจ่าย/ยอดรวมหลายบิล เปลี่ยนจากถมฟ้าอ่อน (จ้าตา) เป็นน้ำเงินเข้ม ตัวหนังสือสว่าง ขอบฟ้าให้ยังเด่น · ปุ่มหลักคงเดิม */
+@media screen {
+  .solao.pb-app[data-theme='dark'] :is(.pb-round-hero, .pb-batch-sum) { background: #1e3168; color: #f7f5f0; box-shadow: inset 0 0 0 2px var(--sg-action); }
+}
+@media screen and (prefers-color-scheme: dark) {
+  .solao.pb-app:not([data-theme]) :is(.pb-round-hero, .pb-batch-sum) { background: #1e3168; color: #f7f5f0; box-shadow: inset 0 0 0 2px var(--sg-action); }
+}
 
 /* แบ่งหลายที่ (16 ธ.ค. 2569): ตัวแก้ที่ใช้ร่วมกันทั้งฟอร์มมือถือและแผงขวาหน้าคอม · สีจากตัวแปรธีม ใช้ได้ทั้งสว่างและมืด · มือถือ 375px แถวพับลงบรรทัดใหม่ */
 .solao .pb-split { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); color: var(--sg-text); }
@@ -294,3 +319,16 @@
   .solao .pb-split-lines li select { grid-column: 1 / -1; }
   .solao .pb-multi-grid { grid-template-columns: 1fr 1fr; }
 }
+
+/* uxfix1 (16 ธ.ค. 2569): รอบจ่ายแยกจ่ายแล้ว/ยังต้องจ่าย · ช่องยอดผิดรูปแบบ · ที่ลงของแตะซ้ำ = ไม่ระบุ / คืนค่าเดิม */
+.solao .pb-round-paid { display: inline-flex; align-items: center; gap: 6px; font-size: var(--sg-type-label); font-variant-numeric: tabular-nums; }
+.solao .pb-round-paid .sg-icon, .solao .pb-round-paid svg { width: 18px; height: 18px; }
+.solao .pb-shop-pay { font-weight: 600; color: var(--sg-text); }
+.solao .pb-shop-pay[data-paid] { color: var(--sg-ok); }
+.solao .pb-paid-tag { font-weight: 600; color: var(--sg-ok); }
+.solao .pb-shop li button[data-paid] strong { color: var(--sg-muted); }
+.solao .pb-field-error { display: block; margin-top: 4px; color: var(--sg-error); font-size: var(--sg-type-caption); font-weight: 500; }
+.solao .pb-amount[aria-invalid='true'], .solao .pb-split-amount[aria-invalid='true'] { border-color: var(--sg-error) !important; box-shadow: 0 0 0 1px var(--sg-error); }
+.solao .pb-drop-hint { color: var(--sg-muted); font-weight: 400; }
+.solao .pb-drop-restore { justify-self: start; }
+
