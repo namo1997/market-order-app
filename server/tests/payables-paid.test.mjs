@@ -116,7 +116,7 @@ function fakeDb() {
     }
     if (s.startsWith('SELECT id, doc_ref,') || s.startsWith('SELECT DISTINCT b.id, b.status')) return [[]];
     if (s.includes('FROM receiving_documents')) return [[]];
-    if (s.startsWith('SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills')) {
+    if (s.startsWith('SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid')) {
       const inRange = s.includes('BETWEEN') ? b => b.doc_date >= params[0] && b.doc_date <= params[1] : b => b.period === params[0];
       return [[...bills.values()].filter(b => b.status !== 'void' && inRange(b) && seen(b))
         .map(b => ({ supplier_key: b.supplier_key, supplier_name: b.supplier_name, status: b.status, total: b.total, paid: b.paid_at ? 1 : 0 }))];
@@ -281,7 +281,7 @@ test('summary: paid and unpaid amounts of saved bills, overall and per shop, for
     assert.deepEqual([people.total, people.bill_count, people.draft_count], [1250.25, 2, 1], 'existing numbers as before');
     assert.deepEqual([people.paid_total, people.unpaid_total, people.paid_count, people.unpaid_count], [1000, 250.25, 1, 1], JSON.stringify(query));
     assert.deepEqual(people.shops.map(shop => [shop.supplier_key, shop.total, shop.paid_total, shop.unpaid_total]), [['sm:32', 1250.25, 1000, 250.25]]);
-    assert.match(db.sql.at(-1), /^SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills WHERE .* AND status <> 'void' AND is_test = 0$/);
+    assert.match(db.sql.at(-1), /^SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid, drop_place, drop_section FROM receiving_payable_bills WHERE .* AND status <> 'void' AND is_test = 0$/);
     const forClaude = await model.summary(db, { query, now: NOW, actor: claude });
     assert.equal(forClaude.paid_total, 1000 + 9999, 'Claude sees its paid test bill');
     assert.doesNotMatch(db.sql.at(-1), /is_test/);

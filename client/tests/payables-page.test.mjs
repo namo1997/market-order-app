@@ -54,8 +54,10 @@ test('payables page: looks like receiving, opens the camera on the tap, saves th
   assert.match(page, /dayStrip\(today, date\)/, 'the day strip on the home page');
   assert.match(page, /className="pb-date-pick"[\s\S]*?type="date"[\s\S]*?min=\{minDate\} max=\{today\}/, 'tap the date for the calendar, today at most');
   assert.match(page, /payablesAPI\.bills\(\{ recent: 1 \}\)/, 'latest bills (owner 14 Dec 69: history cards, not the picked day)');
-  assert.match(page, /payablesAPI\.create\(supplierKey, date\)/, 'a new bill starts on the picked day');
-  assert.match(page, /const pickShop = shop => \{\s*const filePromise = capture\(\);/, 'camera opens within the tap');
+  assert.match(page, /payablesAPI\.create\(supplierKey, date, dropBody\(drop\)\)/, 'a new bill starts on the picked day');
+  // 16 ธ.ค. 2569: แตะร้าน → ถามที่ลงของ (เลือกไว้ให้แล้ว) → ปุ่มยืนยันเป็นช่องรับรูปจริงที่นิ้วแตะ กล้องจึงเปิดในจังหวะแตะเหมือนเดิม
+  assert.match(page, /const pickShop = shop => \{\s*setShowShops\(false\); setDone\(''\);\s*setDropAsk\(\{ shop: [^\n]*many: false, drop: rememberedDrop\(loadDropMemory\(\), shop\.supplier_key\) \}\);/, 'the shop tap asks where the goods go, preselected');
+  assert.match(page, /<input type="file" accept="image\/\*" capture=\{source === 'album' \? undefined : 'environment'\}[^\n]*onChange=\{event => dropPhoto\(event, true\)\} \/>/, 'camera opens within the confirm tap');
   assert.match(page, /const save = \(\) => run\(async \(\) => \{/, 'one save button (owner 15 Dec 69: two save buttons were confusing)');
   assert.doesNotMatch(page, /ใบถัดไป</);
   assert.equal(page.match(/>บันทึก<\/PrimaryAction>/g).length, 1);
@@ -77,16 +79,16 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   assert.match(page, /<PrimaryAction icon="camera" disabled=\{busy\} onClick=\{onNext\}>บิลถัดไป<\/PrimaryAction>/);
   // เจ้าของ 15 ธ.ค. 69: "มันต้องเริ่มจากการเลือกวันที่ก่อนถ้ากดหลายบิล"
   assert.match(page, /\{many && <div className="pb-field"><span className="pb-step-label"><b>1<\/b>วันที่บนบิล<\/span>\s*<DayStepper label="วันที่บนบิล" value=\{date\} today=\{today\} minDate=\{minDate\} onChange=\{onDate\} \/>/, 'many bills: the day comes first, on the shop sheet');
-  assert.match(page, /<b>2<\/b>\{date \? `เลือกร้าน · แตะแล้ว[^\n]*: 'เลือกร้าน · เลือกวันที่ข้อ 1 ก่อน'\}/, 'then the shop, which says to pick the day first');
-  assert.match(page, /const startBatch = shop => \{\s*if \(!pickable\(batchDate, today\)\) return;\s*const filePromise = capture\(\);/, 'and the camera opens within the shop tap, only once a day is picked');
+  assert.match(page, /<b>2<\/b>\{date \? 'เลือกร้าน · แตะแล้วเลือกที่ลงของ' : 'เลือกร้าน · เลือกวันที่ข้อ 1 ก่อน'\}/, 'then the shop, which says to pick the day first');
+  assert.match(page, /const startBatch = shop => \{\s*if \(!pickable\(batchDate, today\)\) return;[\s\S]*?setDropAsk\(\{ shop: [^\n]*many: true,/, 'only once a day is picked; then one place question for the whole batch, and the camera opens within its confirm tap');
   // เจ้าของ 15 ธ.ค. 69: "ต้องบังคับเลือกวันที่บิลแรกก่อน ระบบจะไม่เลือกวันนี้โดยอัตโนมัติ"
   assert.match(page, /const \[batchDate, setBatchDate\] = useState\(''\);/, 'the first bill of many has no day until the person picks one');
   assert.match(page, /setDone\(''\); setBatchDate\(''\); setShowShops\('many'\);/, 'every many-bills run starts with no day');
   assert.match(page, /className="rc-option-card" disabled=\{many && !date\}/, 'shops cannot be tapped before the day');
   assert.match(page, /\{value \? thaiDay\(value\) : 'ยังไม่ได้เลือกวันที่'\}/);
   assert.match(page, /aria-label="วันก่อนหน้า" disabled=\{!value \|\| value <= minDate\}/, 'the arrows do nothing until a day is picked');
-  assert.match(page, /filePromise\.then\(file => \{ if \(file\) send\(target, file, batchDate\); \}\)/, 'the photo is sent at once with the day picked first');
-  assert.match(page, /if \(!file \|\| !batch\) return;\s*setAskDay\(false\);\s*send\(batch\.shop, file, batch\.date\);/, 'later photos use the day just confirmed; the day sheet stays until the photo is back');
+  assert.match(page, /setBatch\(\{ shop: ask\.shop, date: batchDate, drop, items: \[\] \}\);\s*send\(ask\.shop, file, batchDate, drop\);/, 'the photo is sent at once with the day picked first (and the batch place)');
+  assert.match(page, /if \(!file \|\| !batch\) return;\s*setAskDay\(false\);\s*send\(batch\.shop, file, batch\.date, batch\.drop\);/, 'later photos use the day just confirmed; the day sheet stays until the photo is back');
   // เจ้าของ 15 ธ.ค. 69 (หน้าจริง): "พอกดถ่ายหลายอันมันไม่ตอบสนองอันที่ 5 หรือ 6"
   assert.match(page, /waitingInputs\.add\(input\);\s*const finish = file => \{ waitingInputs\.delete\(input\); input\.remove\(\); resolve\(file\); \};/, 'a file input waiting for the camera is never garbage collected');
   // เจ้าของ 15 ธ.ค. 69: "กดถ่ายบิลระบบจะเด้งขึ้นเลยให้เลือกวันก่อนเพื่อกันพลาด"
@@ -95,11 +97,11 @@ test('payables many bills: each photo gets a day chip (tap = that day + next pho
   // เจ้าของ 15 ธ.ค. 69 (iPhone หน้าจริง): 'กดปุ่ม "วันที่ถูกแล้ว · ถ่ายรูป" แล้วกล้องไม่เปิด' ที่ใบที่ 5–6 → ปุ่มเป็นช่องรับรูปจริง ไม่ใช้ input.click()
   assert.match(page, /<label className="sg-primary sg-press pb-shoot">[\s\S]*?<input type="file" accept="image\/\*" capture=\{source === 'album' \? undefined : 'environment'\}[^\n]*onChange=\{nextPhoto\} \/>/, 'the photo button in the day sheet is a real file input the finger taps');
   assert.match(page, /const nextPhoto = event => \{\s*const file = event\.target\.files\?\.\[0\] \|\| null;\s*event\.target\.value = '';/, 'and it can be used again for the next bill');
-  assert.match(page, /backAction\.current = zoom \? \(\) => setZoom\(null\) : askDay \? \(\) => setAskDay\(false\)/, 'the phone Back key closes the day sheet');
+  assert.match(page, /backAction\.current = zoom \? \(\) => setZoom\(null\) : dropAsk \? \(\) => setDropAsk\(null\) : askDay \? \(\) => setAskDay\(false\)/, 'the phone Back key closes the day sheet');
   assert.doesNotMatch(page, /batch\.pending|holdPhoto/, 'no photo waits for a day any more');
   assert.doesNotMatch(page, /onNext\(day\.date\)/, 'no day chips that open the camera by surprise (owner 15 Dec 69)');
   assert.match(page, /payablesAPI\.read\(id, \{ keep_date: true, auto_save: true \}\)/);
-  assert.match(page, /payablesAPI\.create\(shop\.supplier_key, docDate\)/, 'each bill is created with its own day');
+  assert.match(page, /payablesAPI\.create\(shop\.supplier_key, docDate, dropBody\(drop\)\)/, 'each bill is created with its own day');
   assert.match(page, /if \(rateLimited\(failure\) && attempt < 3\)/, 'reads wait for the AI quota instead of failing');
   assert.match(page, /const readOptions = batch \? \{ keep_date: true \} : \{\}/, 'rereading a batch bill keeps the given day');
 });
@@ -132,14 +134,14 @@ test('payables back: every screen has a back button, back cancels, and the phone
   assert.match(page, /const fresh = target && freshBill\.current === target\.id && target\.status !== 'saved';/, 'a just-photographed unsaved bill is dropped');
   assert.match(page, /if \(fresh\) \{ payablesAPI\.remove\(target\.id\)/);
   assert.doesNotMatch(page, /payablesAPI\.update\(bill\.id, formBody\(form, bill\.status\)\)/, 'back never keeps edits');
-  assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(zoom \|\| askDay \|\| showShops \|\| bill \|\| batch \|\| round\)\)/);
+  assert.match(page, /createWebBack\(window,/); assert.match(page, /want\(Boolean\(zoom \|\| dropAsk \|\| askDay \|\| showShops \|\| bill \|\| batch \|\| round\)\)/);
 });
 
 // เจ้าของ 11 ธ.ค. 69 "วางบิล ต้องมีหน้ารวมด้วย" → แบ่งรอบ 1–15 / 16–สิ้นเดือน · ยอดรายร้าน แตะดูบิล · พิมพ์ได้
 test('payables rounds: 1–15 pays on the 20th, 16–month end pays on the 5th of next month; rounds step back and forth', () => {
-  assert.deepEqual(roundOf('2026-12-11'), { from: '2026-12-01', to: '2026-12-15', pay: '2026-12-20', label: 'รอบ 1–15 ธ.ค. 2569' });
-  assert.deepEqual(roundOf('2026-12-16'), { from: '2026-12-16', to: '2026-12-31', pay: '2027-01-05', label: 'รอบ 16–31 ธ.ค. 2569' });
-  assert.deepEqual(roundOf('2028-02-20'), { from: '2028-02-16', to: '2028-02-29', pay: '2028-03-05', label: 'รอบ 16–29 ก.พ. 2571' }, 'leap February');
+  assert.deepEqual(roundOf('2026-12-11'), { from: '2026-12-01', to: '2026-12-15', pay: '2026-12-20', key: '2026-12-1', label: 'รอบ 1–15 ธ.ค. 2569' });
+  assert.deepEqual(roundOf('2026-12-16'), { from: '2026-12-16', to: '2026-12-31', pay: '2027-01-05', key: '2026-12-2', label: 'รอบ 16–31 ธ.ค. 2569' });
+  assert.deepEqual(roundOf('2028-02-20'), { from: '2028-02-16', to: '2028-02-29', pay: '2028-03-05', key: '2028-02-2', label: 'รอบ 16–29 ก.พ. 2571' }, 'leap February');
   assert.equal(shiftRound(roundOf('2026-12-11'), -1).label, 'รอบ 16–30 พ.ย. 2569');
   assert.equal(shiftRound(roundOf('2026-12-20'), 1).label, 'รอบ 1–15 ม.ค. 2570');
 });
@@ -155,7 +157,7 @@ test('payables round summary: shops by amount, saved bills counted, drafts apart
   assert.deepEqual(shops.map(shop => [shop.supplier_key, shop.total, shop.saved.map(b => b.id), shop.drafts.map(b => b.id)]), [['sm:2', 500, [2], []], ['sm:1', 150.5, [1, 3], [4]]]);
   const page = await read('../src/pages/payables/Payables.jsx');
   assert.match(page, /className="pb-round-link" onClick=\{\(\) => \{ setDone\(''\); setRound\(roundOf\(date\)\); \}\}><Icon name="calendar" \/>รอบจ่าย<\/button>/, 'home header opens the pay-round page');
-  assert.match(page, /payablesAPI\.bills\(\{ from: round\.from, to: round\.to \}\)/);
+  assert.match(page, /payablesAPI\.round\(round\.key, place === 'all' \? \{\} : \{ drop_place: place \}\)/, 'round totals and bills come from GET /round (16 Dec 2026)');
   assert.match(page, /onClick=\{\(\) => window\.print\(\)\}>พิมพ์</);
   assert.match(page, /<IconButton icon="back" label="ย้อนกลับ" onClick=\{onBack\} \/>\s*<h1 id="pb-summary-title">รอบจ่าย<\/h1>/, 'back on the pay-round page too');
   assert.match(page, /round \? \(\) => setRound\(null\)/, 'phone Back closes it');
@@ -213,7 +215,7 @@ test('payables pay-round page: own page from the home header, big total with pay
   assert.doesNotMatch(page, /pb-month|setSummary/, 'no round total on the home page any more');
   assert.match(page, /<strong className="pb-round-amount">/);
   assert.match(page, /จ่าย \{thaiDay\(round\.pay\)\}\{due && <b>\{due\}<\/b>\}/);
-  assert.match(page, /className="pb-share" aria-hidden="true"><i style=\{\{ width: `\$\{sharePercent\(shop\.total, state\?\.totals\?\.total\)\}%` \}\} \/>/);
+  assert.match(page, /className="pb-share" aria-hidden="true"><i style=\{\{ width: `\$\{sharePercent\(shop\.total, total\)\}%` \}\} \/>/);
   assert.match(page, /round \? <RoundSummary round=\{round\} today=\{today\}/);
   const css = await read('../src/pages/payables/payables.css');
   assert.match(css, /\.solao \.pb-round-hero \{[^}]*background: var\(--sg-action\); color: var\(--sg-on-action\);/);

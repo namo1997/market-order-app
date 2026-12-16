@@ -126,7 +126,7 @@ function fakeDb() {
       }
       if (s.startsWith('SELECT id, doc_ref,') || s.startsWith('SELECT DISTINCT b.id, b.status')) return [[]];
       if (s.includes('FROM receiving_documents')) return [[]];
-      if (s.startsWith('SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills')) {
+      if (s.startsWith('SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid')) {
         return [[...bills.values()].filter(b => b.status !== 'void' && seen(b) && b.period === params[0])
           .map(b => ({ supplier_key: b.supplier_key, supplier_name: b.supplier_name, status: b.status, total: b.total, paid: b.paid_at ? 1 : 0 }))];
       }

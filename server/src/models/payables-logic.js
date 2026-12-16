@@ -204,11 +204,61 @@ export function matchShop(readName, { catalog = [], learned = [] } = {}) {
 
 // การแก้จากฟอร์มตรวจ เฉพาะฟิลด์เหล่านี้; เงินต้องเป็นตัวเลข ≥ 0; บันทึก (saved) ต้องมีวันที่และยอดรวม
 // supplier_key = เลือกร้านให้บิลที่ส่งมาทาง LINE (หรือเปลี่ยนร้าน)
+// ---- ที่ลงของ (เจ้าของ 16 ธ.ค. 2569 "แบ่งเป็นแยกที่ลงของ 2 ที่ คันคลอง สันกำแพง พอเสร็จแล้วเป็น เลือกอีก 3 ที่ ผลิต หน้าร้าน ส่วนกลาง")
+// รายการตายตัวของวางบิลเท่านั้น ไม่ผูกกับตาราง branches/departments ของระบบสั่งของ (คนละความหมาย) · บิลเก่า/บิล LINE = NULL "ยังไม่ระบุ"
+// เป็นการจัดกลุ่ม ไม่ใช่เรื่องเงิน: ไม่กันบันทึก ไม่กัน AI บันทึกเอง ไม่ใช่คำเตือน และไม่ล็อกตามเครื่องหมายจ่าย
+export const DROP_PLACES = Object.freeze({ kk: 'คันคลอง', sk: 'สันกำแพง' });
+export const DROP_SECTIONS = Object.freeze({ production: 'ผลิต', front: 'หน้าร้าน', central: 'ส่วนกลาง' });
+export const DROP_NONE = 'none'; // ตัวกรอง "ยังไม่ระบุ"
+const inList = (list, value) => typeof value === 'string' && Object.hasOwn(list, value); // ข้อความเท่านั้น (['kk'] ไม่ใช่ 'kk')
+// ส่งมาคู่กันเสมอ: ไม่ส่งทั้งคู่ = ไม่แก้ ({}), null/null = ล้าง, ที่ + ส่วน ที่ถูกต้อง = ตั้ง · อย่างอื่น (มีแค่ช่องเดียว ค่านอกรายการ) = ผิด
+export function dropFromBody(body = {}) {
+  const hasPlace = 'drop_place' in body, hasSection = 'drop_section' in body;
+  if (!hasPlace && !hasSection) return {};
+  const place = body.drop_place ?? null, section = body.drop_section ?? null;
+  if (place === null && section === null && hasPlace && hasSection) return { drop_place: null, drop_section: null };
+  if (!hasPlace || !hasSection || !inList(DROP_PLACES, place) || !inList(DROP_SECTIONS, section)) {
+    fail('ที่ลงของต้องเลือกครบทั้ง 2 ขั้น (คันคลอง/สันกำแพง แล้ว ผลิต/หน้าร้าน/ส่วนกลาง) หรือไม่ระบุทั้งคู่');
+  }
+  return { drop_place: place, drop_section: section };
+}
+// ตัวกรองของ /summary /bills /round: drop_place = kk|sk|none · drop_section = production|front|central|none (ไม่ส่ง = ทุกที่)
+export function dropQuery(query = {}) {
+  const out = {};
+  for (const [key, list] of [['drop_place', DROP_PLACES], ['drop_section', DROP_SECTIONS]]) {
+    const value = query[key];
+    if (value === undefined || value === '') continue;
+    if (value !== DROP_NONE && !inList(list, value)) fail('ตัวกรองที่ลงของไม่ถูกต้อง');
+    out[key] = value;
+  }
+  return out;
+}
+export const dropMatches = (row, filter = {}) => ['drop_place', 'drop_section'].every(key => !filter[key]
+  || (filter[key] === DROP_NONE ? !row[key] : row[key] === filter[key]));
+// ยอดแยกที่ลงของ × ส่วน (นับแบบเดียวกับ summarize: บันทึกแล้วนับยอด ร่างนับแยก) · ทุกช่องมีเสมอ (ศูนย์ก็มี) · none = ยังไม่ระบุ
+export function placeSplit(rows = []) {
+  const blank = () => ({ total: 0, bill_count: 0, draft_count: 0 });
+  const out = {};
+  for (const place of [...Object.keys(DROP_PLACES), DROP_NONE]) {
+    out[place] = { ...blank(), sections: Object.fromEntries([...(place === DROP_NONE ? [] : Object.keys(DROP_SECTIONS)), DROP_NONE].map(key => [key, blank()])) };
+  }
+  for (const row of rows) {
+    if (row.status === 'void') continue;
+    const place = inList(DROP_PLACES, row.drop_place) ? row.drop_place : DROP_NONE;
+    const section = place !== DROP_NONE && inList(DROP_SECTIONS, row.drop_section) ? row.drop_section : DROP_NONE;
+    for (const cell of [out[place], out[place].sections[section]]) {
+      if (row.status === 'draft') cell.draft_count += 1;
+      else { cell.bill_count += 1; if (row.total !== null && row.total !== undefined) cell.total = Math.round((cell.total + Number(row.total)) * 100) / 100; }
+    }
+  }
+  return out;
+}
+
 export function editsFromBody(body = {}, { today } = {}) {
-  const allowed = ['doc_ref', 'doc_date', 'total', 'note', 'status', 'supplier_key'];
+  const allowed = ['doc_ref', 'doc_date', 'total', 'note', 'status', 'supplier_key', 'drop_place', 'drop_section'];
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail('รูปแบบข้อมูลไม่ถูกต้อง');
   if (Object.keys(body).some(key => !allowed.includes(key))) fail('มีฟิลด์ที่ไม่รองรับ');
-  const edits = {};
+  const edits = { ...dropFromBody(body) };
   if ('supplier_key' in body) {
     if (typeof body.supplier_key !== 'string' || !SHOP_KEY_RE.test(body.supplier_key)) fail('รหัสร้านไม่ถูกต้อง');
     edits.supplier_key = body.supplier_key;
@@ -262,6 +312,40 @@ export function summarize(rows = []) {
   }
   return { shops: [...shops.values()].sort((a, b) => b.total - a.total || a.supplier_name.localeCompare(b.supplier_name, 'th')), total, bill_count: bills, draft_count: drafts,
     paid_total: paidTotal, unpaid_total: unpaidTotal, paid_count: paidCount, unpaid_count: unpaidCount };
+}
+
+// ---- รอบวางบิลของร้าน (นักบัญชีขอ 16 ธ.ค. 2569 ผ่านเจ้าของ): บางร้านวางบิลเดือนละครั้ง (1–สิ้นเดือน) ไม่ใช่ 1–15 / 16–สิ้นเดือน
+// 'half' = เดือนละ 2 รอบ (ค่าเริ่มต้น ร้านที่ไม่ได้ตั้ง และบิลที่ยังไม่รู้ร้าน) · 'month' = เดือนละครั้ง นับทั้งเดือนในรอบ 16–สิ้นเดือน (จ่ายวันที่ 5 เดือนถัดไป)
+// รอบ 1–15: บิลของร้านเดือนละครั้งไม่นับในรอบ แยกเป็น deferred (ยอดสะสม รอนับรอบ 16–สิ้นเดือน) ไม่ให้เงินหายเงียบ
+// คิดจากค่าที่ตั้งตอนนี้เสมอ (ไม่เก็บสำเนาของรอบเก่า): เปลี่ยนค่า = รอบเก่าที่เปิดดูใหม่คิดตามค่าใหม่
+export const CYCLES = Object.freeze(['half', 'month']);
+const ROUND_KEY = /^(20\d{2})-(0[1-9]|1[0-2])-([12])$/;
+const pad = value => String(value).padStart(2, '0');
+// 'YYYY-MM-1' = รอบ 1–15 (จ่ายวันที่ 20 เดือนเดียวกัน) · 'YYYY-MM-2' = รอบ 16–สิ้นเดือน (จ่ายวันที่ 5 เดือนถัดไป ธ.ค. → ม.ค. ปีหน้า)
+export function roundOfKey(key) {
+  const match = typeof key === 'string' ? ROUND_KEY.exec(key) : null;
+  if (!match) return null;
+  const y = Number(match[1]), m = Number(match[2]), half = Number(match[3]);
+  const month = `${y}-${pad(m)}`;
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const monthFrom = `${month}-01`, monthTo = `${month}-${pad(last)}`;
+  return { key, half, month, month_from: monthFrom, month_to: monthTo,
+    from: half === 1 ? monthFrom : `${month}-16`, to: half === 1 ? `${month}-15` : monthTo,
+    pay: half === 1 ? `${month}-20` : m === 12 ? `${y + 1}-01-05` : `${y}-${pad(m + 1)}-05`,
+    // ช่วงที่ต้องอ่านจากฐาน: รอบ 1 อ่าน 1–15 (แยกร้านเดือนละครั้งออก) · รอบ 2 อ่านทั้งเดือน (ร้านเดือนละครั้งนับ 1–สิ้นเดือน)
+    scan_from: monthFrom, scan_to: half === 1 ? `${month}-15` : monthTo };
+}
+export const isMonthly = row => row?.cycle === 'month' && !isPendingShop(row?.supplier_key);
+// แถว (doc_date เป็นข้อความ YYYY-MM-DD, cycle ของร้านตอนนี้) → { counted: นับในรอบ, deferred: ร้านเดือนละครั้งที่รอนับรอบ 16–สิ้นเดือน }
+export function splitRound(rows = [], round) {
+  const counted = [], deferred = [];
+  for (const row of rows) {
+    const date = row.doc_date;
+    if (typeof date !== 'string' || date < round.scan_from || date > round.scan_to) continue;
+    if (round.half === 1) (isMonthly(row) ? deferred : counted).push(row);
+    else if (date >= round.from || isMonthly(row)) counted.push(row);
+  }
+  return { counted, deferred };
 }
 
 // ---- จ่ายแล้ว / ยังไม่จ่าย (เจ้าของ 15 ธ.ค. 2569): เครื่องหมายในบัญชีเท่านั้น ระบบไม่ได้โอนหรือจ่ายเงินเอง

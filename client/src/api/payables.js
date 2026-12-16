@@ -46,7 +46,12 @@ export const payablesAPI = {
   // period 'YYYY-MM' หรือ { from, to } (หน้ารวมแบ่งรอบ)
   summary: range => data(apiClient.get(`${base}/summary`, config({ params: typeof range === 'string' ? { period: range } : range }))),
   bills: params => data(apiClient.get(`${base}/bills`, config({ params }))),
-  create: (supplierKey, docDate) => written(apiClient.post(`${base}/bills`, { supplier_key: supplierKey, doc_date: docDate }, writeConfig())),
+  // drop = { drop_place, drop_section } ที่ลงของ (16 ธ.ค. 69) — ไม่ส่ง = ยังไม่ระบุ
+  create: (supplierKey, docDate, drop = {}) => written(apiClient.post(`${base}/bills`, { supplier_key: supplierKey, doc_date: docDate, ...drop }, writeConfig())),
+  // รอบจ่ายตามรอบวางบิลของร้าน (16 ธ.ค. 69): key 'YYYY-MM-1' | 'YYYY-MM-2' · params: drop_place / drop_section
+  round: (key, params = {}) => data(apiClient.get(`${base}/round`, config({ params: { round: key, ...params } }))),
+  cycles: () => data(apiClient.get(`${base}/suppliers/cycles`, config())),
+  setCycle: (supplierKey, cycle) => data(apiClient.put(`${base}/suppliers/${encodeURIComponent(supplierKey)}/cycle`, { cycle }, config())),
   get: id => data(apiClient.get(bill(id), config())),
   uploadPage: (id, pageNo, imageDataUrl) => written(apiClient.post(`${bill(id)}/pages`, { page_no: pageNo, image_data_url: imageDataUrl }, writeConfig())),
   // options: { keep_date, auto_save } สำหรับถ่ายหลายบิล (ใช้วันที่ที่คนระบุ, บันทึกเองเมื่ออ่านยอดได้)

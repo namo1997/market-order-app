@@ -189,3 +189,11 @@
   .solao .pbd-table thead th, .solao .pbd-table tfoot td { position: static; }
   .solao .pbd-stats > div:first-child { background: none; color: #000; }
 }
+
+/* รอบวางบิลของร้าน + ที่ลงของ (16 ธ.ค. 2569) */
+.solao .pbd-round-notice { margin: 0 var(--sg-space-4, 16px); padding: 8px 12px; border: 1px dashed var(--sg-line); border-radius: 8px; background: var(--sg-surface-secondary); font-size: 0.9em; }
+.solao .pbd-cycle { display: grid; gap: 4px; margin-top: 6px; font-size: 0.9em; }
+.solao .pbd-src.pbd-cycle-tag { color: var(--sg-gold); border-color: currentColor; }
+.solao .pbd-src.pbd-drop-tag { color: var(--sg-text); }
+.solao .pbd-drop { flex-wrap: wrap; gap: 6px; }
+.solao .pbd-drop-none { color: var(--sg-muted); font-weight: 400; }

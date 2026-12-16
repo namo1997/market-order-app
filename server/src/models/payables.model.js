@@ -3,7 +3,8 @@ import crypto from 'node:crypto';
 import { BILL_OCR_JSON_SCHEMA, BILL_OCR_SYSTEM_PROMPT, checkOcrRateLimit, createReceivingError, extractBillWithVision, normalizeOcrPayload,
   parseImageDataUrl } from '../services/receiving-ocr.service.js';
 import { MAX_PAYABLE_PAGES, PENDING_SHOP, autoSaveAllowed, payableRef, bangkokDate, billDateAfterRead, billDateInRange, billFromRead, editsFromBody, isPendingShop, matchShop,
-  paidLockMessage, paidLockedFields, payFromBody, payableWarnings, periodOfDate, summarize, validDate, validPeriod, MAX_BACK_DAYS } from './payables-logic.js';
+  paidLockMessage, paidLockedFields, payFromBody, payableWarnings, periodOfDate, summarize, validDate, validPeriod, MAX_BACK_DAYS, CYCLES, roundOfKey, splitRound,
+  dropFromBody, dropMatches, dropQuery, placeSplit } from './payables-logic.js';
 import { queueLineNotice } from './payables-line-notice.js';
 import { findReceived, sameImageBills, sameShopBills } from './payables-duplicates.js';
 
@@ -41,6 +42,10 @@ const QUEUE_COLUMNS = {
   paid_note: 'VARCHAR(255) NULL',
   paid_by_name: 'VARCHAR(255) NULL',
   paid_marked_at: 'DATETIME NULL',
+  // ที่ลงของ (เจ้าของ 16 ธ.ค. 2569): kk = คันคลอง, sk = สันกำแพง · ส่วน: production = ผลิต, front = หน้าร้าน, central = ส่วนกลาง
+  // NULL = ยังไม่ระบุ (บิลเก่า บิล LINE) — ไม่เดา ไม่เติมย้อนหลัง · รายการตายตัวของวางบิล ไม่ผูกกับตาราง branches/departments
+  drop_place: 'VARCHAR(10) NULL',
+  drop_section: 'VARCHAR(12) NULL',
 };
 // บันทึกของ Claude (16 ธ.ค. 2569 Claude แก้บิลจริงได้): real_bill = 1 เมื่อคำขอเขียนชี้บิลจริง · reason = เหตุผลที่ส่งมา (header X-Payables-Agent-Reason)
 const AGENT_LOG_COLUMNS = {
@@ -148,6 +153,13 @@ ${Object.entries(AGENT_LOG_COLUMNS).map(([name, type]) => `    ${name} ${type},`
     changes_json TEXT NULL,
     KEY idx_payable_event_bill (bill_id, id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  // รอบวางบิลของร้าน (16 ธ.ค. 2569): ร้านละแถว เฉพาะร้านที่มีคนตั้ง (ไม่มีแถว = 'half' เดือนละ 2 รอบ) · ตารางใหม่ ไม่แตะตารางเดิม
+  await db.query(`CREATE TABLE IF NOT EXISTS receiving_payable_supplier_cycles (
+    supplier_key VARCHAR(40) NOT NULL PRIMARY KEY,
+    cycle VARCHAR(8) NOT NULL DEFAULT 'half',
+    updated_by_name VARCHAR(255) NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 }
 
 // index ของ sha256 (หา "รูปเดียวกัน" 15 ธ.ค. 2569) สำหรับตารางที่มีอยู่แล้ว: ตรวจก่อนแล้วสร้างครั้งเดียว
@@ -240,6 +252,7 @@ const view = (row, images = [], actor = null) => ({
   total_source: row.total_source || null, shop_name_read: row.shop_name_read || null, doc_kind: row.doc_kind || null,
   lines: json(row.lines_json, []), warnings: json(row.warnings_json, []), ocr_status: row.ocr_status, ocr_error: row.ocr_error || null, note: row.note || null,
   created_by_name: row.created_by_name || null, created_at: row.created_at, updated_at: row.updated_at, source: row.source || 'app',
+  drop_place: row.drop_place || null, drop_section: row.drop_section || null,
   pages: images.map(image => ({ id: Number(image.id), page_no: Number(image.page_no) })),
   // ช่องนี้มีเฉพาะคำตอบของ Claude (คำตอบของคนทั่วไปเหมือนเดิมทุกตัวอักษร)
   ...(isAgent(actor) ? { is_test: isTest(row) } : {}),
@@ -311,12 +324,13 @@ async function supplierName(db, parsed) {
 export async function createBill(db, { actor, body = {}, now = new Date() }) {
   const parsed = parseKey(body?.supplier_key);
   const date = chosenDate(body?.doc_date, bangkokDate(now));
+  const drop = validation(() => dropFromBody(body && typeof body === 'object' ? body : {}));
   const name = await supplierName(db, parsed);
   // Claude สร้าง = บิลทดสอบเสมอ ชื่อผู้สร้างตายตัว (คำสั่งของคนทั่วไปเหมือนเดิม)
   const agent = isAgent(actor);
-  const [result] = await db.query(`INSERT INTO receiving_payable_bills (supplier_key, supplier_name, period, status, doc_date, created_by, created_by_name${agent ? ', is_test' : ''})
-    VALUES (?, ?, ?, 'draft', ?, ?, ?${agent ? ', 1' : ''})`, [parsed.key, name, periodOfDate(date), date, actor.userId, agent ? AGENT_NAME : actor.name]);
-  await recordEvent(db, result.insertId, actorOf(actor), 'create', { source: 'app', shop: name, doc_date: date });
+  const [result] = await db.query(`INSERT INTO receiving_payable_bills (supplier_key, supplier_name, period, status, doc_date, created_by, created_by_name, drop_place, drop_section${agent ? ', is_test' : ''})
+    VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?${agent ? ', 1' : ''})`, [parsed.key, name, periodOfDate(date), date, actor.userId, agent ? AGENT_NAME : actor.name, drop.drop_place || null, drop.drop_section || null]);
+  await recordEvent(db, result.insertId, actorOf(actor), 'create', { source: 'app', shop: name, doc_date: date, ...(drop.drop_place ? drop : {}) });
   return getBill(db, { id: String(result.insertId), actor });
 }
 
@@ -531,7 +545,7 @@ async function rewarn(db, row, next, { totalEdited = false, dateEdited = false }
   return { bill, warnings: [...kept, ...await warningsFor(db, row, bill, null)] };
 }
 // ช่องที่เปลี่ยนจริง: { ช่อง: [ก่อน, หลัง] } (ไม่มีช่องไหนเปลี่ยน = {})
-const EVENT_FIELDS = ['doc_ref', 'doc_date', 'total', 'note', 'status', 'shop'];
+const EVENT_FIELDS = ['doc_ref', 'doc_date', 'total', 'note', 'status', 'shop', 'drop_place', 'drop_section'];
 const plain = value => (value === undefined || value === '' ? null : value);
 export function fieldChanges(before, after) {
   const out = {};
@@ -564,8 +578,10 @@ export async function updateBill(db, { id, body, now = new Date(), actor = null 
   const next = { ...view(row), ...edits };
   if (next.status === 'saved' && saveProblem(row, next)) fail(saveProblem(row, next));
   const { bill, warnings } = await rewarn(db, row, next, { totalEdited: 'total' in edits, dateEdited: 'doc_date' in edits });
-  const [written] = await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?, total_source = ?, note = ?, status = ?, warnings_json = ? WHERE id = ?${guard}`,
-    [bill.doc_ref, bill.doc_date, bill.doc_date ? periodOfDate(bill.doc_date) : row.period, bill.total, bill.total_source, bill.note, bill.status, JSON.stringify(warnings), billId]);
+  // ที่ลงของไม่ล็อกตามเครื่องหมายจ่าย (เป็นการจัดกลุ่ม ไม่ใช่เงิน) — guard มีเฉพาะเมื่อแก้ยอด/ร้าน/วันที่/สถานะ
+  const [written] = await db.query(`UPDATE receiving_payable_bills SET doc_ref = ?, doc_date = ?, period = ?, total = ?, total_source = ?, note = ?, status = ?, warnings_json = ?, drop_place = ?, drop_section = ? WHERE id = ?${guard}`,
+    [bill.doc_ref, bill.doc_date, bill.doc_date ? periodOfDate(bill.doc_date) : row.period, bill.total, bill.total_source, bill.note, bill.status, JSON.stringify(warnings),
+      bill.drop_place || null, bill.drop_section || null, billId]);
   if (written?.affectedRows === 0) paidLocked(lockedFields);
   const changes = fieldChanges(before, { ...bill, shop: row.supplier_name });
   // Claude แก้บิลจริง: ลงประวัติทุกครั้ง แม้ไม่มีช่องไหนเปลี่ยน (คำเตือนของบิลถูกคิดใหม่และเขียนทับแล้ว)
@@ -679,25 +695,38 @@ const rangeOf = query => {
   if (days > MAX_SHOP_RANGE_DAYS) fail(`ช่วงวันที่ยาวเกิน ${MAX_SHOP_RANGE_DAYS} วัน`);
   return [query.from, query.to];
 };
+// ตัวกรองที่ลงของ (16 ธ.ค. 2569) ต่อท้าย WHERE: none = ยังไม่ระบุ (NULL) · คำตอบมี by_place (ยอดแยกที่ × ส่วน) ให้ทุกหน้าใช้ชุดเดียวกัน
+const dropSql = (filter, prefix = '') => {
+  const parts = [], params = [];
+  for (const key of ['drop_place', 'drop_section']) {
+    if (!filter[key]) continue;
+    if (filter[key] === 'none') parts.push(` AND ${prefix}${key} IS NULL`); else { parts.push(` AND ${prefix}${key} = ?`); params.push(filter[key]); }
+  }
+  return { sql: parts.join(''), params };
+};
+const SUMMARY_COLUMNS = 'supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid, drop_place, drop_section';
 export async function summary(db, { query = {}, now = new Date(), actor = null }) {
   const range = rangeOf(query);
   const shop = shopFilter(query);
+  const drop = validation(() => dropQuery(query));
+  const extra = dropSql(drop);
   const byShop = shop ? ' AND supplier_key = ?' : '';
+  const shown = drop.drop_place || drop.drop_section ? drop : {};
   if (range) {
-    const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills WHERE doc_date BETWEEN ? AND ? AND status <> 'void'${hideTest(actor)}${byShop}`,
-      shop ? [...range, shop] : range);
-    return { from: range[0], to: range[1], ...(shop ? { supplier_key: shop } : {}), ...summarize(rows) };
+    const [rows] = await db.query(`SELECT ${SUMMARY_COLUMNS} FROM receiving_payable_bills WHERE doc_date BETWEEN ? AND ? AND status <> 'void'${hideTest(actor)}${byShop}${extra.sql}`,
+      [...range, ...(shop ? [shop] : []), ...extra.params]);
+    return { from: range[0], to: range[1], ...(shop ? { supplier_key: shop } : {}), ...shown, ...summarize(rows), by_place: placeSplit(rows) };
   }
   const period = periodOf(query.period, now);
-  const [rows] = await db.query(`SELECT supplier_key, supplier_name, status, total, paid_at IS NOT NULL AS paid FROM receiving_payable_bills WHERE period = ? AND status <> 'void'${hideTest(actor)}${byShop}`,
-    shop ? [period, shop] : [period]);
-  return { period, ...(shop ? { supplier_key: shop } : {}), ...summarize(rows) };
+  const [rows] = await db.query(`SELECT ${SUMMARY_COLUMNS} FROM receiving_payable_bills WHERE period = ? AND status <> 'void'${hideTest(actor)}${byShop}${extra.sql}`,
+    [period, ...(shop ? [shop] : []), ...extra.params]);
+  return { period, ...(shop ? { supplier_key: shop } : {}), ...shown, ...summarize(rows), by_place: placeSplit(rows) };
 }
 
 // บิลของวันที่เลือก / ช่วงวัน (หน้ารวม) ตามวันที่บนบิล หรือของร้านในเดือน
 export const RECENT_LIMIT = 30;
 export const DELETED_LIMIT = 500;
-const OTHER_LIST_KEYS = ['recent', 'date', 'from', 'to', 'period', 'supplier_key'];
+const OTHER_LIST_KEYS = ['recent', 'date', 'from', 'to', 'period', 'supplier_key', 'drop_place', 'drop_section'];
 export async function listBills(db, { query = {}, actor = null }) {
   // ที่ลบแล้ว (15 ธ.ค. 2569): ลบล่าสุดก่อน · บิลที่ลบก่อนมีบันทึกเวลาลบ ไว้ท้าย · ใช้ร่วมกับแบบอื่นไม่ได้ (ไม่กรองวัน/ร้าน)
   if (query.deleted !== undefined) {
@@ -728,8 +757,61 @@ export async function listBills(db, { query = {}, actor = null }) {
   }
   const shop = shopFilter(query);
   if (shop) { where += ' AND b.supplier_key = ?'; params.push(shop); }
+  const drop = dropSql(validation(() => dropQuery(query)), 'b.');
+  where += drop.sql; params.push(...drop.params);
   const [rows] = await db.query(`${SELECT_BILL} WHERE ${where} ORDER BY b.doc_date DESC, b.id DESC LIMIT ${range ? 2000 : 500}`, params);
   return { items: rows.map(row => view(row, [], actor)) };
+}
+
+// ---- รอบวางบิลของร้าน (นักบัญชีขอ 16 ธ.ค. 2569 ผ่านเจ้าของ: ร้านวางบิลเดือนละครั้ง เช่น 1–30 พ.ย. แต่ระบบตัดเป็น 1–15 / 16–30)
+// ตั้งได้เฉพาะร้านจริงในทะเบียน (sm:/pg:) · ร้านที่ไม่ได้ตั้ง และบิลที่ยังไม่รู้ร้าน = 'half' · Claude ตั้งไม่ได้ (ไม่ใช่งานของบิล)
+const cycleView = row => ({ supplier_key: row.supplier_key, cycle: CYCLES.includes(row.cycle) ? row.cycle : 'half', updated_by_name: row.updated_by_name || null, updated_at: row.updated_at || null });
+export async function listCycles(db) {
+  const [rows] = await db.query('SELECT supplier_key, cycle, updated_by_name, updated_at FROM receiving_payable_supplier_cycles ORDER BY supplier_key');
+  return { items: rows.map(cycleView) };
+}
+export async function setCycle(db, { key, body = {}, actor = null }) {
+  if (isAgent(actor)) throw createReceivingError('AGENT_READ_ONLY', AGENT_READ_ONLY_MESSAGE, 403); // ด่านซ้ำ (route ปฏิเสธก่อนแล้ว)
+  const parsed = parseKey(key);
+  const cycle = body && typeof body === 'object' && !Array.isArray(body) ? body.cycle : undefined;
+  if (!CYCLES.includes(cycle)) fail('รอบวางบิลต้องเป็น half (เดือนละ 2 รอบ) หรือ month (เดือนละครั้ง)');
+  await supplierName(db, parsed); // ต้องเป็นร้านในทะเบียน (ไม่มี = 404)
+  // upsert: กดซ้ำ/สองเครื่องพร้อมกัน = แถวเดียว ค่าสุดท้ายชนะ · เก็บ 'half' เป็นแถวด้วย (รู้ว่าใครเปลี่ยนกลับเมื่อไร)
+  await db.query(`INSERT INTO receiving_payable_supplier_cycles (supplier_key, cycle, updated_by_name) VALUES (?, ?, ?)
+    ON DUPLICATE KEY UPDATE cycle = VALUES(cycle), updated_by_name = VALUES(updated_by_name), updated_at = CURRENT_TIMESTAMP`, [parsed.key, cycle, actorOf(actor).name]);
+  const [rows] = await db.query('SELECT supplier_key, cycle, updated_by_name, updated_at FROM receiving_payable_supplier_cycles WHERE supplier_key = ?', [parsed.key]);
+  return cycleView(rows[0] || { supplier_key: parsed.key, cycle });
+}
+// รอบจ่ายตามรอบวางบิลของแต่ละร้าน: อ่านครั้งเดียว (ต่อตารางรอบของร้าน) แล้วแยกในหน้าเดียวกัน → ยอด จำนวนบิล ร่าง และรายการมาจากแถวชุดเดียว
+// หน้ามือถือ หน้าคอม และใบพิมพ์ใช้คำตอบนี้ จึงไม่มีทางได้ยอดไม่ตรงกัน · บิลทดสอบซ่อนจากคนเหมือนเดิม · บิลที่ลบไม่นับ
+// รอบไม่เกิน 31 วัน (ไม่มีเพดานรายการ เหมือน /summary แบบช่วงวัน)
+const withCycle = (row, actor) => ({ ...view(row, [], actor), cycle: isMonthlyRow(row) ? 'month' : 'half' });
+const isMonthlyRow = row => row.cycle === 'month' && !isPendingShop(row.supplier_key);
+const summaryRow = row => ({ supplier_key: row.supplier_key, supplier_name: row.supplier_name, status: row.status, total: row.total, paid: isPaid(row),
+  drop_place: row.drop_place || null, drop_section: row.drop_section || null });
+const shopsWithCycle = (sum, rows) => {
+  const monthly = new Set(rows.filter(isMonthlyRow).map(row => row.supplier_key));
+  return { ...sum, shops: sum.shops.map(shop => ({ ...shop, cycle: monthly.has(shop.supplier_key) ? 'month' : 'half' })) };
+};
+export async function roundView(db, { query = {}, actor = null }) {
+  const round = roundOfKey(query.round);
+  if (!round) fail('รอบไม่ถูกต้อง (เช่น 2026-11-1 = 1–15 พ.ย., 2026-11-2 = 16–30 พ.ย.)');
+  const shop = shopFilter(query);
+  const drop = validation(() => dropQuery(query));
+  // doc_date อ่านเป็นข้อความ (ไม่ขึ้นกับ timezone) · COLLATE ฝั่งบิล: ต่อตารางได้แม้ตารางบิลเก่าใช้ collation อื่น
+  const [rows] = await db.query(`SELECT b.*, DATE_FORMAT(b.doc_date, '%Y-%m-%d') AS doc_date_iso, DATE_FORMAT(b.paid_at, '%Y-%m-%d') AS paid_at_iso, c.cycle AS cycle
+    FROM receiving_payable_bills b LEFT JOIN receiving_payable_supplier_cycles c ON c.supplier_key = b.supplier_key COLLATE utf8mb4_unicode_ci
+    WHERE b.status <> 'void' AND b.doc_date BETWEEN ? AND ?${hideTest(actor, 'b.is_test')}${shop ? ' AND b.supplier_key = ?' : ''} ORDER BY b.doc_date DESC, b.id DESC`,
+  shop ? [round.scan_from, round.scan_to, shop] : [round.scan_from, round.scan_to]);
+  // ที่ลงของ: กรองหลังแยกรอบ (แถวชุดเดียวกัน) — ยอดแยกที่ลงของ (by_place) คิดจากรอบทั้งหมดก่อนกรอง ให้เห็นว่าทั้งรอบแบ่งเป็นที่ไหนเท่าไร
+  const { counted: all, deferred: allDeferred } = splitRound(rows.map(row => ({ ...row, doc_date: row.doc_date_iso })), round);
+  const counted = all.filter(row => dropMatches(row, drop)), deferred = allDeferred.filter(row => dropMatches(row, drop));
+  const { scan_from: _from, scan_to: _to, ...info } = round;
+  return { round: round.key, ...info, ...(shop ? { supplier_key: shop } : {}), ...drop,
+    totals: { ...shopsWithCycle(summarize(counted.map(summaryRow)), counted), by_place: placeSplit(all.map(summaryRow)) }, items: counted.map(row => withCycle(row, actor)),
+    // รอบ 1–15 เท่านั้น: ร้านเดือนละครั้ง ยอดสะสม 1–15 (ยังไม่รวมในรอบนี้) จะนับในรอบ 16–สิ้นเดือนของเดือนเดียวกัน
+    monthly: round.half === 1 ? { counts_in: `${round.month}-2`, from: round.from, to: round.to, ...shopsWithCycle(summarize(deferred.map(summaryRow)), deferred),
+      items: deferred.map(row => withCycle(row, actor)) } : null };
 }
 
 // ประวัติของบิล ใหม่สุดก่อน: เห็นได้เท่าที่เห็นบิล (บิลทดสอบ = Claude เท่านั้น) รวมบิลที่ลบแล้ว

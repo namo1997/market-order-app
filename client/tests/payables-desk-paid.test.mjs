@@ -63,10 +63,10 @@ test('remembered view keeps the pay filter and checks it on read-back', () => {
 
 test('CSV: payment status, date and method appended at the end', () => {
   const csv = toCsv([rows[0], rows[1], rows[3]]).split('\r\n');
-  assert.match(csv[0], /,ส่งโดย,ส่งเมื่อ,การจ่าย,วันที่จ่าย,วิธีจ่าย$/);
-  assert.match(csv[1], /^2026-12-02,น้ำแข็ง,,210\.00,บันทึกแล้ว,แอป,,1,,,,จ่ายแล้ว,2026-12-14,โอน$/);
-  assert.match(csv[2], /,2,,,,ยังไม่จ่าย,,$/);
-  assert.match(csv[3], /,4,,,,,,$/, 'drafts: empty');
+  assert.match(csv[0], /,ส่งโดย,ส่งเมื่อ,การจ่าย,วันที่จ่าย,วิธีจ่าย,ที่ลงของ,ส่วน$/);
+  assert.match(csv[1], /^2026-12-02,น้ำแข็ง,,210\.00,บันทึกแล้ว,แอป,,1,,,,จ่ายแล้ว,2026-12-14,โอน,,$/, 'no place = two empty columns at the end (16 Dec 2026)');
+  assert.match(csv[2], /,2,,,,ยังไม่จ่าย,,,,$/);
+  assert.match(csv[3], /,4,,,,,,,,$/, 'drafts: empty');
 });
 
 test('pay form: today by default, the same limits as the server, note only when typed', () => {

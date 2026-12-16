@@ -1,4 +1,5 @@
-import { addDays, baht, daysBefore, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY, parseMoney, pickable, roundOf, shiftRound, thaiDay, validDay } from './payables-logic.js';
+import { addDays, baht, daysBefore, deferredNote, DROP_NONE, DROP_PLACES, DROP_SECTIONS, dropText, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY, parseMoney, pickable, placeLabel, roundOf,
+  sectionLabel, shiftRound, thaiDay, validDay, validDrop } from './payables-logic.js';
 
 // วางบิลเจ้าหนี้แบบคอม (เจ้าของ 15 ธ.ค. 69 "สร้างหน้าเวอร์ชั่นคอมสำหรับจัดการได้หลากหลาย แยกจากแบบมือถือ")
 // ใช้ API เดิมของหน้ามือถือทั้งหมด: รายการตามช่วงวันที่บนบิล (ไม่เกิน 62 วัน ตรงกับ server), แก้/บันทึก/ลบทีละใบหรือหลายใบ
@@ -28,6 +29,28 @@ export function presetRange(preset, today) {
   if (preset === 'prevMonth') { const last = addDays(monthStart(today), -1); return { from: monthStart(last), to: last }; }
   if (preset === 'shopYear') return { from: addDays(today, -(SHOP_YEAR_DAYS - 1)), to: today };
   return { from: addDays(today, -6), to: today };
+}
+// "รอบนี้" / "รอบก่อน" (16 ธ.ค. 69): โหลดจาก GET /round (server คิดตามรอบวางบิลของร้าน ตัวเดียวกับหน้ามือถือ) · ช่วงอื่นเป็นช่วงวันที่ธรรมดา
+export function presetRound(preset, today) {
+  if (preset === 'round') return roundOf(today);
+  if (preset === 'prevRound') return shiftRound(roundOf(today), -1);
+  return null;
+}
+// รหัสรอบที่ต้องโหลดจาก GET /round ('' = ช่วงวันที่ธรรมดา): เฉพาะเมื่อช่วงยังตรงกับรอบของปุ่มที่กด
+export function roundKeyOf(preset, range, today) {
+  const round = presetRound(preset, today);
+  return round && round.from === range?.from && round.to === range?.to ? round.key : '';
+}
+// ข้อความเหนือตารางของรอบ: รอบ 1–15 = ร้านเดือนละครั้งที่ไม่อยู่ในรายการ (ไม่ให้เงินหายเงียบ) · รอบ 16–สิ้นเดือน = รวมบิล 1–15 ของร้านเหล่านั้นแล้ว
+export function roundNotice(data, round) {
+  if (!data || !round) return '';
+  const monthly = data.monthly;
+  if (monthly && (monthly.bill_count || monthly.draft_count)) {
+    return `ร้านวางบิลเดือนละครั้ง ${monthly.shops.length} ร้าน · ${monthly.bill_count} บิล ยอด ${baht(monthly.total)} บาท${monthly.draft_count ? ` · ร่าง ${monthly.draft_count}` : ''} ไม่อยู่ในรายการนี้ · ${deferredNote(round)}`;
+  }
+  const early = (data.items || []).filter(row => row.cycle === 'month' && row.doc_date < round.from);
+  if (!early.length) return '';
+  return `รวมบิลวันที่ 1–15 ของร้านวางบิลเดือนละครั้ง ${new Set(early.map(row => row.supplier_key)).size} ร้าน (${early.length} บิล) ไว้ในรอบนี้แล้ว`;
 }
 const realShop = shop => typeof shop === 'string' && SHOP_KEY_RE.test(shop);
 // shop = ร้านที่เลือกในตัวกรอง: ร้านจริงร้านเดียวดูได้ถึง 366 วัน · ทุกร้าน/ยังไม่รู้ร้าน 62 วันเหมือนเดิม
@@ -167,10 +190,22 @@ export function payTotals(rows = []) {
   return out;
 }
 
-export const EMPTY_FILTERS = Object.freeze({ status: 'all', source: 'all', shop: '', q: '', warn: 'all', pay: 'all' });
-export const filtersActive = ({ status = 'all', source = 'all', shop = '', q = '', warn = 'all', pay = 'all' } = {}) => Boolean(q || shop || status !== 'all' || source !== 'all' || warn !== 'all' || pay !== 'all');
+// ที่ลงของ (16 ธ.ค. 69): ทั้งหมด / คันคลอง / สันกำแพง / ยังไม่ระบุ · ส่วน เลือกได้เมื่อเลือกที่แล้ว (ที่ "ยังไม่ระบุ" ไม่มีส่วน)
+export const PLACE_FILTERS = [{ value: 'all', label: 'ทุกที่ลงของ' }, ...DROP_PLACES, { value: DROP_NONE, label: 'ยังไม่ระบุที่ลงของ' }];
+export const SECTION_FILTERS = [{ value: 'all', label: 'ทุกส่วน' }, ...DROP_SECTIONS, { value: DROP_NONE, label: 'ยังไม่ระบุส่วน' }];
+export const sectionAllowed = place => place !== 'all' && place !== DROP_NONE;
+export const EMPTY_FILTERS = Object.freeze({ status: 'all', source: 'all', shop: '', q: '', warn: 'all', pay: 'all', place: 'all', section: 'all' });
+export const filtersActive = ({ status = 'all', source = 'all', shop = '', q = '', warn = 'all', pay = 'all', place = 'all', section = 'all' } = {}) => Boolean(q || shop || status !== 'all' || source !== 'all'
+  || warn !== 'all' || pay !== 'all' || place !== 'all' || section !== 'all');
+const placeOk = (row, place, section) => {
+  if (place === 'all') return true;
+  if (place === DROP_NONE) return !row.drop_place;
+  if (row.drop_place !== place) return false;
+  if (!sectionAllowed(place) || section === 'all') return true;
+  return section === DROP_NONE ? !row.drop_section : row.drop_section === section;
+};
 
-export function filterRows(rows = [], { status = 'all', source = 'all', shop = '', q = '', warn = 'all', pay = 'all' } = {}) {
+export function filterRows(rows = [], { status = 'all', source = 'all', shop = '', q = '', warn = 'all', pay = 'all', place = 'all', section = 'all' } = {}) {
   const words = fold(q).split(' ').filter(Boolean);
   return rows.filter(row => {
     if (row.status === 'void') return false;
@@ -180,6 +215,7 @@ export function filterRows(rows = [], { status = 'all', source = 'all', shop = '
     if (warn === 'dup' && !isDuplicate(row)) return false;
     if (pay !== 'all' && payState(row) !== pay) return false;
     if (shop && row.supplier_key !== shop) return false;
+    if (!placeOk(row, place, section)) return false;
     if (!words.length) return true;
     const hay = fold([row.supplier_name, row.doc_ref, row.note, row.total == null ? '' : Number(row.total).toFixed(2), row.id].join(' '));
     return words.every(word => hay.includes(word));
@@ -295,13 +331,15 @@ export function appendNotes(note, phrases = []) {
   return next.length > NOTE_MAX ? null : next;
 }
 // สิ่งที่จะแก้ จากช่องในกล่อง: ช่องที่เว้นว่าง = ไม่แตะ
-export const bulkEditOf = ({ date = '', shop = null, phrases = [], text = '' } = {}) => ({
+export const bulkEditOf = ({ date = '', shop = null, phrases = [], text = '', drop = null } = {}) => ({
   doc_date: date || '', shop: shop && SHOP_KEY_RE.test(shop.supplier_key || '') ? { supplier_key: shop.supplier_key, name: shop.name } : null,
   notes: notePhrases([...phrases, text]),
+  // ที่ลงของ (16 ธ.ค. 69): ต้องครบทั้ง 2 ขั้น · ไม่ล็อกตามเครื่องหมายจ่าย (บิลที่จ่ายแล้วก็ตั้งได้)
+  drop: validDrop(drop) ? { place: drop.place, section: drop.section } : null,
 });
 // ยังส่งไม่ได้เพราะอะไร ('' = พร้อม)
 export function bulkEditProblem(edit, today) {
-  if (!edit.doc_date && !edit.shop && !edit.notes.length) return 'เลือกอย่างน้อย 1 อย่างที่จะแก้';
+  if (!edit.doc_date && !edit.shop && !edit.notes.length && !edit.drop) return 'เลือกอย่างน้อย 1 อย่างที่จะแก้';
   if (edit.doc_date && !pickable(edit.doc_date, today)) return 'วันที่ต้องไม่เกินวันนี้ และย้อนได้ไม่เกิน 400 วัน';
   if (edit.notes.join(' · ').length > NOTE_MAX) return `หมายเหตุยาวเกิน ${NOTE_MAX} ตัวอักษร`;
   return '';
@@ -315,6 +353,7 @@ export function bulkEditStep(row, edit) {
   if (edit.shop && edit.shop.supplier_key !== row.supplier_key) body.supplier_key = edit.shop.supplier_key;
   // จ่ายแล้ว: server ไม่ให้เปลี่ยนวันที่/ร้าน → ข้ามทั้งใบ (ไม่ทำครึ่งๆ) · เพิ่มหมายเหตุอย่างเดียวยังได้
   if (isPaid(row) && (body.doc_date || body.supplier_key)) return { skip: 'paid' };
+  if (edit.drop && (edit.drop.place !== row.drop_place || edit.drop.section !== row.drop_section)) { body.drop_place = edit.drop.place; body.drop_section = edit.drop.section; }
   if (edit.notes.length) {
     const note = appendNotes(row.note, edit.notes);
     if (note === null) return { skip: 'full' };
@@ -332,6 +371,7 @@ export function bulkEditSummary(edit, rows = []) {
   if (edit.doc_date) changes.push(`เปลี่ยนวันที่บนบิลเป็น ${thaiDay(edit.doc_date)}`);
   if (edit.shop) changes.push(`เปลี่ยนร้านเป็น ${edit.shop.name}`);
   if (edit.notes.length) changes.push(`เพิ่มหมายเหตุ "${edit.notes.join(' · ')}"`);
+  if (edit.drop) changes.push(`ตั้งที่ลงของเป็น ${placeLabel(edit.drop.place)} · ${sectionLabel(edit.drop.section)}`);
   const saved = steps.filter(item => item.step.body?.doc_date && item.row.status === 'saved').length;
   const notes = [same ? `${same} ใบเป็นแบบนั้นอยู่แล้ว` : '', reading ? `ข้าม ${reading} ใบที่ AI กำลังอ่าน` : '', full ? `ข้าม ${full} ใบที่หมายเหตุเต็ม` : '',
     paid ? `ข้าม ${paid} ใบที่จ่ายแล้ว (เปลี่ยนวันที่/ร้านไม่ได้ ยกเลิกจ่ายก่อน)` : '',
@@ -404,10 +444,11 @@ const cell = value => {
 // คอลัมน์ใหม่ (คำเตือน ส่งโดย ส่งเมื่อ · การจ่าย วันที่จ่าย วิธีจ่าย) ต่อท้าย เพื่อไม่ให้ลำดับคอลัมน์เดิมเลื่อน · ร่าง = การจ่ายว่าง
 const PAY_CSV = { paid: 'จ่ายแล้ว', unpaid: 'ยังไม่จ่าย', none: '' };
 export function toCsv(rows = []) {
-  const head = ['วันที่บนบิล', 'ร้าน', 'เลขที่บิล', 'ยอดรวม', 'สถานะ', 'ช่องทาง', 'หมายเหตุ', 'รหัสบิล', 'คำเตือน', 'ส่งโดย', 'ส่งเมื่อ', 'การจ่าย', 'วันที่จ่าย', 'วิธีจ่าย'];
+  const head = ['วันที่บนบิล', 'ร้าน', 'เลขที่บิล', 'ยอดรวม', 'สถานะ', 'ช่องทาง', 'หมายเหตุ', 'รหัสบิล', 'คำเตือน', 'ส่งโดย', 'ส่งเมื่อ', 'การจ่าย', 'วันที่จ่าย', 'วิธีจ่าย', 'ที่ลงของ', 'ส่วน'];
   const body = rows.map(row => [row.doc_date || '', row.supplier_name, row.doc_ref || '', row.total == null ? '' : Number(row.total).toFixed(2),
     STATUS_TEXT[deskStatus(row)], sourceOf(row) === 'line' ? 'LINE' : 'แอป', row.note || '', row.id, warningText(row), row.created_by_name || '', sentCsv(row.created_at),
-    PAY_CSV[payState(row)], payState(row) === 'paid' ? row.paid_at : '', payState(row) === 'paid' ? methodLabel(row.paid_method) : '']);
+    PAY_CSV[payState(row)], payState(row) === 'paid' ? row.paid_at : '', payState(row) === 'paid' ? methodLabel(row.paid_method) : '',
+    placeLabel(row.drop_place), placeLabel(row.drop_place) ? sectionLabel(row.drop_section) : '']);
   return `\uFEFF${[head, ...body].map(line => line.map(cell).join(',')).join('\r\n')}\r\n`;
 }
 // ดูทั้งปีของร้านเดียว: ต่อชื่อร้านท้ายชื่อไฟล์ (ตัดอักษรที่ใช้ในชื่อไฟล์ไม่ได้)
@@ -427,13 +468,15 @@ export const uploadNote = (sent, unread = 0) => (unread
   ? `ส่งแล้ว ${sent} บิล · ${unread} ใบยังไม่ได้เข้าคิวอ่าน เปิดบิลแล้วกด "ให้ AI อ่านใหม่"`
   : `ส่งแล้ว ${sent} บิล · AI กำลังอ่าน`);
 // ตัวกรองที่ใช้อยู่ เป็นข้อความสั้นๆ สำหรับหัวกระดาษตอนพิมพ์
-export function filterSummary({ status = 'all', source = 'all', shop = '', q = '', warn = 'all', pay = 'all' } = {}, shops = []) {
+export function filterSummary({ status = 'all', source = 'all', shop = '', q = '', warn = 'all', pay = 'all', place = 'all', section = 'all' } = {}, shops = []) {
   const parts = [];
   if (shop) parts.push(`ร้าน ${shops.find(item => item.key === shop)?.name || shop}`);
   if (status !== 'all') parts.push(STATUS_FILTERS.find(item => item.value === status)?.label || status);
   if (source !== 'all') parts.push(SOURCE_FILTERS.find(item => item.value === source)?.label || source);
   if (warn !== 'all') parts.push(WARN_FILTERS.find(item => item.value === warn)?.label || warn);
   if (pay !== 'all') parts.push(PAY_FILTERS.find(item => item.value === pay)?.label || pay);
+  if (place !== 'all') parts.push(PLACE_FILTERS.find(item => item.value === place)?.label || place);
+  if (sectionAllowed(place) && section !== 'all') parts.push(SECTION_FILTERS.find(item => item.value === section)?.label || section);
   if (String(q).trim()) parts.push(`ค้น "${String(q).trim()}"`);
   return parts.join(' · ');
 }
@@ -444,6 +487,10 @@ export const rangeLabel = (from, to) => (from === to ? thaiDay(from) : `${thaiDa
 // อ่านกลับแล้วตรวจทุกค่า ค่าแปลก = ค่าเริ่มต้น
 export const VIEW_KEY = 'payables_desk_view_v1';
 const oneOf = (list, value, fallback) => (list.some(item => item.value === value) ? value : fallback);
+const placeFilter = filters => {
+  const place = oneOf(PLACE_FILTERS, filters.place, 'all');
+  return { place, section: sectionAllowed(place) ? oneOf(SECTION_FILTERS, filters.section, 'all') : 'all' };
+};
 const shopFilterOk = value => typeof value === 'string' && (value === PENDING_SHOP_KEY || SHOP_KEY_RE.test(value));
 export function readView(text, today) {
   let saved = {};
@@ -460,7 +507,7 @@ export function readView(text, today) {
     preset,
     range: custom ? { from: saved.range.from, to: saved.range.to } : presetRange(preset, today),
     filters: { ...EMPTY_FILTERS, status: oneOf(STATUS_FILTERS, filters.status, 'all'), source: oneOf(SOURCE_FILTERS, filters.source, 'all'),
-      shop, warn: oneOf(WARN_FILTERS, filters.warn, 'all'), pay: oneOf(PAY_FILTERS, filters.pay, 'all') },
+      shop, warn: oneOf(WARN_FILTERS, filters.warn, 'all'), pay: oneOf(PAY_FILTERS, filters.pay, 'all'), ...placeFilter(filters) },
     sort: SORT_KEYS.includes(sort.key) && ['asc', 'desc'].includes(sort.dir) ? { key: sortKey, dir: sort.dir } : { key: 'doc_date', dir: 'desc' },
     view: saved.view === 'shops' ? 'shops' : 'bills',
   };
@@ -477,7 +524,7 @@ export function viewToStore({ preset, range, filters = {}, sort, view }) {
   return JSON.stringify({
     preset: custom ? 'custom' : oneOf(RANGE_PRESETS, preset, 'round'),
     ...(custom ? { range: { from: range.from, to: range.to } } : {}),
-    filters: { status: filters.status, source: filters.source, shop: filters.shop, warn: filters.warn, pay: filters.pay },
+    filters: { status: filters.status, source: filters.source, shop: filters.shop, warn: filters.warn, pay: filters.pay, ...placeFilter(filters) },
     sort: { key: sort?.key, dir: sort?.dir }, view,
   });
 }
@@ -501,7 +548,7 @@ export function restoreReport({ saved = 0, draft = 0, failed = 0, left = 0 } = {
 }
 
 // ---- ประวัติบิล: เหตุการณ์ละ 1 บรรทัดสั้นๆ (เวลาไทย · ใคร · ทำอะไร) · ชนิด/ช่องที่ไม่รู้จักยังขึ้นข้อความพออ่านได้
-const FIELD_LABELS = { total: 'ยอดรวม', doc_ref: 'เลขที่บิล', doc_date: 'วันที่บนบิล', note: 'หมายเหตุ', shop: 'ร้าน', status: 'สถานะ' };
+const FIELD_LABELS = { total: 'ยอดรวม', doc_ref: 'เลขที่บิล', doc_date: 'วันที่บนบิล', note: 'หมายเหตุ', shop: 'ร้าน', status: 'สถานะ', drop_place: 'ที่ลงของ', drop_section: 'ส่วน' };
 const PAY_FIELD_LABELS = { paid_at: 'วันที่จ่าย', method: 'วิธีจ่าย', note: 'หมายเหตุการจ่าย' };
 const short = (value, max = 40) => { const text = String(value).replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 function shown(field, value) {
@@ -509,6 +556,8 @@ function shown(field, value) {
   if (field === 'total') return Number.isFinite(Number(value)) ? baht(value) : short(value);
   if (field === 'doc_date' || field === 'paid_at') return validDay(value) ? thaiDay(value) : short(value);
   if (field === 'method') return methodLabel(value);
+  if (field === 'drop_place') return placeLabel(value) || short(value);
+  if (field === 'drop_section') return sectionLabel(value) || short(value);
   if (field === 'status') return value === 'saved' ? 'บันทึกแล้ว' : value === 'draft' ? 'ร่าง' : value === 'void' ? 'ลบแล้ว' : short(value);
   if (typeof value === 'object') return '…';
   return short(value);
@@ -516,7 +565,12 @@ function shown(field, value) {
 function updateText(changes) {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return 'แก้บิล';
   const parts = [];
+  // ที่ลงของ (16 ธ.ค. 69): เปลี่ยนทั้งที่และส่วน = บรรทัดเดียว "แก้ที่ลงของ คันคลอง · ผลิต → สันกำแพง · หน้าร้าน" · ไม่ระบุ = "ยังไม่ระบุ"
+  const both = Array.isArray(changes.drop_place) && Array.isArray(changes.drop_section);
+  const pairText = index => (changes.drop_place[index] ? `${shown('drop_place', changes.drop_place[index])} · ${shown('drop_section', changes.drop_section[index])}` : 'ยังไม่ระบุ');
   for (const [field, pair] of Object.entries(changes)) {
+    if (both && field === 'drop_section') continue;
+    if (both && field === 'drop_place') { parts.push(`แก้ที่ลงของ ${pairText(0)} → ${pairText(1)}`); continue; }
     if (field === 'agent_reason') continue; // เหตุผลของ Claude ขึ้นบรรทัดแยก (historyLine.reason)
     if (field === 'supplier_key' || field === 'total_source') continue; // เก็บไว้ย้อนค่า (คู่กับร้าน/ยอดที่ขึ้นอยู่แล้ว) ไม่ต้องขึ้นให้อ่าน
     const [before, after] = Array.isArray(pair) ? pair : [undefined, pair];
@@ -551,7 +605,7 @@ function aiText(changes = {}) {
   return `AI อ่านเสร็จ${changes.auto_saved ? ' บันทึกอัตโนมัติ' : ''}${parts.length ? ` · ${parts.join(' · ')}` : ' · อ่านยอดไม่ได้'}`;
 }
 const ACTION_TEXT = {
-  create: c => (c?.source === 'line' ? 'ส่งบิลทาง LINE' : `สร้างบิล${c?.shop ? ` · ${short(c.shop)}` : ''}${c?.doc_date ? ` · ${shown('doc_date', c.doc_date)}` : ''}`),
+  create: c => (c?.source === 'line' ? 'ส่งบิลทาง LINE' : `สร้างบิล${c?.shop ? ` · ${short(c.shop)}` : ''}${c?.doc_date ? ` · ${shown('doc_date', c.doc_date)}` : ''}${c?.drop_place ? ` · ${shown('drop_place', c.drop_place)} · ${shown('drop_section', c.drop_section)}` : ''}`),
   page: c => `แนบรูปหน้า ${Number(c?.page_no) || '?'}`,
   read_request: c => `ขอให้ AI อ่าน${c?.auto_save ? ' (ครบแล้วบันทึกเอง)' : ''}`,
   ai_result: c => aiText(c || {}),
@@ -578,3 +632,6 @@ export function historyLine(event, today) {
 
 // เหตุผลที่ Claude แก้บิลจริง: อยู่ใน payables-agent-logic.js (ไฟล์เล็ก ใช้ร่วมกับ api/payables.js ไม่ดึงตรรกะหน้าคอมเข้าหน้ามือถือ)
 export { baht };
+
+// ป้ายที่ลงของในตาราง/แผง: "คันคลอง · ผลิต" · ไม่ระบุ = ''
+export const deskDrop = row => dropText(row);

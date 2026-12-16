@@ -66,7 +66,7 @@ const agentKid = token => crypto.createHash('sha256').update(`payables-agent:${t
 const routeNotFound = res => res.status(404).json({ success: false, message: 'Route not found' }); // เหมือน notFoundHandler ของทั้งระบบ
 const agentPath = req => `${req.baseUrl || ''}${req.path || ''}`.slice(0, 200);
 // ชื่อ query ที่บันทึกได้; ค่าเก็บเฉพาะที่เป็นวันที่/เดือน/รหัสสั้นๆ (คำค้น q เก็บแค่ชื่อ) ชื่ออื่นนับเป็นจำนวน
-const LOG_QUERY_KEYS = ['period', 'date', 'from', 'to', 'recent', 'deleted', 'supplier_key', 'limit', 'q'];
+const LOG_QUERY_KEYS = ['period', 'date', 'from', 'to', 'recent', 'deleted', 'supplier_key', 'limit', 'q', 'round', 'drop_place', 'drop_section'];
 export const querySummary = query => {
   const keys = Object.keys(query || {});
   const parts = keys.filter(key => LOG_QUERY_KEYS.includes(key))
@@ -268,6 +268,11 @@ router.get('/whoami', (req, res) => {
 router.get('/agent/log', (req, res, next) => (req.payablesActor.agent === true ? next() : routeNotFound(res)),
   endpoint(req => model.agentLog(pool, { limit: req.query.limit, writes: req.query.writes, real: req.query.real })));
 router.get('/suppliers', endpoint(req => model.searchSuppliers(pool, { query: req.query })));
+// รอบวางบิลของร้าน (16 ธ.ค. 2569): อ่านได้ทุก session · ตั้งได้เฉพาะคน (PIN/บัญชี) — Claude ถูกด่านเขียนปฏิเสธ (ไม่ใช่ทางของบิล)
+router.get('/suppliers/cycles', endpoint(() => model.listCycles(pool)));
+router.put('/suppliers/:key/cycle', express.json({ limit: '1kb' }), endpoint(req => model.setCycle(pool, { key: req.params.key, body: req.body, actor: req.payablesActor })));
+// รอบจ่ายตามรอบวางบิลของร้าน: ยอด + รายการ + ร้านเดือนละครั้งที่รอนับ จากแถวชุดเดียว (หน้ามือถือ หน้าคอม ใบพิมพ์ ใช้ทางนี้)
+router.get('/round', endpoint(req => model.roundView(pool, { query: req.query, actor: req.payablesActor })));
 router.get('/summary', endpoint(req => model.summary(pool, { query: req.query, actor: req.payablesActor })));
 router.get('/bills', endpoint(req => model.listBills(pool, { query: req.query, actor: req.payablesActor })));
 router.post('/bills', express.json({ limit: '4kb' }), endpoint(req => model.createBill(pool, { ...ctx(req), body: req.body }), 201));

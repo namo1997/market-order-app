@@ -54,8 +54,8 @@ test('payables desk: bulk save only takes bills that are complete; CSV opens in 
   assert.deepEqual(rows.filter(bulkSavable).map(row => row.id), [3], 'saved, reading, no-shop (LINE) and deleted bills are skipped');
   const csv = toCsv(filterRows(rows));
   // 15 ธ.ค. 69 (จ่ายแล้ว/ยังไม่จ่าย): ต่อท้าย 3 คอลัมน์ การจ่าย/วันที่จ่าย/วิธีจ่าย — คอลัมน์เดิมอยู่ที่เดิม
-  assert.ok(csv.startsWith('\uFEFFวันที่บนบิล,ร้าน,เลขที่บิล,ยอดรวม,สถานะ,ช่องทาง,หมายเหตุ,รหัสบิล,คำเตือน,ส่งโดย,ส่งเมื่อ,การจ่าย,วันที่จ่าย,วิธีจ่าย\r\n'), 'new columns go at the end so old column positions stay');
-  assert.match(csv, /2026-12-03,ผัก,V-9,1500\.50,ต้องตรวจ,LINE,ยอดไม่ตรงบิล,3,,,,,,\r\n/, 'a draft has empty payment columns');
+  assert.ok(csv.startsWith('\uFEFFวันที่บนบิล,ร้าน,เลขที่บิล,ยอดรวม,สถานะ,ช่องทาง,หมายเหตุ,รหัสบิล,คำเตือน,ส่งโดย,ส่งเมื่อ,การจ่าย,วันที่จ่าย,วิธีจ่าย,ที่ลงของ,ส่วน\r\n'), 'new columns go at the end so old column positions stay');
+  assert.match(csv, /2026-12-03,ผัก,V-9,1500\.50,ต้องตรวจ,LINE,ยอดไม่ตรงบิล,3,,,,,,,,\r\n/, 'a draft has empty payment columns');
   assert.match(toCsv([{ ...rows[0], note: 'ขาด "2" ลัง, ทอน' }]), /"ขาด ""2"" ลัง, ทอน"/, 'quotes and commas are escaped');
   assert.equal(csvName('2026-12-01', '2026-12-15'), 'วางบิลเจ้าหนี้_2026-12-01_2026-12-15.csv');
 });
@@ -111,7 +111,7 @@ test('payables desk review (15 Dec 2026): typed edits are never lost silently, a
   assert.doesNotMatch(page, /onClick=\{\(\) => setActiveId\(row\.id\)\}/, 'rows open through the guard');
   assert.match(page, /if \(event\.key === 'Escape' && open\) \{ event\.stopPropagation\(\); setOpen\(false\); \}/, 'Esc in the shop list closes only the list');
   assert.match(page, /disabled=\{busy \|\| paid \|\| !draftOk\(form\) \|\| !dirty && bill\.status !== 'saved'\}/, 'a paid bill cannot move back to draft (15 Dec 2026)');
-  assert.match(page, /if \(seq === loadSeq\.current\) \{ setRows\(items\); setError\(''\); \}/, 'a slow answer for an old date range never replaces the new one');
+  assert.match(page, /if \(seq === loadSeq\.current\) \{ setRows\(items\); setRoundData\(round\); setError\(''\); \}/, 'a slow answer for an old date range never replaces the new one');
   assert.match(page, /if \(rangeError\(range\.from, range\.to, longShop\)\) \{ setRows\(null\); return; \}/, 'a bad range does not keep showing the old table (long ranges need one shop, 15 Dec 2026 stage 4)');
   assert.match(page, /catch \(second\) \{ if \(needsPin\(second\)\) throw second; unread \+= 1; \}/);
   assert.match(page, /onDone\(uploadNote\(sent, unread\), true\)/);
@@ -156,8 +156,8 @@ test('payables desk extras (15 Dec 2026): warning marks follow the server rule, 
   assert.equal(filtersActive(EMPTY_FILTERS), false);
   assert.equal(filtersActive({ ...EMPTY_FILTERS, warn: 'any' }), true);
   const csv = toCsv([warned[0], warned[1]]);
-  assert.match(csv, /,11,บิลซ้ำ\? เลขที่เดียวกันวางแล้ว,แอน,2026-12-15 14:05,ยังไม่จ่าย,,\r\n/, 'CSV has the warning, who sent it, and Bangkok time');
-  assert.match(csv, /,12,อ่านยอดรวมไม่ได้ กรอกยอดเอง,LINE · บี,2026-12-02 08:00,,,\r\n/);
+  assert.match(csv, /,11,บิลซ้ำ\? เลขที่เดียวกันวางแล้ว,แอน,2026-12-15 14:05,ยังไม่จ่าย,,,,\r\n/, 'CSV has the warning, who sent it, and Bangkok time');
+  assert.match(csv, /,12,อ่านยอดรวมไม่ได้ กรอกยอดเอง,LINE · บี,2026-12-02 08:00,,,,,\r\n/);
 });
 
 test('payables desk extras: sent time is shown in Bangkok time and sorts like the other columns', () => {
@@ -196,7 +196,7 @@ test('payables desk extras: bulk edit sends only what was chosen, appends notes,
   assert.equal(appendNotes('x'.repeat(NOTE_MAX - 5), ['ab']), `${'x'.repeat(NOTE_MAX - 5)} · ab`, 'exactly NOTE_MAX fits');
 
   const none = bulkEditOf({});
-  assert.deepEqual(none, { doc_date: '', shop: null, notes: [] });
+  assert.deepEqual(none, { doc_date: '', shop: null, notes: [], drop: null });
   assert.match(bulkEditProblem(none, '2026-12-15'), /อย่างน้อย 1/);
   assert.match(bulkEditProblem(bulkEditOf({ date: '2026-12-16' }), '2026-12-15'), /ไม่เกินวันนี้/);
   assert.equal(bulkEditOf({ shop: { supplier_key: 'none', name: 'รอระบุร้าน' } }).shop, null, 'cannot move bills back to "no shop"');
@@ -243,7 +243,7 @@ test('payables desk extras: the view is remembered, presets by name, and anythin
   assert.ok(!stored.includes('ลับ'), 'search text is not stored');
   const back = readView(stored, today);
   assert.deepEqual(back.range, { from: '2026-12-16', to: '2026-12-31' }, '"this round" is always the current round');
-  assert.deepEqual(back.filters, { status: 'check', source: 'line', shop: 'sm:2', q: '', warn: 'dup', pay: 'all' }, 'a view stored before the pay filter existed reads back as "all"');
+  assert.deepEqual(back.filters, { status: 'check', source: 'line', shop: 'sm:2', q: '', warn: 'dup', pay: 'all', place: 'all', section: 'all' }, 'a view stored before the pay filter existed reads back as "all"');
   assert.deepEqual(back.sort, { key: 'created_at', dir: 'asc' });
   assert.equal(back.view, 'shops');
   const custom = readView(viewToStore({ preset: 'custom', range: { from: '2026-11-03', to: '2026-11-20' }, filters: EMPTY_FILTERS, sort: { key: 'total', dir: 'desc' }, view: 'bills' }), today);

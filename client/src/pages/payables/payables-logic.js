@@ -81,7 +81,68 @@ export function roundOf(date) {
   const from = iso(y, m, first ? 1 : 16);
   const to = iso(y, m, first ? 15 : lastDay(y, m));
   const pay = first ? iso(y, m, 20) : (m === 12 ? iso(y + 1, 1, 5) : iso(y, m + 1, 5));
-  return { from, to, pay, label: `รอบ ${first ? 1 : 16}–${first ? 15 : lastDay(y, m)} ${MONTH[m - 1]} ${y + 543}` };
+  return { from, to, pay, key: `${y}-${String(m).padStart(2, '0')}-${first ? 1 : 2}`, label: `รอบ ${first ? 1 : 16}–${first ? 15 : lastDay(y, m)} ${MONTH[m - 1]} ${y + 543}` };
+}
+// ---- รอบวางบิลของร้าน (นักบัญชีขอ 16 ธ.ค. 2569): 'half' เดือนละ 2 รอบ (ค่าเริ่มต้น) · 'month' เดือนละครั้ง นับทั้งเดือนในรอบ 16–สิ้นเดือน
+// ยอดของรอบคิดที่ server (GET /round) ที่เดียว หน้ามือถือ หน้าคอม และใบพิมพ์ใช้คำตอบเดียวกัน · ตรงนี้มีแค่ป้าย/ข้อความ
+export const CYCLE_LABEL = Object.freeze({ half: 'เดือนละ 2 รอบ', month: 'เดือนละครั้ง' });
+export const CYCLE_HINT = Object.freeze({ half: '1–15 และ 16–สิ้นเดือน', month: '1–สิ้นเดือน นับในรอบ 16–สิ้นเดือน' });
+export const otherCycle = cycle => (cycle === 'month' ? 'half' : 'month');
+// รอบ 16–สิ้นเดือนของเดือนเดียวกับรอบนี้ (ร้านเดือนละครั้งนับที่รอบนี้)
+export const monthEndRound = round => roundOf(round.to.slice(0, 8) + '28');
+// ป้ายบนร้านเดือนละครั้งในรอบ 16–สิ้นเดือน: "วางบิลเดือนละครั้ง · 1–30 พ.ย."
+export const monthCycleTag = round => { const { m } = parts(round.from); const end = monthEndRound(round).to; return `วางบิลเดือนละครั้ง · 1–${Number(end.slice(8))} ${MONTH[m - 1]}`; };
+// หัวกล่องร้านเดือนละครั้งในรอบ 1–15: ยังไม่รวมในรอบนี้ จะรวมในรอบไหน จ่ายเมื่อไร
+export const deferredNote = round => { const next = monthEndRound(round); return `ยังไม่รวมในรอบนี้ จะรวมใน${next.label} (จ่าย ${thaiDay(next.pay)})`; };
+
+// ---- ที่ลงของ (เจ้าของ 16 ธ.ค. 2569 "แบ่งเป็นแยกที่ลงของ 2 ที่ คันคลอง สันกำแพง พอเสร็จแล้วเป็น เลือกอีก 3 ที่ ผลิต หน้าร้าน ส่วนกลาง")
+// ตรงกับ server (payables-logic DROP_PLACES/DROP_SECTIONS) · ไม่ใช่สาขา/แผนกของระบบสั่งของ · ไม่ระบุ = ไม่กันบันทึก ไม่ใช่คำเตือน
+export const DROP_PLACES = Object.freeze([{ value: 'kk', label: 'คันคลอง' }, { value: 'sk', label: 'สันกำแพง' }]);
+export const DROP_SECTIONS = Object.freeze([{ value: 'production', label: 'ผลิต' }, { value: 'front', label: 'หน้าร้าน' }, { value: 'central', label: 'ส่วนกลาง' }]);
+export const DROP_NONE = 'none';
+export const NO_DROP_TEXT = 'ยังไม่ระบุที่ลงของ';
+const label = (list, value) => list.find(item => item.value === value)?.label || '';
+export const placeLabel = value => label(DROP_PLACES, value);
+export const sectionLabel = value => label(DROP_SECTIONS, value);
+export const validDrop = drop => Boolean(drop) && Boolean(placeLabel(drop.place)) && Boolean(sectionLabel(drop.section));
+// "คันคลอง · ผลิต" · ไม่ระบุ = ''
+export const dropText = row => (placeLabel(row?.drop_place) && sectionLabel(row?.drop_section) ? `${placeLabel(row.drop_place)} · ${sectionLabel(row.drop_section)}` : '');
+export const dropBody = drop => (validDrop(drop) ? { drop_place: drop.place, drop_section: drop.section } : {});
+export const dropOfRow = row => (row?.drop_place && row?.drop_section ? { place: row.drop_place, section: row.drop_section } : null);
+// ค่าที่จำไว้ในเครื่องนี้ (localStorage): ร้านนี้ใช้อะไรล่าสุด ไม่มี = ที่ใช้ล่าสุดของเครื่อง ไม่มีอีก = ไม่เลือกไว้ (ต้องแตะเอง)
+// เก็บแค่รหัสร้านกับรหัสที่ลงของ ไม่มีข้อมูลบิล · เก็บไม่เกิน 300 ร้าน (ร้านเก่าสุดหลุดก่อน)
+export const DROP_MEMORY_KEY = 'payables_drop_choice_v1';
+export const DROP_MEMORY_SHOPS = 300;
+export function readDropMemory(text) {
+  let saved = {};
+  try { const parsed = text ? JSON.parse(text) : {}; saved = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch { saved = {}; }
+  const clean = drop => (validDrop(drop) ? { place: drop.place, section: drop.section } : null);
+  const shops = Object.entries(saved.shops && typeof saved.shops === 'object' ? saved.shops : {})
+    .filter(([key, drop]) => SHOP_KEY.test(key) && clean(drop)).slice(-DROP_MEMORY_SHOPS).map(([key, drop]) => [key, clean(drop)]);
+  return { last: clean(saved.last), shops: Object.fromEntries(shops) };
+}
+export const rememberedDrop = (memory, shopKey) => memory?.shops?.[shopKey] || memory?.last || null;
+export function rememberDrop(memory, shopKey, drop) {
+  if (!validDrop(drop)) return memory;
+  const shops = { ...(memory?.shops || {}) };
+  if (SHOP_KEY.test(shopKey || '')) { delete shops[shopKey]; shops[shopKey] = { place: drop.place, section: drop.section }; } // ใช้ล่าสุดไว้ท้าย
+  const keys = Object.keys(shops);
+  for (const key of keys.slice(0, Math.max(0, keys.length - DROP_MEMORY_SHOPS))) delete shops[key];
+  return { last: { place: drop.place, section: drop.section }, shops };
+}
+// แถบแยกยอดรอบตามที่ลงของ (by_place จาก server): "คันคลอง 1,000.00 · สันกำแพง 500.00 · ยังไม่ระบุ 20.00" (ที่ที่ไม่มีบิลไม่ขึ้น)
+export function placeSplitLine(byPlace) {
+  if (!byPlace) return '';
+  return [...DROP_PLACES.map(item => [item.label, byPlace[item.value]]), ['ยังไม่ระบุ', byPlace[DROP_NONE]]]
+    .filter(([, cell]) => cell && (cell.bill_count || cell.draft_count)).map(([name, cell]) => `${name} ${baht(cell.total)}`).join(' · ');
+}
+// ตารางพิมพ์ ที่ลงของ × ส่วน: แถวละที่ (รวมยังไม่ระบุ) คอลัมน์ ผลิต/หน้าร้าน/ส่วนกลาง/ยังไม่ระบุ/รวม — ยอดบันทึกแล้ว
+export function placeTable(byPlace) {
+  if (!byPlace) return [];
+  return [...DROP_PLACES.map(item => ({ key: item.value, label: item.label })), { key: DROP_NONE, label: 'ยังไม่ระบุ' }].map(({ key, label: name }) => {
+    const cell = byPlace[key] || { total: 0, sections: {} };
+    return { key, label: name, cells: [...DROP_SECTIONS.map(item => item.value), DROP_NONE].map(section => cell.sections?.[section]?.total ?? null), total: cell.total };
+  });
 }
 export const shiftRound = (round, step) => roundOf(step < 0 ? addDays(round.from, -1) : addDays(round.to, 1));
 // หน้ารอบจ่าย: นับวันถึงกำหนดจ่าย — รอบที่เลยกำหนดแล้วไม่บอก (ระบบไม่รู้ว่าจ่ายไปแล้วหรือยัง)
@@ -158,8 +219,9 @@ export const parseMoney = value => {
 // บิลที่ส่งทาง LINE OA (14 ธ.ค. 69) ยังไม่รู้ร้านจนกว่า AI จับคู่ได้หรือคนเลือก — บันทึกไม่ได้จนกว่าจะมีร้าน (ตรงกับ server)
 export const PENDING_SHOP_KEY = 'none';
 const SHOP_KEY = /^(sm|pg):[1-9]\d{0,9}$/;
+export const isShopKey = value => SHOP_KEY.test(value || '');
 export const formOf = bill => ({ doc_ref: bill?.doc_ref || '', doc_date: bill?.doc_date || '', total: bill?.total === null || bill?.total === undefined ? '' : Number(bill.total).toFixed(2),
-  supplier_key: bill?.supplier_key || '', supplier_name: bill?.supplier_name || '', note: bill?.note || '' });
+  supplier_key: bill?.supplier_key || '', supplier_name: bill?.supplier_name || '', note: bill?.note || '', drop_place: bill?.drop_place || '', drop_section: bill?.drop_section || '' });
 // ปุ่มลัดหมายเหตุ (เจ้าของ 15 ธ.ค. 69 "บางทีบิลไม่ตรง สร้างปุ่มลัดหมายเหตุด้วย"): แตะ = ใส่คำนั้นในหมายเหตุ แตะซ้ำ = เอาออก · พิมพ์เพิ่มเองได้
 export const NOTE_SHORTCUTS = ['ยอดไม่ตรงบิล', 'ของไม่ครบ', 'ราคาไม่ตรง', 'คืนของ / ของเสีย', 'รอใบลดหนี้', 'ไม่มีบิลตัวจริง'];
 export const NOTE_MAX = 500;
@@ -172,4 +234,6 @@ export const toggleNote = (note, phrase) => {
 };
 export const canSave = form => validDay(form.doc_date) && Number.isFinite(parseMoney(form.total)) && form.supplier_key !== PENDING_SHOP_KEY;
 export const formBody = (form, status) => ({ doc_ref: form.doc_ref.trim(), doc_date: form.doc_date, total: parseMoney(form.total) ?? '', status, note: String(form.note || '').trim().slice(0, NOTE_MAX),
-  ...(SHOP_KEY.test(form.supplier_key || '') ? { supplier_key: form.supplier_key } : {}) });
+  ...(SHOP_KEY.test(form.supplier_key || '') ? { supplier_key: form.supplier_key } : {}),
+  // ที่ลงของส่งเมื่อเลือกครบทั้ง 2 ขั้นเท่านั้น (ยังไม่ระบุ = ไม่แตะ ไม่กันบันทึก)
+  ...dropBody({ place: form.drop_place, section: form.drop_section }) });

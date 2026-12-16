@@ -216,7 +216,9 @@ test('bug 5: stored counts never reach another receipt, a counted receipt or a r
 });
 
 test('bug 5: storage holds a few recent receipts only and an added product returns with its count', () => {
-  const storage = memory(); const now = Date.parse('2026-12-09T03:00:00Z');
+  // Clock relative to the real time: clearCountProgress below has no clock parameter and expires entries by Date.now(),
+  // so receipt 11 (saved at now + 4 days) must be "just now" or it expires with the rest (a fixed date broke this on 16 Dec 2026).
+  const storage = memory(); const now = Date.now() - 4 * 24 * 60 * 60 * 1000;
   for (let id = 1; id <= 10; id++) saveCountProgress(user, blindDoc({ id, client_uuid: `u-${id}` }), { 1: String(id) }, storage, now + id);
   const all = JSON.parse([...storage.map.values()][0]);
   assert.deepEqual(Object.keys(all).map(Number), [3, 4, 5, 6, 7, 8, 9, 10]);

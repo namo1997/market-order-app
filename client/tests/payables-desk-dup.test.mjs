@@ -86,7 +86,7 @@ test('payables desk page wiring (stage 4): open the other bill through the guard
   assert.match(page, /\{!gone && <div className="pbd-form">/);
   assert.match(page, /const badRange = rangeError\(range\.from, range\.to, filters\.shop\);/);
   assert.match(page, /const longShop = longRangeShop\(range, filters\.shop\);/);
-  assert.match(page, /\}, \[range, longShop, fail\]\);/, 'switching shop during a long range reloads');
+  assert.match(page, /\}, \[range, roundKey, longShop, fail\]\);/, 'switching shop during a long range reloads');
   assert.match(page, /const rows = loadedKey === queryKey \? loadedRows : null;/, 'rows of another range or shop are never shown');
   assert.match(page, /if \(seq === loadSeq\.current\) \{ setLoadedKey\(/, 'the load-order guard covers the key too');
   assert.match(page, /disabled=\{item\.needsShop && !SHOP_KEY_RE\.test\(filters\.shop\)\}/);

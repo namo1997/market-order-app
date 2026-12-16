@@ -27,7 +27,7 @@
 - พนักงานอ้างอิง PR/PO: `employee_refs`
 - LINE/Discord chatbot: `chatbot_memories`, `chatbot_query_logs`
 - Settings: `system_settings`
-- วางบิลเจ้าหนี้: `receiving_payable_bills` (บิล; `is_test` = บิลทดสอบของ Claude ต้องกรอง `is_test = 0` เสมอ, `status` 'void' = ลบแล้ว, `paid_at` = วันที่จ่าย), `receiving_payable_bill_images`, `receiving_payable_bill_events` (ประวัติ; `agent_reason` ใน `changes_json` = เหตุผลที่ Claude แก้บิลจริง), `receiving_payable_agent_log` (`real_bill`, `reason`), `receiving_payable_line_*` — ยอดรอบจ่ายนับเฉพาะ `status = 'saved'` ตามวันที่บนบิล; รายละเอียด `docs/modules/payables.md`
+- วางบิลเจ้าหนี้: `receiving_payable_bills` (บิล; `is_test` = บิลทดสอบของ Claude ต้องกรอง `is_test = 0` เสมอ, `status` 'void' = ลบแล้ว, `paid_at` = วันที่จ่าย; `drop_place` kk/sk + `drop_section` production/front/central = ที่ลงของ NULL = ยังไม่ระบุ ไม่ผูก branches/departments), `receiving_payable_bill_images`, `receiving_payable_bill_events` (ประวัติ; `agent_reason` ใน `changes_json` = เหตุผลที่ Claude แก้บิลจริง), `receiving_payable_agent_log` (`real_bill`, `reason`), `receiving_payable_supplier_cycles` (`supplier_key` PK, `cycle` half/month; ไม่มีแถว = half), `receiving_payable_line_*` — ยอดรอบจ่ายนับเฉพาะ `status = 'saved'` ตามวันที่บนบิล ร้าน `month` นับทั้งเดือนในรอบ 16–สิ้นเดือน (`GET /api/payables/round`); รายละเอียด `docs/modules/payables.md`
 
 หลักแยก flow:
 - `orders`/`order_items` = สั่งซื้อประจำวันและรับสินค้า
