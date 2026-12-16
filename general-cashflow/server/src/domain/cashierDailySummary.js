@@ -224,12 +224,15 @@ const daySection = ({ data, row, receipt, saleDay }) => {
     const itemized = deposits.reduce((sum, d) => sum + cents(d.amount), 0);
     const unplaced = (cents(row.reservation_deposit_received || 0) - itemized) / 100;
     let shown = byGroup.reduce((sum, group) => sum + cents(group.difference), 0);
+    const depositParts = [];
     if (significant(unplaced)) {
       hints.push(`  - หักมัดจำโต๊ะที่รับวันนี้ ${money(unplaced)}`);
+      depositParts.push(`หักมัดจำ ${money(unplaced)}`);
       shown -= cents(unplaced);
     }
     if (significant(row.reservation_deposit_applied)) {
       hints.push(`  - บวกมัดจำโต๊ะที่ใช้วันนี้ ${money(row.reservation_deposit_applied)}`);
+      depositParts.push(`บวกมัดจำ ${money(row.reservation_deposit_applied)}`);
       shown += cents(row.reservation_deposit_applied);
     }
     // What the lines above leave out, so they always add up to the headline:
@@ -237,6 +240,15 @@ const daySection = ({ data, row, receipt, saleDay }) => {
     // its own channels (KK 15 Dec 2026: 0.25).
     const rest = realTotal - shown;
     if (rest !== 0) hints.push(`  - ${Math.abs(rest) < 100 ? 'เศษไม่ถึง 1 บาท' : 'ส่วนที่แยกช่องทางไม่ได้'} ${shortOver(rest / 100)}`);
+    // Owner, 16 Dec 2026: "รวมขาด รวมเกิน เท่าไร ต้องสรุปด้วย". With two lines or
+    // more, close with all the overs, all the shorts and what is left (the
+    // headline). Deposit lines are adjustments, not over/short, so they are named.
+    if (hints.length >= 2) {
+      const parts = [...byGroup.map((group) => cents(group.difference)), rest];
+      const over = parts.filter((n) => n > 0).reduce((sum, n) => sum + n, 0);
+      const short = parts.filter((n) => n < 0).reduce((sum, n) => sum + n, 0);
+      hints.push(`  ${[`รวมเกิน ${money(over / 100)}`, `รวมขาด ${money(short / 100)}`, ...depositParts, `สุทธิ ${shortOver(realTotal / 100)}`].join(', ')}`);
+    }
     if (hints.length) lines.push(CHANNEL_HINT_HEADER, ...hints);
   }
 

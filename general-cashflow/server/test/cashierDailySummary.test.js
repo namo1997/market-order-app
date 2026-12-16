@@ -124,7 +124,7 @@ test('KK 14 Dec: real money decides; the QR report is 8.00 more than typed, and 
   assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 14 ธ.ค.',
     '• เงินเข้าจริงเทียบ POS เกิน 28.50 (แคชเชียร์ลงไว้ เกิน 20.50)',
     '  - QR K PLUS ตามรายงานมากกว่าที่ลง 8.00',
-    HINTS, '  - เงินสด เกิน 5.50', '  - บัตร ขาด 776.00', '  - Grab เกิน 799.00', CASH_NOTE('14 ธ.ค.')].join('\n'));
+    HINTS, '  - เงินสด เกิน 5.50', '  - บัตร ขาด 776.00', '  - Grab เกิน 799.00', '  รวมเกิน 804.50, รวมขาด 776.00, สุทธิ เกิน 28.50', CASH_NOTE('14 ธ.ค.')].join('\n'));
   assert.equal(KK.attention, true);
 });
 
@@ -136,7 +136,7 @@ test('KK 15 Dec (the note the owner read on 16 Dec): the hints add up to the hea
     QR_KPLUS: [50596.4, 50626.4, 'BANK_SETTLEMENT', { gross: 50626.4 }], GRAB: [11978, 11977] } });
   const { KK } = await summarize([kk15], '2026-12-16', { onlyBranches: ['KK'] });
   assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 15 ธ.ค.', '• เงินเข้าจริงเทียบ POS เกิน 28.50', HINTS,
-    '  - เงินสด (นับรายการอื่นๆ 1.00 แล้ว) เกิน 8.25', '  - โอน/QR เกิน 30.00', '  - บัตร ขาด 9.00', '  - Grab ขาด 1.00', '  - เศษไม่ถึง 1 บาท เกิน 0.25',
+    '  - เงินสด (นับรายการอื่นๆ 1.00 แล้ว) เกิน 8.25', '  - โอน/QR เกิน 30.00', '  - บัตร ขาด 9.00', '  - Grab ขาด 1.00', '  - เศษไม่ถึง 1 บาท เกิน 0.25', '  รวมเกิน 38.50, รวมขาด 10.00, สุทธิ เกิน 28.50',
     '• ยังรอเงินเข้าหรือรายงาน (ใช้ยอดที่ลงไว้ก่อน): GRAB food 11,977.00', CASH_NOTE('15 ธ.ค.')].join('\n'));
   assert.equal(KK.text.split('\n').at(-1), cashAsTypedNote(['2026-12-15']));
 });
@@ -156,11 +156,11 @@ test('KK 15 Dec note: 14 Dec as the sale day, 13 Dec with the KTC shortfall coun
   assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 14 ธ.ค.',
     '• เงินเข้าจริงเทียบ POS เกิน 28.50 (แคชเชียร์ลงไว้ เกิน 20.50)',
     '  - QR K PLUS ตามรายงานมากกว่าที่ลง 8.00',
-    HINTS, '  - เงินสด เกิน 5.50', '  - บัตร ขาด 776.00', '  - Grab เกิน 799.00',
+    HINTS, '  - เงินสด เกิน 5.50', '  - บัตร ขาด 776.00', '  - Grab เกิน 799.00', '  รวมเกิน 804.50, รวมขาด 776.00, สุทธิ เกิน 28.50',
     LATE('13 ธ.ค.'),
     '• เงินเข้าจริงเทียบ POS ขาด 3,829.67 (แคชเชียร์ลงไว้ เกิน 129.80)',
     '  - บัตรเครดิต KTC เงินเข้าน้อยกว่าที่ลง 3,959.47',
-    HINTS, '  - เงินสด (นับจ่ายหน้าร้าน 566.00 แล้ว) ขาด 59.25', '  - บัตร ขาด 3,909.47', '  - Grab เกิน 139.05', CASH_NOTE('14 ธ.ค.', '13 ธ.ค.')].join('\n'));
+    HINTS, '  - เงินสด (นับจ่ายหน้าร้าน 566.00 แล้ว) ขาด 59.25', '  - บัตร ขาด 3,909.47', '  - Grab เกิน 139.05', '  รวมเกิน 139.05, รวมขาด 3,968.72, สุทธิ ขาด 3,829.67', CASH_NOTE('14 ธ.ค.', '13 ธ.ค.')].join('\n'));
   assert.equal(KK.attention, true);
 });
 
@@ -168,7 +168,7 @@ test('KK 13 Dec as the sale day: KTC short in its first transfer is still waitin
   const { KK } = await summarize([KK_1213()], '2026-12-14', { onlyBranches: ['KK'] });
   // Stored Grab 11,333 is the Grab report's amount; real POS Grab = 136,766.10 − other channels = 11,193.95.
   assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 13 ธ.ค.', '• เงินเข้าจริงเทียบ POS เกิน 129.80',
-    HINTS, '  - เงินสด (นับจ่ายหน้าร้าน 566.00 แล้ว) ขาด 59.25', '  - บัตร เกิน 50.00', '  - Grab เกิน 139.05',
+    HINTS, '  - เงินสด (นับจ่ายหน้าร้าน 566.00 แล้ว) ขาด 59.25', '  - บัตร เกิน 50.00', '  - Grab เกิน 139.05', '  รวมเกิน 189.05, รวมขาด 59.25, สุทธิ เกิน 129.80',
     '• บัตรเครดิต KTC เงินเข้าแล้วบางส่วน ยังขาด 3,959.47 (รอดูอีกก้อน)', CASH_NOTE('13 ธ.ค.')].join('\n'));
 });
 
@@ -253,7 +253,7 @@ test('SK: a Grab daily report 100.00 below what was typed shows on the late day'
   assert.equal(SK.text, ['สรุปยอดสาขาสันกำแพง', '📅 14 ธ.ค.', '• เงินเข้าจริงเทียบ POS ตรง ✓',
     '• ยังรอเงินเข้าหรือรายงาน (ใช้ยอดที่ลงไว้ก่อน): บัตรเครดิต KBANK 7,420.00 (ธนาคารส่งรายเดือน)',
     LATE('13 ธ.ค.'), '• เงินเข้าจริงเทียบ POS ขาด 99.30 (แคชเชียร์ลงไว้ตรง)', '  - GRAB food ตามรายงานน้อยกว่าที่ลง 100.00',
-    HINTS, '  - เงินสด (นับจ่ายหน้าร้าน 209.00 และรายการอื่นๆ 126.00 แล้ว) เกิน 1,440.50', '  - โอน/QR ขาด 1,440.00', '  - Grab ขาด 99.80', CASH_NOTE('14 ธ.ค.', '13 ธ.ค.')].join('\n'));
+    HINTS, '  - เงินสด (นับจ่ายหน้าร้าน 209.00 และรายการอื่นๆ 126.00 แล้ว) เกิน 1,440.50', '  - โอน/QR ขาด 1,440.00', '  - Grab ขาด 99.80', '  รวมเกิน 1,440.50, รวมขาด 1,539.80, สุทธิ ขาด 99.30', CASH_NOTE('14 ธ.ค.', '13 ธ.ค.')].join('\n'));
   assert.equal(SK.attention, true);
 });
 
@@ -272,7 +272,7 @@ test('store payouts count toward the total and the cash line, as on the receipt 
   const { KK, SK } = await summarize([KK_0913, SK_0913], '2026-12-10');
   assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 9 ธ.ค.', '• เงินเข้าจริงเทียบ POS เกิน 1.00', HINTS, '  - เงินสด (นับจ่ายหน้าร้าน 334.00 แล้ว) เกิน 1.00',
     '• ยังรอเงินเข้าหรือรายงาน (ใช้ยอดที่ลงไว้ก่อน): บัตรเครดิต SCB 10,290.00, QR K PLUS 60,597.80, GRAB food 9,447.00', CASH_NOTE('9 ธ.ค.')].join('\n'));
-  assert.equal(SK.text, ['สรุปยอดสาขาสันกำแพง', '📅 9 ธ.ค.', '• เงินเข้าจริงเทียบ POS เกิน 1.85', HINTS, '  - เงินสด (นับรายการอื่นๆ 863.25 แล้ว) เกิน 1.75', '  - เศษไม่ถึง 1 บาท เกิน 0.10',
+  assert.equal(SK.text, ['สรุปยอดสาขาสันกำแพง', '📅 9 ธ.ค.', '• เงินเข้าจริงเทียบ POS เกิน 1.85', HINTS, '  - เงินสด (นับรายการอื่นๆ 863.25 แล้ว) เกิน 1.75', '  - เศษไม่ถึง 1 บาท เกิน 0.10', '  รวมเกิน 1.85, รวมขาด 0.00, สุทธิ เกิน 1.85',
     '• ยังรอเงินเข้าหรือรายงาน (ใช้ยอดที่ลงไว้ก่อน): บัตรเครดิต KBANK 5,702.00 (ธนาคารส่งรายเดือน), QR K PLUS 23,742.40, GRAB food 7,902.00', CASH_NOTE('9 ธ.ค.')].join('\n'));
 });
 
@@ -283,7 +283,7 @@ test('a Grab line without the Grab report keeps its stored POS amount and is wai
     CREDIT_CARD_KTC: [0, 12875, 'BANK_SETTLEMENT', { gross: 12875, fee: 206, received: 12669 }], QR_KPLUS: [51998.2, 51990.2], GRAB: [11911, 11911] } });
   const { KK } = await summarize([kk], '2026-12-15', { onlyBranches: ['KK'] });
   assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 14 ธ.ค.', '• เงินเข้าจริงเทียบ POS เกิน 20.50', HINTS,
-    '  - เงินสด เกิน 5.50', '  - โอน/QR ขาด 8.00', '  - บัตร ขาด 776.00', '  - ส่วนที่แยกช่องทางไม่ได้ เกิน 799.00',
+    '  - เงินสด เกิน 5.50', '  - โอน/QR ขาด 8.00', '  - บัตร ขาด 776.00', '  - ส่วนที่แยกช่องทางไม่ได้ เกิน 799.00', '  รวมเกิน 804.50, รวมขาด 784.00, สุทธิ เกิน 20.50',
     '• ยังรอเงินเข้าหรือรายงาน (ใช้ยอดที่ลงไว้ก่อน): QR K PLUS 51,990.20, GRAB food 11,911.00', CASH_NOTE('14 ธ.ค.')].join('\n'));
 });
 
@@ -293,7 +293,7 @@ test('SK 11 and 13 Dec: payouts and misc items are netted into cash; Grab agains
     GRAB: [8859, 8859, 'GRAB_REPORT', { gross: 8859, fee: 2657.7 }], OTHER_UNKNOWN: [0, 293] } });
   const { SK } = await summarize([sk11], '2026-12-12', { onlyBranches: ['SK'] });
   assert.equal(SK.text, ['สรุปยอดสาขาสันกำแพง', '📅 11 ธ.ค.', '• เงินเข้าจริงเทียบ POS ขาด 23.50', HINTS,
-    '  - เงินสด (นับจ่ายหน้าร้าน 293.00 และรายการอื่นๆ 7,361.50 แล้ว) เกิน 76.50', '  - Grab ขาด 100.00',
+    '  - เงินสด (นับจ่ายหน้าร้าน 293.00 และรายการอื่นๆ 7,361.50 แล้ว) เกิน 76.50', '  - Grab ขาด 100.00', '  รวมเกิน 76.50, รวมขาด 100.00, สุทธิ ขาด 23.50',
     '• ยังรอเงินเข้าหรือรายงาน (ใช้ยอดที่ลงไว้ก่อน): บัตรเครดิต KBANK 18,595.65 (ธนาคารส่งรายเดือน), QR K PLUS 23,070.80', CASH_NOTE('11 ธ.ค.')].join('\n'));
 
   const sk13 = day(213, 'SK', '2026-12-13', { pos: 80229.1, misc: 126, channels: { CASH: [11759.5, 16565], CREDIT_CARD_KBANK: [2429, 2429], QR_KPLUS: [54602.8, 53162.8], GRAB: [11438, 11438], OTHER_UNKNOWN: [0, 209] } });
@@ -317,13 +317,13 @@ test('KK 11 Dec: a table deposit received by QR is taken out of the QR group, no
   const deposits = [{ id: 1, receipt_id: 11, amount: '8405.00', status: 'OPEN', channel_code: 'QR_KPLUS', channel_kind: 'qr' },
     { id: 2, receipt_id: 11, amount: '999.00', status: 'VOID', channel_code: 'CASH', channel_kind: 'cash' }];
   const { KK } = await summarize([KK_1211()], '2026-12-12', { deposits, onlyBranches: ['KK'] });
-  assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 11 ธ.ค.', '• เงินเข้าจริงเทียบ POS ขาด 22.00', HINTS, '  - เงินสด ขาด 37.00', '  - ส่วนที่แยกช่องทางไม่ได้ เกิน 15.00', GRAB_WAITING_1211, CASH_NOTE('11 ธ.ค.')].join('\n'));
+  assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 11 ธ.ค.', '• เงินเข้าจริงเทียบ POS ขาด 22.00', HINTS, '  - เงินสด ขาด 37.00', '  - ส่วนที่แยกช่องทางไม่ได้ เกิน 15.00', '  รวมเกิน 15.00, รวมขาด 37.00, สุทธิ ขาด 22.00', GRAB_WAITING_1211, CASH_NOTE('11 ธ.ค.')].join('\n'));
 });
 
 test('a deposit whose channel is not known, and a deposit used today, get their own reconciling lines', async () => {
   // Without per-deposit rows the QR over stays, with a line that explains it.
   const { KK } = await summarize([KK_1211()], '2026-12-12', { onlyBranches: ['KK'] });
-  assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 11 ธ.ค.', '• เงินเข้าจริงเทียบ POS ขาด 22.00', HINTS, '  - เงินสด ขาด 37.00', '  - โอน/QR เกิน 8,405.00', '  - หักมัดจำโต๊ะที่รับวันนี้ 8,405.00', '  - ส่วนที่แยกช่องทางไม่ได้ เกิน 15.00', GRAB_WAITING_1211, CASH_NOTE('11 ธ.ค.')].join('\n'));
+  assert.equal(KK.text, ['สรุปยอดสาขาคันคลอง', '📅 11 ธ.ค.', '• เงินเข้าจริงเทียบ POS ขาด 22.00', HINTS, '  - เงินสด ขาด 37.00', '  - โอน/QR เกิน 8,405.00', '  - หักมัดจำโต๊ะที่รับวันนี้ 8,405.00', '  - ส่วนที่แยกช่องทางไม่ได้ เกิน 15.00', '  รวมเกิน 8,420.00, รวมขาด 37.00, หักมัดจำ 8,405.00, สุทธิ ขาด 22.00', GRAB_WAITING_1211, CASH_NOTE('11 ธ.ค.')].join('\n'));
 
   // Used today: the guest paid 2,000 less than the POS bill; no channel is recorded for a use.
   // The total already allows for it, so the day matches and no lines are shown.
@@ -334,7 +334,7 @@ test('a deposit whose channel is not known, and a deposit used today, get their 
   const usedShort = day(12, 'KK', '2026-12-12', { pos: 30000, depositApplied: 2000, channels: { CASH: [10000, 17000, 'NONE', { counted: 16700 }], QR_KPLUS: [20000, 18000, 'BANK_SETTLEMENT', { gross: 18000 }] } });
   const { KK: kk2 } = await summarize([usedShort], '2026-12-13', { onlyBranches: ['KK'] });
   assert.equal(kk2.text, ['สรุปยอดสาขาคันคลอง', '📅 12 ธ.ค.', '• เงินเข้าจริงเทียบ POS ขาด 300.00 (แคชเชียร์ลงไว้ตรง)', '  - เงินสด นับได้น้อยกว่าที่ลง 300.00', HINTS,
-    '  - เงินสด ขาด 300.00', '  - โอน/QR ขาด 2,000.00', '  - บวกมัดจำโต๊ะที่ใช้วันนี้ 2,000.00'].join('\n'));
+    '  - เงินสด ขาด 300.00', '  - โอน/QR ขาด 2,000.00', '  - บวกมัดจำโต๊ะที่ใช้วันนี้ 2,000.00', '  รวมเกิน 0.00, รวมขาด 2,300.00, บวกมัดจำ 2,000.00, สุทธิ ขาด 300.00'].join('\n'));
 });
 
 test('a deposit received in cash is named on the cash line', async () => {
