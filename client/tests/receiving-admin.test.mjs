@@ -75,23 +75,26 @@ test('E1 detail before effects can render without a document or followups',async
 
 test('ledger real JSX handlers reset dependent department filters, submit, clear and navigate pages', async () => {
   const { ReceivingLedgerView, emptyFilters } = await views('ReceivingLedgerView');
-  let filters = { ...emptyFilters, department_id: '20' }, searches = 0;
+  let filters = { ...emptyFilters, department_id: '20' }, searches = 0, resets = 0;
   const pages = [];
   const walk = node => node == null || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(walk)
     : [node, ...walk(node.props?.children)];
   const render = () => ReceivingLedgerView({ filters, setFilters: updater => { filters = typeof updater === 'function' ? updater(filters) : updater; },
     options: { branches: [{ id: 2, name: 'สอง' }], departments: [{ id: 20, branch_id: 2, name: 'ครัว' }] }, data,
-    onSearch: event => { event.preventDefault(); searches++; }, onPage: page => pages.push(page) });
+    onReset: () => resets++, onSearch: event => { event.preventDefault(); searches++; }, onPage: page => pages.push(page) });
   const nodes = () => walk(render());
-  const select = key => nodes().filter(n => n.type === 'select')[key];
-  select(0).props.onChange({ target: { value: '2' } });
+  const select = label => nodes().find(n => n.type === 'label' && n.props.children[0] === label).props.children[1];
+  select('สถานะ').props.onChange({ target: { value: 'confirmed' } });
+  assert.equal(filters.status, 'confirmed');
+  select('สาขา').props.onChange({ target: { value: '2' } });
   assert.equal(filters.branch_id, '2'); assert.equal(filters.department_id, '');
-  filters.department_id = '20'; select(1).props.onChange({ target: { value: 'branch' } });
-  assert.equal(filters.department_id, ''); assert.equal(select(2).props.disabled, true);
+  filters.department_id = '20'; select('ขอบเขต').props.onChange({ target: { value: 'branch' } });
+  assert.equal(filters.department_id, ''); assert.equal(select('แผนก').props.disabled, true);
   nodes().find(n => n.type === 'form').props.onSubmit({ preventDefault() {} }); assert.equal(searches, 1);
   nodes().find(n => n.type === 'button' && n.props.children === 'หน้าถัดไป').props.onClick(); assert.deepEqual(pages, [2]);
   nodes().find(n => n.type === 'button' && n.props.children === 'ล้างตัวกรอง').props.onClick();
   assert.equal(JSON.stringify(filters), JSON.stringify(emptyFilters));
+  assert.equal(resets, 1);
 });
 
 

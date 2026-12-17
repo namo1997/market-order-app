@@ -1,7 +1,7 @@
 @import '../../../design/tokens.css';
 
 .ra-layout { max-width: 76rem; }
-.receiving-admin { --ra-navy: var(--sg-action); --ra-gold: var(--sg-gold); color: var(--sg-text); font-family: inherit; min-width: 0; }
+.receiving-admin { --ra-navy: var(--sg-action); --ra-gold: var(--sg-gold); color: var(--sg-text); background: var(--sg-bg); font-family: var(--sg-font); min-width: 0; }
 .receiving-admin h1 { font-size: var(--sg-type-heading); font-weight: 700; color: var(--ra-navy); }
 .receiving-admin h2 { font-size: var(--sg-type-title); font-weight: 700; }
 .receiving-admin h3 { margin: var(--sg-space-5) 0 var(--sg-space-3); font-size: var(--sg-type-title); font-weight: 700; color: var(--ra-navy); }
@@ -204,6 +204,7 @@
 
 /* Keep the admin palette local to this workspace, separate from the scanner. */
 .solao.receiving-admin {
+  --sg-bg: transparent;
   --sg-action: #1d4ed8;
   --sg-text: #111827;
   --sg-line: #e5e7eb;
