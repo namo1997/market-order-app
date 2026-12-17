@@ -1,5 +1,11 @@
 # ประวัติ Business MCP Gateway
 
+## 17 ธันวาคม 2026 — เตรียมเชื่อม Gemini แบบอ่านอย่างเดียว
+
+- Production ตอบ HTTP 400 ที่ OAuth Dynamic Client Registration สำหรับ Gemini เพราะ callback ของตัวเชื่อมต่ออยู่นอกรายการที่ Gateway อนุญาต
+- เพิ่มการเทียบ SHA-256 กับ callback เดียวจากหน้าตั้งค่า Gemini ของเจ้าของ หน้าอนุญาตระบุ Gemini และใช้รหัสผ่านเจ้าของ, PKCE S256 และสิทธิ์ `business.read`
+- สถานะ Local รอเจ้าของอนุมัติ callback และการปล่อย Production หลังปล่อยต้องยืนยันการเชื่อมจริงจาก Gemini
+
 ## 14 ธันวาคม 2026 — เงินขาด/เกินรายวันจากเงินเข้าจริงเทียบ POS และแก้หน้าเอกสารซ้ำ
 
 - เจ้าของสั่ง "แก้โค้ด และเงินขาดเกินต้องยึดจากเงินเข้าจริงเทียบ pos" หลัง Claude บนมือถืออ่านเงินขาดเกิน พ.ย. ได้แค่ 3 วัน branch `business/cash-variance-20261214` ต่อจาก `business/production-base` 69b6cff (= Production deployment `0876aafd-e29f-4fd6-9b08-590241bc7c41` ตรวจ runtime manifest 15/15 ไฟล์ตรง 14 ธ.ค.)

@@ -16,6 +16,13 @@ test('owner OAuth PKCE flow yields scoped MCP access and supports refresh', asyn
     const blocked = await fetch(`${base}/mcp`, {method: 'POST'});
     assert.equal(blocked.status, 401);
     assert.match(blocked.headers.get('www-authenticate'), /resource_metadata/);
+    const otherGeminiCallback = await fetch(`${base}/oauth/register`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({redirect_uris: ['https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-another-client']}),
+    });
+    assert.equal(otherGeminiCallback.status, 400);
+    assert.equal((await otherGeminiCallback.json()).error, 'invalid_client_metadata');
     const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
     const registered = await (await fetch(`${base}/oauth/register`, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({redirect_uris: [callback], token_endpoint_auth_method: 'none'})})).json();
     assert.ok(registered.client_id);

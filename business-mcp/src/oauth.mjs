@@ -13,6 +13,9 @@ const esc = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt
 const CLAUDE_CALLBACKS = new Set(['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback']);
 // OpenBot desktop (openbot.run) registers one fixed loopback callback on the owner's own computer; exact match only, no other port/path/host.
 const OPENBOT_CALLBACKS = new Set(['http://127.0.0.1:28417/mcp-auth']);
+// Pin the exact callback shown by the owner's Gemini connector without publishing its identifier.
+const GEMINI_CALLBACK_SHA256 = '66a5707f67649e7938d8ef7103a04653936b23b60ee1b7f285a0ff5a63c28b3c';
+const isGeminiCallback = uri => typeof uri === 'string' && digest(uri).toString('hex') === GEMINI_CALLBACK_SHA256;
 const clientLabel = uri => CLAUDE_CALLBACKS.has(uri) ? 'Claude' : OPENBOT_CALLBACKS.has(uri) ? 'OpenBot' : 'ChatGPT';
 
 export function createOAuth(config, env = process.env) {
@@ -46,7 +49,7 @@ export function createOAuth(config, env = process.env) {
     return config.clients.find(c => c.name === claims.sub) || null;
   };
   const redirectAllowed = uri => {
-    if (CLAUDE_CALLBACKS.has(uri) || OPENBOT_CALLBACKS.has(uri)) return true;
+    if (CLAUDE_CALLBACKS.has(uri) || OPENBOT_CALLBACKS.has(uri) || isGeminiCallback(uri)) return true;
     try {
       const parsed = new URL(uri);
       return parsed.protocol === 'https:' && parsed.hostname === 'chatgpt.com' && (/^\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(parsed.pathname) || parsed.pathname === '/connector_platform_oauth_redirect') && !parsed.hash;
@@ -111,8 +114,11 @@ export function createOAuth(config, env = process.env) {
       if (!client || q.get('redirect_uri') !== client.redirect_uri || q.get('response_type') !== 'code' || q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(challengeValue) || !state || state.length > 2048 || !resourceAccepted(q.get('resource')) || !scopeAccepted(q.get('scope'))) {sendJson(res, 400, {error: 'invalid_request'}); return true;}
       const tx = b64(randomBytes(24));
       transactions.set(tx, {clientId: q.get('client_id'), redirectUri: client.redirect_uri, state, challenge: challengeValue, expires: Date.now() + 600000});
-      const html = `<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SOLAO Business MCP</title><body><main style="font:16px system-ui;max-width:32rem;margin:3rem auto;padding:1rem"><h1>อนุญาตการอ่านข้อมูล SOLAO</h1><p>${esc(clientLabel(client.redirect_uri))} (<strong>${esc(new URL(client.redirect_uri).hostname)}</strong>) ขอสิทธิ์ <strong>business.read</strong> สำหรับสาขาที่กำหนดไว้ใน Gateway ไม่มีสิทธิ์แก้ข้อมูล</p><form action="/oauth/authorize" method="post"><input type="hidden" name="tx" value="${esc(tx)}"><label>รหัสผ่านเจ้าของ <input type="password" name="password" required autocomplete="current-password"></label><p><label><input type="checkbox" name="consent" value="yes" required> ยืนยันการเชื่อมต่อแบบอ่านอย่างเดียว</label></p><button type="submit">อนุญาต</button></form></main></body></html>`;
-      res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com/connector_platform_oauth_redirect https://chatgpt.com/connector/oauth/ ${[...CLAUDE_CALLBACKS, ...OPENBOT_CALLBACKS].join(' ')}; base-uri 'none'; frame-ancestors 'none'`, 'X-Frame-Options': 'DENY'});
+      const isGemini = isGeminiCallback(client.redirect_uri);
+      const label = isGemini ? 'Gemini' : clientLabel(client.redirect_uri);
+      const extraFormAction = isGemini ? ` ${client.redirect_uri}` : '';
+      const html = `<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SOLAO Business MCP</title><body><main style="font:16px system-ui;max-width:32rem;margin:3rem auto;padding:1rem"><h1>อนุญาตการอ่านข้อมูล SOLAO</h1><p>${esc(label)} (<strong>${esc(new URL(client.redirect_uri).hostname)}</strong>) ขอสิทธิ์ <strong>business.read</strong> สำหรับสาขาที่กำหนดไว้ใน Gateway ไม่มีสิทธิ์แก้ข้อมูล</p><form action="/oauth/authorize" method="post"><input type="hidden" name="tx" value="${esc(tx)}"><label>รหัสผ่านเจ้าของ <input type="password" name="password" required autocomplete="current-password"></label><p><label><input type="checkbox" name="consent" value="yes" required> ยืนยันการเชื่อมต่อแบบอ่านอย่างเดียว</label></p><button type="submit">อนุญาต</button></form></main></body></html>`;
+      res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com/connector_platform_oauth_redirect https://chatgpt.com/connector/oauth/ ${[...CLAUDE_CALLBACKS, ...OPENBOT_CALLBACKS].join(' ')}${extraFormAction}; base-uri 'none'; frame-ancestors 'none'`, 'X-Frame-Options': 'DENY'});
       res.end(html);
       return true;
     }
