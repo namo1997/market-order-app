@@ -94,8 +94,9 @@
 .solao .pbd-pay[data-pay='paid'] { color: var(--sg-ok); font-weight: 600; }
 .solao .pbd-pay[data-pay='none'] { color: var(--sg-muted); }
 .solao .pbd-owe { color: var(--sg-error); font-weight: 700; }
-.solao .pbd-paybox { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3); border: 1px solid var(--sg-line); border-radius: var(--sg-radius-sm); background: var(--sg-surface-secondary); }
-.solao .pbd-paybox[data-paid] { border-color: color-mix(in srgb, var(--sg-ok) 45%, transparent); background: var(--sg-ok-bg); }
+/* ส่วน "การจ่าย" ในแผงขวา (17 ธ.ค. 69 อยู่หลังข้อมูลบิล ไม่เป็นกล่องเทา) · จ่ายแล้ว = กล่องเขียวกล่องเดียว */
+.solao .pbd-paybox { display: grid; gap: var(--sg-space-2); }
+.solao .pbd-paid-box { display: grid; gap: var(--sg-space-2); padding: var(--sg-space-3); border: 1px solid color-mix(in srgb, var(--sg-ok) 45%, transparent); border-radius: var(--sg-radius-sm); background: var(--sg-ok-bg); }
 .solao .pbd-paid-info { margin: 0; color: var(--sg-ok); font-weight: 600; }
 .solao .pbd-locked { margin: 0; }
 .solao .pbd-readonly { display: block; min-height: 38px; padding: 8px 0; }
@@ -117,13 +118,17 @@
 
 .solao .pbd-panel { position: sticky; top: 76px; display: grid; gap: var(--sg-space-3); max-height: calc(100dvh - 92px); overflow: auto; padding: var(--sg-space-4);
   border: 1px solid var(--sg-line); border-radius: var(--sg-radius-md); background: var(--sg-surface); }
-.solao .pbd-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sg-space-2); }
-.solao .pbd-panel-head h2 { margin: 0; font-size: 20px; }
+/* หัวแผง (17 ธ.ค. 69): ชื่อร้าน + ปิด · ยอดที่บันทึกไว้ตัวใหญ่ · ป้ายสถานะ/การจ่าย + บิล # ที่มา ผู้ส่ง */
+.solao .pbd-panel-head { display: grid; gap: 4px; }
+.solao .pbd-panel-titlerow { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sg-space-2); }
+.solao .pbd-panel-head h2 { margin: 0; padding-top: 4px; font-size: 20px; line-height: 1.35; overflow-wrap: break-word; min-width: 0; }
 .solao .pbd-panel-body { display: grid; gap: var(--sg-space-3); }
 .solao .pbd-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--sg-space-2); }
 .solao .pbd-pages:has(> :only-child) { grid-template-columns: 1fr; }
 .solao .pbd-page { display: block; border: 1px solid var(--sg-line); border-radius: var(--sg-radius-sm); overflow: hidden; background: var(--sg-surface-secondary); }
 .solao .pbd-page img { display: block; width: 100%; max-height: 420px; object-fit: contain; }
+/* รูปเดียว: เตี้ยลงให้เห็นร้าน วันที่ และยอดโดยไม่ต้องเลื่อนแผง (จอ 1440×900) · กดรูปเปิดรูปเต็มในแท็บใหม่ */
+.solao .pbd-pages:has(> :only-child) .pbd-page img { max-height: clamp(220px, 29dvh, 360px); }
 .solao .pbd-page-wait { padding: var(--sg-space-6); text-align: center; color: var(--sg-muted); }
 .solao .pbd-form { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sg-space-3); }
 .solao .pbd-field { display: grid; gap: 4px; align-content: start; }
@@ -137,6 +142,9 @@
 .solao .pbd-lines td { padding: 4px 6px; border-bottom: 1px solid var(--sg-line); }
 .solao .pbd-panel-actions { position: sticky; bottom: calc(var(--sg-space-4) * -1); margin: 0 calc(var(--sg-space-4) * -1) calc(var(--sg-space-4) * -1); padding: var(--sg-space-3) var(--sg-space-4);
   background: var(--sg-surface); border-top: 1px solid var(--sg-line); }
+/* เหตุที่บันทึกไม่ได้: อยู่ในแถบ เหนือปุ่ม (เต็มแถว) · ลบบิลชิดขวา ห่างจากปุ่มบันทึก */
+.solao .pbd-panel-actions .pbd-save-reason { flex: 1 0 100%; margin: 0; }
+.solao .pbd-panel-actions .pbd-delete { margin-left: auto; }
 .solao .pbd-shop-search { position: relative; }
 .solao .pbd-shop-search input { width: 100%; }
 .solao .pbd-shop-list { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); max-height: 280px; overflow: auto; margin: 0; padding: 4px; list-style: none;
@@ -196,7 +204,10 @@
 .solao .pbd-cycle { display: grid; gap: 4px; margin-top: 6px; font-size: 0.9em; }
 .solao .pbd-src.pbd-cycle-tag { color: var(--sg-review); border-color: currentColor; }
 .solao .pbd-src.pbd-drop-tag { color: var(--sg-text); }
-.solao .pbd-drop { flex-wrap: wrap; gap: 6px; }
+/* ที่ลงของ (17 ธ.ค. 69): แถว "ที่" กับแถว "ส่วน" มีป้ายนำ ไม่มีลูกศร */
+.solao .pbd-drop { display: grid; gap: 6px; min-width: 0; }
+.solao .pbd-drop-step { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); align-items: center; gap: var(--sg-space-2); }
+.solao .pbd-drop-key { font-size: 15px; font-weight: 600; color: var(--sg-muted); }
 .solao .pbd-drop-none { color: var(--sg-muted); font-weight: 400; }
 
 /* ---- ธีม + ตั้งค่าร้าน (16 ธ.ค. 2569) ---- */
@@ -287,3 +298,79 @@
 .solao .pbd-field-error { display: block; color: var(--sg-error); font-size: 15px; font-weight: 500; }
 .solao .pbd-money[aria-invalid='true'], .solao .pbd-panel .pb-split-amount[aria-invalid='true'] { border-color: var(--sg-error) !important; box-shadow: 0 0 0 1px var(--sg-error); }
 .solao .pbd-skip-note { font-size: 15px; }
+
+/* ---- แผงบิลจัดใหม่ (เจ้าของ 17 ธ.ค. 2569 "จัด ux หน้านี้ใหม่หน่อย") ----
+   หัวแผงบอกยอด · รูป · ข้อมูลบิล · การจ่าย · ปุ่มล่าง — แบ่งส่วนด้วยหัวข้อและเส้นคั่น ไม่ซ้อนกล่อง */
+.solao .pbd-panel-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin: 0; }
+.solao .pbd-panel-amount { font-size: 28px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.solao .pbd-panel-amount small { display: inline; font-size: 18px; font-weight: 700; }
+.solao .pbd-panel-noamount { font-size: 18px; color: var(--sg-muted); }
+.solao .pbd-panel-date { font-size: 16px; }
+.solao .pbd-panel-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; }
+.solao .pbd-panel-meta .pbd-pay { padding: 2px 10px; border-radius: var(--sg-radius-pill); background: var(--sg-surface-secondary); font-size: 15px; font-weight: 600; }
+.solao .pbd-panel-meta .pbd-pay[data-pay='paid'] { background: var(--sg-ok-bg); }
+.solao .pbd-photo { display: grid; gap: 4px; }
+.solao .pbd-photo-hint { margin: 0; }
+.solao .pbd-section-title { margin: 0; padding-top: var(--sg-space-3); border-top: 1px solid var(--sg-line); font-size: 17px; font-weight: 700; }
+.solao .pbd-form > .pbd-locked { margin: 0; }
+.solao .pbd-btn.pbd-small { min-height: 34px; padding: 0 10px; font-size: 15px; }
+/* ร้าน: ชื่อเป็นตัวหนังสือ + ปุ่ม "เปลี่ยนร้าน" แถวเดียวกัน (ชื่อยาวขึ้นบรรทัดใหม่) */
+.solao .pbd-shop-row { display: flex; align-items: center; gap: var(--sg-space-2); min-height: 38px; }
+.solao .pbd-shop-name { flex: 1 1 auto; min-width: 0; font-size: 17px; overflow-wrap: break-word; }
+.solao .pbd-shop-row .pbd-btn { flex: none; }
+.solao .pbd-shop-pick { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sg-space-2); }
+.solao .pbd-shop-pick > .pbd-shop-search:only-child { grid-column: 1 / -1; }
+.solao .pbd-changed .pbd-link { font-size: inherit; }
+/* รอบวางบิลของร้าน: บรรทัดเล็กใต้ชื่อร้าน ไม่ใช่ปุ่มใหญ่ */
+.solao .pbd-cycle.pbd-cycle-line { margin-top: 2px; font-size: 15px; color: var(--sg-muted); }
+.solao .pbd-cycle-line strong { color: var(--sg-text); font-weight: 600; }
+.solao .pbd-cycle-line .pbd-link { font-size: 15px; }
+/* ที่ลงของ: ค่าที่เลือกอยู่บนบรรทัดหัวข้อ */
+.solao .pbd-dropfield { gap: 6px; }
+.solao .pbd-drop-now { color: var(--sg-text); font-weight: 700; }
+.solao .pbd-pay-note { margin: 0; }
+.solao .pbd-field input, .solao .pbd-field select, .solao .pbd-field textarea { min-width: 0; }
+/* เลขที่บิล/ชื่อร้านยาวไม่ดันแผงให้กว้าง */
+.solao .pbd-panel .pbd-form > * { min-width: 0; }
+
+/* แผงบิลติดจอ (เจ้าของ 17 ธ.ค. 2569 รอบ 2): จอ ≥ 1101px เปิดบิลแล้วแผงเป็นคอลัมน์ขวาที่อยู่ใต้แถบบนเสมอ ยาวถึงล่างจอ ไม่ว่าเลื่อนหน้าไปแค่ไหน
+   หัวแผงติดบน แถบปุ่มติดล่าง เลื่อนเฉพาะเนื้อในแผง · ทุกอย่างใต้แถบบน (ตัวกรอง ยอดสรุป ตาราง) จัดลงในที่ว่างด้านซ้าย ไม่มีอะไรอยู่ใต้แผง
+   --pbd-top-h มาจากความสูงจริงของแถบบน (วัดใน PayablesDesk.jsx) · กว้างเท่าเดิม 28% ของจอ ไม่ต่ำกว่า 360px ไม่เกิน 460px · จอ ≤ 1100px และใบพิมพ์เหมือนเดิม */
+@media screen and (min-width: 1101px) {
+  .solao.pbd { --pbd-panel-w: clamp(360px, 28vw, 460px); --pbd-panel-room: calc(var(--sg-space-5) + var(--pbd-panel-w) + var(--sg-space-4)); }
+  .solao.pbd[data-panel] { padding-right: var(--pbd-panel-room); }
+  .solao.pbd[data-panel] .pbd-top { margin-right: calc(var(--pbd-panel-room) * -1); }
+  .solao.pbd[data-panel] .pbd-work { grid-template-columns: minmax(0, 1fr); }
+  .solao.pbd[data-panel] .pbd-panel { position: fixed; z-index: 2; top: calc(var(--pbd-top-h, 92px) + var(--sg-space-3)); bottom: var(--sg-space-3); right: var(--sg-space-5);
+    width: var(--pbd-panel-w); max-height: none; display: flex; flex-direction: column; }
+  .solao.pbd[data-panel] .pbd-panel-head { position: sticky; z-index: 6; top: calc(var(--sg-space-4) * -1); margin: calc(var(--sg-space-4) * -1) calc(var(--sg-space-4) * -1) 0;
+    padding: var(--sg-space-4) var(--sg-space-4) var(--sg-space-2); background: var(--sg-surface); border-bottom: 1px solid var(--sg-line); border-radius: var(--sg-radius-md) var(--sg-radius-md) 0 0; }
+  .solao.pbd[data-panel] .pbd-panel-body { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .solao.pbd[data-panel] .pbd-panel-body > * { min-width: 0; }
+  .solao.pbd[data-panel] .pbd-panel-actions { margin-top: auto; }
+  /* รายชื่อร้านที่เปิดในแผง: เลื่อนแผงให้เห็นทั้งก้อน ไม่จมใต้แถบปุ่มล่างหรือหัวแผง */
+  .solao.pbd[data-panel] .pbd-panel .pbd-shop-list { scroll-margin: 160px 0 96px; }
+  /* รอบ 3: เปิดบิลอยู่ การ์ดยอดสรุปย่อเป็นแถวเดียว (ป้าย + ตัวเลข 22px ไม่มีบรรทัดย่อย) ให้ตารางขึ้นมาใกล้ด้านบน
+     การ์ดกว้างตามเนื้อ ตกแถวที่สองเมื่อไม่พอจริงๆ ตัวเลขไม่ขาดกลางตัว · ปิดแผงแล้วการ์ดกลับเป็นแบบเดิม */
+  .solao.pbd[data-panel] .pbd-stats { display: flex; flex-wrap: wrap; gap: var(--sg-space-2); margin-bottom: var(--sg-space-3); }
+  .solao.pbd[data-panel] .pbd-stats > div { flex: 1 1 auto; display: flex; flex-wrap: nowrap; align-items: baseline; gap: var(--sg-space-2); padding: 6px var(--sg-space-3); }
+  .solao.pbd[data-panel] .pbd-stats span { white-space: nowrap; }
+  .solao.pbd[data-panel] .pbd-stats strong { font-size: 22px; white-space: nowrap; }
+  .solao.pbd[data-panel] .pbd-stats small { display: none; }
+  /* รอบ 4: เปิดบิลอยู่ ช่องในตารางเว้นข้าง 6px แทน 8px (ได้คืน ~32px) ให้ตารางพอดีกรอบที่ 1280 แม้มีแถบเลื่อนกินที่ · ขนาดตัวหนังสือและคอลัมน์ร้าน (10em) เท่าเดิม */
+  .solao.pbd[data-panel] .pbd-table-wrap > .pbd-table :is(th, td) { padding-inline: 6px; }
+}
+/* รอบ 3: เลขที่บิลยาวใบเดียวไม่ดันคอลัมน์ทั้งตารางให้กว้าง (กล่องย่อยกว้างไม่เกิน 12em ตัดขึ้นบรรทัดใหม่ในกล่อง เหมือนหมายเหตุ) · เฉพาะบนจอ ใบพิมพ์ใช้ความกว้างของตัวเอง */
+@media screen {
+  .solao .pbd-table td.pbd-ref { white-space: normal; }
+  .solao .pbd-table td.pbd-ref > span { display: block; width: max-content; max-width: 12em; overflow-wrap: anywhere; }
+}
+/* รอบ 3: ลิงก์ในช่องของแผง (เช่น "ใช้วันที่ตามบิล …") ชิดซ้าย ตกบรรทัดก็ชิดซ้าย ไม่จัดกลาง */
+.solao .pbd-panel .pbd-field .pbd-link { text-align: left; }
+.solao .pbd-panel .pbd-field > .pbd-link { justify-self: start; }
+/* ↑/↓ เลื่อนบิล: แถวที่เปิดไม่จมใต้หัวตารางหรือแถวรวมท้ายตาราง */
+.solao .pbd-table tbody tr { scroll-margin-block: 48px; }
+/* การจ่าย: สถานะอยู่บรรทัดเดียวกับหัวข้อ (ไม่มีตัวหนา "ยังไม่จ่าย" อีกบรรทัด) */
+.solao .pbd-pay-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.solao .pbd-pay-title .pbd-pay { padding: 2px 10px; border-radius: var(--sg-radius-pill); background: var(--sg-surface-secondary); font-size: 15px; font-weight: 600; }
+.solao .pbd-pay-title .pbd-pay[data-pay='paid'] { background: var(--sg-ok-bg); }

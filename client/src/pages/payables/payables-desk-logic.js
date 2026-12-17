@@ -1,5 +1,5 @@
-import { addDays, amountProblem, baht, daysBefore, deferredNote, dropProblem, DROP_NONE, DROP_PLACES, DROP_SECTIONS, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY, parseMoney, pickable, placeLabel, roundOf,
-  sectionLabel, shiftRound, thaiDay, validDay, validDrop, amountOf, dropLabel, isSplit, MULTI_DROP_TEXT, splitAddsUp, splitMatches, splitPortion, splitText } from './payables-logic.js';
+import { addDays, amountProblem, baht, CYCLE_HINT, CYCLE_LABEL, daysBefore, deferredNote, dropProblem, DROP_NONE, DROP_PLACES, DROP_SECTIONS, hasNote, inQueue, NOTE_MAX, PENDING_SHOP_KEY, parseMoney, pickable, placeLabel, roundOf,
+  sectionLabel, shiftRound, thaiDay, validDay, validDrop, amountOf, dropLabel, isShopKey, isSplit, MULTI_DROP_TEXT, splitAddsUp, splitMatches, splitPortion, splitText } from './payables-logic.js';
 
 // วางบิลเจ้าหนี้แบบคอม (เจ้าของ 15 ธ.ค. 69 "สร้างหน้าเวอร์ชั่นคอมสำหรับจัดการได้หลากหลาย แยกจากแบบมือถือ")
 // ใช้ API เดิมของหน้ามือถือทั้งหมด: รายการตามช่วงวันที่บนบิล (ไม่เกิน 62 วัน ตรงกับ server), แก้/บันทึก/ลบทีละใบหรือหลายใบ
@@ -691,3 +691,22 @@ export { baht };
 
 // ป้ายที่ลงของในตาราง/แผง: "คันคลอง · ผลิต" · แบ่ง = "หลายที่ (2)" · ไม่ระบุ = ''
 export const deskDrop = row => dropLabel(row);
+
+// ---- แผงบิลด้านขวาจัดใหม่ (เจ้าของ 17 ธ.ค. 2569 "จัด ux หน้านี้ใหม่หน่อย") ----
+// หัวแผงบอกยอดและวันที่ "ที่บันทึกไว้" (ค่าใน bill ไม่ใช่ที่กำลังพิมพ์) · ยังไม่มียอด = ''
+export const panelAmount = bill => (bill?.total === null || bill?.total === undefined || bill?.total === '' || !Number.isFinite(Number(bill.total)) ? '' : baht(bill.total));
+export const panelDate = bill => (validDay(bill?.doc_date) ? `บิลวันที่ ${thaiDay(bill.doc_date)}` : '');
+// บรรทัดรองของหัวแผง: "บิล #97 · ถ่ายในแอป · บัญชี (PIN)" (สถานะ/การจ่ายเป็นป้ายแยก)
+export const panelMeta = bill => [`บิล #${bill?.id}`, bill?.source === 'line' ? 'ส่งทาง LINE' : 'ถ่ายในแอป', bill?.created_by_name || ''].filter(Boolean).join(' · ');
+// ร้าน: เลือกร้านอื่นในฟอร์มแล้วแต่ยังไม่บันทึก → บอกร้านเดิม และคืนร้านเดิมได้
+export const shopChanged = (form, bill) => Boolean(bill) && (form?.supplier_key || '') !== (bill.supplier_key || '');
+export const shopWasText = bill => `เดิม: ${bill?.supplier_key === PENDING_SHOP_KEY ? 'ยังไม่รู้ร้าน' : bill?.supplier_name || '—'} · มีผลตอนบันทึก`;
+export const restoreShop = (form, bill) => ({ ...form, supplier_key: bill?.supplier_key || '', supplier_name: bill?.supplier_name || '' });
+// รอบวางบิลเป็นของ "ร้านที่บันทึกไว้": แสดงเฉพาะร้านจริง และเมื่อฟอร์มยังเป็นร้านเดิม (เลือกร้านใหม่อยู่ = ซ่อน ไม่ให้เข้าใจว่าเป็นรอบของร้านใหม่)
+export const showCycle = (form, bill) => isShopKey(bill?.supplier_key) && !shopChanged(form, bill);
+export const cycleText = cycle => (cycle === 'month' ? `วางบิล${CYCLE_LABEL.month} (${CYCLE_HINT.month})` : `วางบิล${CYCLE_LABEL.half} (${CYCLE_HINT.half})`);
+// ที่ลงของบนบรรทัดหัวข้อ: text = ที่เลือกอยู่ ("สันกำแพง · ผลิต" / "สันกำแพง") · rest = ส่วนที่ยังขาด ("ยังไม่เลือกส่วน" / "ยังไม่ระบุ") · ครบแล้ว rest = ''
+export function dropNow(form) {
+  const place = placeLabel(form?.drop_place), section = place ? sectionLabel(form?.drop_section) : '';
+  return { text: [place, section].filter(Boolean).join(' · '), rest: !place ? 'ยังไม่ระบุ' : section ? '' : 'ยังไม่เลือกส่วน' };
+}

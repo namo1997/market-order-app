@@ -4,7 +4,7 @@ import { payablesAgent, payablesAPI, payablesSession } from '../../api/payables'
 import { compressImage } from '../receiving/image-utils';
 import { Icon, Toast } from '../../design';
 import { MAX_BACK_DAYS, addDays, bangkokToday, billState, canSave, formBody, formOf, hasNote, message, needsPin, NOTE_MAX, NOTE_SHORTCUTS,
-  PENDING_SHOP_KEY, pickable, thaiDay, toggleNote, CYCLE_HINT, CYCLE_LABEL, DROP_PLACES, DROP_SECTIONS, NO_DROP_TEXT, isShopKey, otherCycle, SETTINGS_FILTERS, monthlyCount, setByText,
+  PENDING_SHOP_KEY, pickable, thaiDay, toggleNote, CYCLE_HINT, CYCLE_LABEL, DROP_PLACES, DROP_SECTIONS, isShopKey, otherCycle, SETTINGS_FILTERS, monthlyCount, setByText,
   settingsRows, PORTION_NOTE, hasPortions, portionText, splitSaveReason, splitText, startSplit, validDay, amountProblem, dropChanged, dropProblem, dropText, moneyError,
   restoreDrop } from './payables-logic';
 import { SplitEditor } from './payables-split';
@@ -14,7 +14,8 @@ import { DELETED_LIMIT, EMPTY_FILTERS, LIST_LIMIT, PAID_NOTE_MAX, PAY_FILTERS, P
   bulkEditProblem, bulkEditReport, bulkEditStep, bulkEditSummary, bulkPayReport, bulkPaySummary, bulkSavable, bulkSaveSkips, bulkSkipText, csvName, deletedBy, deletedWhen, deskStatus, deskTotals, draftOk, filterRows,
   filterSummary, filtersActive, firstDir, historyLine, isDuplicate, isPaid, mergeBill, paidInfo, payBody, payFormOf, payFormProblem, payLabel, payState, payStep, payTotals, pickedTotal,
   catalogShops, deskStateLabel, listQuery, longRange, longRangeShop, mergeShops, presetRange, rangeError, rangeLabel, readView, receivingDoc, restoreNote, restoreReport, rowWarnings, sentFull, sentLabel, shopOptions, shopSummary, sortRows, toCsv, unpayReport, uploadNote, viewToStore, warningBillId,
-  warnCounts, warningText, PLACE_FILTERS, SECTION_FILTERS, deskDrop, presetRound, roundKeyOf, roundNotice, sectionAllowed, withPortions } from './payables-desk-logic';
+  warnCounts, warningText, PLACE_FILTERS, SECTION_FILTERS, deskDrop, presetRound, roundKeyOf, roundNotice, sectionAllowed, withPortions,
+  cycleText, dropNow, panelAmount, panelDate, panelMeta, restoreShop, shopChanged, shopWasText, showCycle } from './payables-desk-logic';
 import { AGENT_REASON_MAX, reasonReady } from './payables-agent-logic';
 import '../receiving/receiving.css';
 import './payables.css';
@@ -57,11 +58,15 @@ function DeskPage({ id, page }) {
     : <span className="pbd-page pbd-page-wait">กำลังโหลดรูป…</span>;
 }
 
-// ค้นร้านจากทะเบียนซัพ (ใช้ทั้งเปลี่ยนร้านในบิลและเพิ่มบิลจากไฟล์)
-function ShopSearch({ value, onPick, autoFocus = false }) {
+// ค้นร้านจากทะเบียนซัพ (ใช้ทั้งเปลี่ยนร้านในบิล แก้หลายใบ และเพิ่มบิลจากไฟล์)
+// แผงขวา (17 ธ.ค. 69): ชื่อร้านตอนนี้ขึ้นเป็นตัวหนังสือ กด "เปลี่ยนร้าน" แล้วจึงเปิดช่องนี้ (autoFocus = เปิดรายชื่อเลย)
+// แผงขวา (17 ธ.ค. 69 รอบ 2): reveal = เลื่อนแผงให้เห็นรายชื่อทั้งก้อน · onEscape = Esc ตอนรายชื่อปิดแล้วทำเหมือน "ไม่เปลี่ยน" (ไม่ปิดทั้งแผง)
+function ShopSearch({ onPick, autoFocus = false, reveal = false, onEscape }) {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(autoFocus); // กล่องเพิ่มบิล: เปิดมาก็เห็นรายชื่อร้านเลย
+  const list = useRef(null);
+  useEffect(() => { if (reveal && open) list.current?.scrollIntoView({ block: 'nearest' }); }, [reveal, open, rows.length]);
   useEffect(() => {
     if (!open) return undefined;
     let alive = true;
@@ -69,10 +74,10 @@ function ShopSearch({ value, onPick, autoFocus = false }) {
     return () => { alive = false; clearTimeout(timer); };
   }, [q, open]);
   return <div className="pbd-shop-search">
-    <input type="search" maxLength={100} autoFocus={autoFocus} placeholder={value ? `ร้านตอนนี้: ${value} · พิมพ์เพื่อเปลี่ยน` : 'พิมพ์ชื่อร้านหรือรหัสซัพ'} value={q}
+    <input type="search" maxLength={100} autoFocus={autoFocus} placeholder="พิมพ์ชื่อร้านหรือรหัสซัพ" value={q}
       onFocus={() => setOpen(true)} onChange={event => { setQ(event.target.value); setOpen(true); }}
-      onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); } }} aria-label="ค้นหาร้าน" />
-    {open && <ul className="pbd-shop-list" role="listbox">
+      onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); } else if (event.key === 'Escape' && onEscape) { event.stopPropagation(); onEscape(); } }} aria-label="ค้นหาร้าน" />
+    {open && <ul ref={list} className="pbd-shop-list" role="listbox">
       {rows.map(row => <li key={row.supplier_key}><button type="button" onClick={() => { onPick({ supplier_key: row.supplier_key, name: row.name }); setQ(''); setOpen(false); }}>
         {row.name}{row.code && <small>{row.code}</small>}{row.inactive && <small>ปิดใช้</small>}</button></li>)}
       {!rows.length && <li className="pbd-muted">ไม่พบร้าน</li>}
@@ -100,13 +105,21 @@ function PayTag({ row, today }) {
 }
 
 // ช่องวันที่จ่าย / วิธีจ่าย / หมายเหตุ (ใช้ทั้งแผงขวาและหลายใบ)
-function PayFields({ form, today, onChange, idPrefix }) {
+// stacked (แผงขวา 17 ธ.ค. 69): ป้ายอยู่เหนือช่องเหมือนช่องอื่นของบิล วันที่|วิธี คู่กัน หมายเหตุเต็มแถว · หลายใบใช้แบบแถวเดียวเดิม
+function PayFields({ form, today, onChange, idPrefix, stacked = false }) {
+  const day = <input type="date" min={addDays(today, -MAX_BACK_DAYS)} max={today} value={form.paid_at} onChange={event => onChange({ ...form, paid_at: event.target.value })} />;
+  const method = <select value={form.method} onChange={event => onChange({ ...form, method: event.target.value })}>
+    {PAY_METHODS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>;
+  const note = extra => <input id={`${idPrefix}-note`} className="pbd-paynote" maxLength={PAID_NOTE_MAX} value={form.note} onChange={event => onChange({ ...form, note: event.target.value })} {...extra} />;
+  if (stacked) return <div className="pbd-form pbd-payform">
+    <label className="pbd-field"><span>วันที่จ่าย</span>{day}</label>
+    <label className="pbd-field"><span>วิธี</span>{method}</label>
+    <label className="pbd-field pbd-wide"><span>หมายเหตุการจ่าย</span>{note({ placeholder: 'ถ้ามี' })}</label>
+  </div>;
   return <div className="pbd-row pbd-payfields">
-    <label className="pbd-inline">วันที่จ่าย<input type="date" min={addDays(today, -MAX_BACK_DAYS)} max={today} value={form.paid_at} onChange={event => onChange({ ...form, paid_at: event.target.value })} /></label>
-    <label className="pbd-inline">วิธี<select value={form.method} onChange={event => onChange({ ...form, method: event.target.value })}>
-      {PAY_METHODS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-    <input id={`${idPrefix}-note`} className="pbd-paynote" maxLength={PAID_NOTE_MAX} value={form.note} placeholder="หมายเหตุ (ถ้ามี)" aria-label="หมายเหตุการจ่าย"
-      onChange={event => onChange({ ...form, note: event.target.value })} />
+    <label className="pbd-inline">วันที่จ่าย{day}</label>
+    <label className="pbd-inline">วิธี{method}</label>
+    {note({ placeholder: 'หมายเหตุ (ถ้ามี)', 'aria-label': 'หมายเหตุการจ่าย' })}
   </div>;
 }
 
@@ -141,19 +154,23 @@ function BulkPayBox({ rows, today, busy, onRun, onClose }) {
 
 // ที่ลงของ 2 ขั้น (16 ธ.ค. 69): ที่ (คันคลอง/สันกำแพง) แล้วส่วน (ผลิต/หน้าร้าน/ส่วนกลาง) · เปลี่ยนที่ = ล้างส่วน
 // uxfix1 (H07): กดที่ที่เลือกอยู่ซ้ำ = กลับเป็น "ไม่ระบุ"
+// 17 ธ.ค. 69: แถว "ที่" กับแถว "ส่วน" แยกกันมีป้าย (เดิมเรียงต่อกันมีลูกศร) · ยังไม่เลือกที่ = ปุ่มส่วนกดไม่ได้ และบอก "เลือกที่ก่อน"
 function DeskDrop({ value, onChange, label = 'ที่ลงของ' }) {
   const place = value?.place || '', section = value?.section || '';
-  return <div className="pbd-row pbd-drop" role="group" aria-label={`${label} (กดที่ที่เลือกอยู่ซ้ำ = ไม่ระบุ)`}>
-    {DROP_PLACES.map(item => <button key={item.value} type="button" className="pbd-chip" aria-pressed={place === item.value}
-      title={place === item.value ? 'กดซ้ำ = ไม่ระบุ' : undefined}
-      onClick={() => onChange(place === item.value ? { place: '', section: '' } : { place: item.value, section: '' })}>{item.label}</button>)}
-    <span className="pbd-muted" aria-hidden="true">→</span>
-    {DROP_SECTIONS.map(item => <button key={item.value} type="button" className="pbd-chip" disabled={!place} aria-pressed={section === item.value}
-      onClick={() => onChange({ place, section: item.value })}>{item.label}</button>)}
+  return <div className="pbd-drop" role="group" aria-label={`${label} (กดที่ที่เลือกอยู่ซ้ำ = ไม่ระบุ)`}>
+    <div className="pbd-drop-step" role="group" aria-label="ที่"><span className="pbd-drop-key" aria-hidden="true">ที่</span>
+      <span className="pbd-row">{DROP_PLACES.map(item => <button key={item.value} type="button" className="pbd-chip" aria-pressed={place === item.value}
+        title={place === item.value ? 'กดซ้ำ = ไม่ระบุ' : undefined}
+        onClick={() => onChange(place === item.value ? { place: '', section: '' } : { place: item.value, section: '' })}>{item.label}</button>)}</span></div>
+    <div className="pbd-drop-step" role="group" aria-label="ส่วน"><span className="pbd-drop-key" aria-hidden="true">ส่วน</span>
+      <span className="pbd-row">{DROP_SECTIONS.map(item => <button key={item.value} type="button" className="pbd-chip" disabled={!place} aria-pressed={section === item.value}
+        onClick={() => onChange({ place, section: item.value })}>{item.label}</button>)}
+        {!place && <span className="pbd-muted">เลือกที่ก่อน</span>}</span></div>
   </div>;
 }
 // รอบวางบิลของร้าน (16 ธ.ค. 69): ดู/เปลี่ยนจากแผงขวา · กดสองครั้ง · เปลี่ยนแล้วหน้าโหลดรอบใหม่ (onChanged)
-function CycleBox({ shopKey, shopName, cycle, onChanged, onFail }) {
+// compact (แผงขวา 17 ธ.ค. 69): บรรทัดเดียว "วางบิล… (…) · เปลี่ยน" ไม่เป็นปุ่มใหญ่กลางช่องของบิล · กดแล้วยังยืนยันอีกครั้งเหมือนเดิม
+function CycleBox({ shopKey, shopName, cycle, onChanged, onFail, compact = false }) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!isShopKey(shopKey)) return null;
@@ -163,8 +180,14 @@ function CycleBox({ shopKey, shopName, cycle, onChanged, onFail }) {
     setBusy(true);
     try { await payablesAPI.setCycle(shopKey, next); setArmed(false); onChanged(`${shopName} · วางบิล${CYCLE_LABEL[next]}แล้ว`); } catch (failure) { onFail(failure); } finally { setBusy(false); }
   };
+  const confirm = armed && <small className="pbd-confirm" role="alert">เปลี่ยนเป็น{CYCLE_LABEL[next]} ({CYCLE_HINT[next]}) · รอบที่เปิดดูจะคิดใหม่ตามนี้ทุกรอบ</small>;
+  if (compact) return <div className="pbd-cycle pbd-cycle-line"><span>{cycleText(cycle)}{!armed && <> · <button type="button" className="pbd-link" disabled={busy} onClick={change}
+      aria-label={`เปลี่ยนรอบวางบิลของร้าน ${shopName}`}>เปลี่ยน</button></>}</span>
+    {confirm}
+    {armed && <span className="pbd-row"><button type="button" className="pbd-btn" autoFocus disabled={busy} onClick={change}>{busy ? 'กำลังเปลี่ยน…' : `กดอีกครั้งเพื่อเปลี่ยนเป็น${CYCLE_LABEL[next]}`}</button>
+      {!busy && <button type="button" className="pbd-link" onClick={() => setArmed(false)}>ไม่เปลี่ยน</button>}</span>}</div>;
   return <div className="pbd-cycle"><span>รอบวางบิลของร้าน: <strong>{CYCLE_LABEL[cycle]}</strong> <small className="pbd-muted">({CYCLE_HINT[cycle]})</small></span>
-    {armed && <small className="pbd-confirm" role="alert">เปลี่ยนเป็น{CYCLE_LABEL[next]} ({CYCLE_HINT[next]}) · รอบที่เปิดดูจะคิดใหม่ตามนี้ทุกรอบ</small>}
+    {confirm}
     <span className="pbd-row"><button type="button" className="pbd-btn" disabled={busy} onClick={change}>{busy ? 'กำลังเปลี่ยน…' : armed ? `กดอีกครั้งเพื่อเปลี่ยนเป็น${CYCLE_LABEL[next]}` : `เปลี่ยนเป็น${CYCLE_LABEL[next]}`}</button>
       {armed && !busy && <button type="button" className="pbd-link" onClick={() => setArmed(false)}>ไม่เปลี่ยน</button>}</span></div>;
 }
@@ -249,6 +272,10 @@ function BillPanel({ id, today, leave, cycles, onCycle, onClose, onChanged, onRe
   // จ่ายแล้ว / ยังไม่จ่าย (15 ธ.ค. 69): ฟอร์มเล็กสำหรับบิลที่บันทึกแล้วยังไม่จ่าย · ยกเลิกจ่ายกดสองครั้ง
   const [payForm, setPayForm] = useState(() => payFormOf(today));
   const [confirmUnpay, setConfirmUnpay] = useState(false);
+  // เปลี่ยนร้าน (17 ธ.ค. 69): เปิดช่องค้นร้านเมื่อกด "เปลี่ยนร้าน" เท่านั้น
+  const [shopOpen, setShopOpen] = useState(false);
+  const shopButton = useRef(null);
+  const focusShopButton = () => requestAnimationFrame(() => shopButton.current?.focus());
   // ประวัติ (15 ธ.ค. 69): โหลดตอนเปิดส่วน "ประวัติ" และโหลดใหม่หลังทำรายการในแผงนี้ถ้าเปิดอยู่
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState(null);
@@ -313,12 +340,23 @@ function BillPanel({ id, today, leave, cycles, onCycle, onClose, onChanged, onRe
   const differs = (bill?.warnings || []).find(warning => warning.code === 'DATE_DIFFERS' && warning.bill_date);
   // บิลที่ถูกลบ (เปิดมาจากคำเตือน "บิลซ้ำ" ของอีกใบ): ดูได้อย่างเดียว กู้คืนที่ "ที่ลบ"
   const gone = bill?.status === 'void';
+  const amount = panelAmount(bill);
+  const drop = dropNow(form);
+  // เปลี่ยนร้าน (17 ธ.ค. 69): ชื่อร้านเป็นตัวหนังสือ กด "เปลี่ยนร้าน" จึงเปิดช่องค้น · ปิดช่องแล้วโฟกัสกลับปุ่มเดิม
+  const pickShop = shop => { setForm(current => ({ ...current, supplier_key: shop.supplier_key, supplier_name: shop.name })); setShopOpen(false); focusShopButton(); };
+  const keepShop = () => { setShopOpen(false); focusShopButton(); };
   return <aside className="pbd-panel" aria-labelledby="pbd-panel-title" onKeyDown={event => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !gone && canSave(form) && !busy) { event.preventDefault(); save('saved'); }
   }}>
+    {/* หัวแผง (17 ธ.ค. 69): ร้าน · ยอดและวันที่ที่บันทึกไว้ (ตัวใหญ่) · สถานะ การจ่าย และที่มาของบิล */}
     <header className="pbd-panel-head">
-      <h2 id="pbd-panel-title">{bill ? (pendingShop ? 'บิลจาก LINE · ยังไม่รู้ร้าน' : form.supplier_name || bill.supplier_name) : 'กำลังโหลด…'}</h2>
-      <button type="button" className="pbd-icon" aria-label="ปิดแผง (Esc)" title="ปิด (Esc)" onClick={onClose}><Icon name="close" /></button>
+      <div className="pbd-panel-titlerow">
+        <h2 id="pbd-panel-title">{bill ? (pendingShop ? 'บิลจาก LINE · ยังไม่รู้ร้าน' : form.supplier_name || bill.supplier_name) : 'กำลังโหลด…'}</h2>
+        <button type="button" className="pbd-icon" aria-label="ปิดแผง (Esc)" title="ปิด (Esc)" onClick={onClose}><Icon name="close" /></button>
+      </div>
+      {bill && <p className="pbd-panel-sum">{amount ? <strong className="pbd-panel-amount">{amount} <small>บาท</small></strong> : <span className="pbd-panel-noamount">ยังไม่มียอด</span>}
+        {panelDate(bill) && <span className="pbd-panel-date"> · {panelDate(bill)}</span>}</p>}
+      {bill && <p className="pbd-panel-meta"><StatusTag row={bill} />{bill.status === 'saved' && <PayTag row={bill} today={today} />}<span className="pbd-muted">{panelMeta(bill)}</span></p>}
     </header>
     {error && <Toast status="error">{error}</Toast>}
     {leave && <div className="pbd-leave" role="alertdialog" aria-label="ยังไม่ได้บันทึก">
@@ -329,45 +367,27 @@ function BillPanel({ id, today, leave, cycles, onCycle, onClose, onChanged, onRe
       </div>
     </div>}
     {bill && <div className="pbd-panel-body">
-      <p className="pbd-muted">บิล #{bill.id} · <StatusTag row={bill} /> · {bill.source === 'line' ? 'ส่งทาง LINE' : 'ถ่ายในแอป'}{bill.created_by_name ? ` · ${bill.created_by_name}` : ''}</p>
-      {bill.pages?.length > 0 ? <div className="pbd-pages">{bill.pages.map(page => <DeskPage key={page.id} id={bill.id} page={page.page_no} />)}</div>
+      {bill.pages?.length > 0 ? <div className="pbd-photo">
+        <div className="pbd-pages">{bill.pages.map(page => <DeskPage key={page.id} id={bill.id} page={page.page_no} />)}</div>
+        <p className="pbd-muted pbd-photo-hint">กดที่รูปเพื่อเปิดรูปเต็ม</p></div>
         : <p className="pbd-muted">ไม่มีรูปบิล</p>}
       {gone && <p className="pbd-gone" role="note">บิลนี้ถูกลบแล้ว{bill.voided_by_name ? ` โดย ${bill.voided_by_name}` : ''}{sentLabel(bill.voided_at, today) ? ` ${sentLabel(bill.voided_at, today)}` : ''} · ดูได้อย่างเดียว กู้คืนได้ที่ "ที่ลบ"</p>}
       {(bill.warnings || []).length > 0 && <ul className="pb-warnings">{bill.warnings.filter(warning => warning.code !== 'NO_SHOP' || pendingShop)
         .map((warning, index) => <WarningItem key={index} warning={warning} selfId={bill.id} onOpenBill={onOpenBill} />)}</ul>}
-      {bill.status === 'saved' && <section className="pbd-paybox" data-paid={paid || undefined} aria-label="การจ่าย">
-        {paid ? <>
-          <p className="pbd-paid-info">{paidInfo(bill, today)}</p>
-          <div className="pbd-row">
-            <button type="button" className="pbd-btn" disabled={busy} onClick={unpay}>{confirmUnpay ? 'กดอีกครั้งเพื่อยกเลิกจ่าย' : 'ยกเลิกจ่าย'}</button>
-            {confirmUnpay && <button type="button" className="pbd-link" onClick={() => setConfirmUnpay(false)}>ไม่ยกเลิก</button>}
-          </div>
-        </> : <>
-          <strong>ยังไม่จ่าย</strong>
-          <PayFields form={payForm} today={today} onChange={setPayForm} idPrefix={`pbd-pay-${id}`} />
-          <div className="pbd-row">
-            <button type="button" className="pbd-btn pbd-primary" disabled={busy || dirty || Boolean(payProblem)} onClick={markPaid}
-              title="บันทึกว่าร้านจ่ายบิลนี้แล้ว (ระบบไม่ได้โอนเงินให้)">ทำเครื่องหมายจ่ายแล้ว</button>
-            {dirty ? <span className="pbd-muted">บันทึกหรือทิ้งที่แก้ก่อน</span> : payProblem && <span className="pbd-muted">{payProblem}</span>}
-          </div>
-        </>}
-      </section>}
-      {paid && <p className="pbd-muted pbd-locked">จ่ายแล้ว: ร้าน วันที่บนบิล และยอดรวมแก้ไม่ได้ ถ้าต้องแก้ ให้ยกเลิกจ่ายก่อน</p>}
+      {/* ข้อมูลบิล: เรียงตามที่อ่านบิล ร้าน → วันที่|ยอด → เลขที่ → ที่ลงของ → หมายเหตุ */}
       {!gone && <div className="pbd-form">
+        <h3 className="pbd-section-title pbd-wide">ข้อมูลบิล</h3>
+        {paid && <p className="pbd-muted pbd-locked pbd-wide">จ่ายแล้ว: ร้าน วันที่บนบิล และยอดรวมแก้ไม่ได้ ถ้าต้องแก้ ให้ยกเลิกจ่ายก่อน</p>}
         <div className="pbd-field pbd-wide"><span>ร้าน</span>
           {paid ? <strong className="pbd-readonly">{bill.supplier_name}</strong>
-            : <ShopSearch value={pendingShop ? '' : form.supplier_name} onPick={shop => setForm(current => ({ ...current, supplier_key: shop.supplier_key, supplier_name: shop.name }))} />}
-          {form.supplier_key !== bill.supplier_key && <small className="pbd-changed">เปลี่ยนเป็น {form.supplier_name} (มีผลตอนบันทึก)</small>}
-          <CycleBox key={bill.supplier_key} shopKey={bill.supplier_key} shopName={bill.supplier_name} cycle={cycles[bill.supplier_key] === 'month' ? 'month' : 'half'} onChanged={onCycle} onFail={onFail} /></div>
-        {/* ที่ลงของ (16 ธ.ค. 69): ไม่ล็อกตามเครื่องหมายจ่าย · ไม่ระบุก็บันทึกได้ */}
-        {/* แบ่งหลายที่ (16 ธ.ค. 69): บิลเดียวของลงหลายที่ → แถวละที่พร้อมยอด รวมต้องเท่ายอดบิลจึงบันทึกได้ (จ่ายแล้วก็จัดใหม่ได้ แต่ต้องเท่ายอดที่ล็อก) */}
-        {form.drop_split ? <div className="pbd-field pbd-wide"><SplitEditor form={form} lines={bill.lines} disabled={busy} onChange={setForm} /></div>
-          : <div className="pbd-field pbd-wide"><span>ที่ลงของ{!(form.drop_place && form.drop_section) && <small className="pbd-drop-none"> · {NO_DROP_TEXT}</small>}</span>
-            <span className="pbd-row"><DeskDrop value={{ place: form.drop_place, section: form.drop_section }} onChange={drop => setForm(current => ({ ...current, drop_place: drop.place, drop_section: drop.section }))} />
-              <button type="button" className="pbd-link" onClick={() => setForm(current => startSplit(current))}>แบ่งหลายที่</button>
-              {dropChanged(form) && <button type="button" className="pbd-link" onClick={() => setForm(current => restoreDrop(current))}>
-                คืนค่าเดิม ({dropText({ drop_place: form.had_place, drop_section: form.had_section })})</button>}</span>
-            {dropProblem(form) && <small className="pbd-field-error" role="alert">{dropProblem(form)}</small>}</div>}
+            : pendingShop || shopOpen ? <div className="pbd-shop-pick">
+              <ShopSearch autoFocus={shopOpen} reveal onPick={pickShop} onEscape={shopOpen ? keepShop : undefined} />
+              {shopOpen && <button type="button" className="pbd-link" onClick={keepShop}>ไม่เปลี่ยน</button>}</div>
+              : <div className="pbd-shop-row"><strong className="pbd-shop-name">{form.supplier_name}</strong>
+                <button ref={shopButton} type="button" className="pbd-btn pbd-small" onClick={() => setShopOpen(true)}>เปลี่ยนร้าน</button></div>}
+          {!paid && !pendingShop && shopChanged(form, bill) && <small className="pbd-changed">{shopWasText(bill)}
+            {' '}<button type="button" className="pbd-link" onClick={() => setForm(current => restoreShop(current, bill))}>คืนร้านเดิม</button></small>}
+          {!shopOpen && showCycle(form, bill) && <CycleBox compact key={bill.supplier_key} shopKey={bill.supplier_key} shopName={bill.supplier_name} cycle={cycles[bill.supplier_key] === 'month' ? 'month' : 'half'} onChanged={onCycle} onFail={onFail} />}</div>
         <label className="pbd-field"><span>วันที่บนบิล</span>
           <input type="date" min={minDate} max={today} value={form.doc_date || ''} readOnly={paid} onChange={event => setForm({ ...form, doc_date: event.target.value })} />
           {!paid && differs && pickable(differs.bill_date, today) && differs.bill_date !== form.doc_date
@@ -378,6 +398,16 @@ function BillPanel({ id, today, leave, cycles, onCycle, onClose, onChanged, onRe
           {moneyError(form.total) && <small className="pbd-field-error" role="alert">{moneyError(form.total)}</small>}</label>
         <label className="pbd-field pbd-wide"><span>เลขที่บิล</span>
           <input maxLength={100} value={form.doc_ref} onChange={event => setForm({ ...form, doc_ref: event.target.value })} /></label>
+        {/* ที่ลงของ (16 ธ.ค. 69): ไม่ล็อกตามเครื่องหมายจ่าย · ไม่ระบุก็บันทึกได้ · ค่าที่เลือกอยู่ขึ้นบนบรรทัดหัวข้อ */}
+        {/* แบ่งหลายที่ (16 ธ.ค. 69): บิลเดียวของลงหลายที่ → แถวละที่พร้อมยอด รวมต้องเท่ายอดบิลจึงบันทึกได้ (จ่ายแล้วก็จัดใหม่ได้ แต่ต้องเท่ายอดที่ล็อก) */}
+        {form.drop_split ? <div className="pbd-field pbd-wide"><SplitEditor form={form} lines={bill.lines} disabled={busy} onChange={setForm} /></div>
+          : <div className="pbd-field pbd-wide pbd-dropfield"><span>ที่ลงของ: {drop.text && <strong className="pbd-drop-now">{drop.text}</strong>}
+            {drop.rest && <span className="pbd-drop-none">{drop.text ? ' · ' : ''}{drop.rest}</span>}</span>
+            <DeskDrop value={{ place: form.drop_place, section: form.drop_section }} onChange={next => setForm(current => ({ ...current, drop_place: next.place, drop_section: next.section }))} />
+            <div className="pbd-row"><button type="button" className="pbd-btn pbd-small" onClick={() => setForm(current => startSplit(current))}>แบ่งหลายที่</button>
+              {dropChanged(form) && <button type="button" className="pbd-link" onClick={() => setForm(current => restoreDrop(current))}>
+                คืนค่าเดิม ({dropText({ drop_place: form.had_place, drop_section: form.had_section })})</button>}</div>
+            {dropProblem(form) && <small className="pbd-field-error" role="alert">{dropProblem(form)}</small>}</div>}
         <label className="pbd-field pbd-wide"><span>หมายเหตุ</span>
           <textarea rows={2} maxLength={NOTE_MAX} value={form.note} placeholder="เช่น ยอดไม่ตรงบิล ของขาด 2 ลัง" onChange={event => setForm({ ...form, note: event.target.value })} /></label>
         <div className="pbd-chips pbd-wide" role="group" aria-label="ปุ่มลัดหมายเหตุ">
@@ -385,6 +415,25 @@ function BillPanel({ id, today, leave, cycles, onCycle, onClose, onChanged, onRe
             onClick={() => setForm({ ...form, note: toggleNote(form.note, phrase) })}>{phrase}</button>)}
         </div>
       </div>}
+      {/* การจ่าย (15 ธ.ค. 69) อยู่หลังข้อมูลบิล (17 ธ.ค. 69): ดูรูป → ตรวจช่อง → ค่อยทำเครื่องหมายจ่าย · ยกเลิกจ่ายกดสองครั้ง */}
+      {bill.status === 'saved' && <section className="pbd-paybox" aria-labelledby={`pbd-pay-title-${id}`}>
+        <h3 id={`pbd-pay-title-${id}`} className="pbd-section-title pbd-pay-title">การจ่าย{!paid && <> <PayTag row={bill} today={today} /></>}</h3>
+        {paid ? <div className="pbd-paid-box">
+          <p className="pbd-paid-info">{paidInfo(bill, today)}</p>
+          <div className="pbd-row">
+            <button type="button" className="pbd-btn" disabled={busy} onClick={unpay}>{confirmUnpay ? 'กดอีกครั้งเพื่อยกเลิกจ่าย' : 'ยกเลิกจ่าย'}</button>
+            {confirmUnpay && <button type="button" className="pbd-link" onClick={() => setConfirmUnpay(false)}>ไม่ยกเลิก</button>}
+          </div>
+        </div> : <>
+          <PayFields stacked form={payForm} today={today} onChange={setPayForm} idPrefix={`pbd-pay-${id}`} />
+          <div className="pbd-row">
+            <button type="button" className="pbd-btn pbd-primary" disabled={busy || dirty || Boolean(payProblem)} onClick={markPaid}
+              title="บันทึกว่าร้านจ่ายบิลนี้แล้ว (ระบบไม่ได้โอนเงินให้)">ทำเครื่องหมายจ่ายแล้ว</button>
+            {dirty ? <span className="pbd-muted">บันทึกหรือทิ้งที่แก้ก่อน</span> : payProblem && <span className="pbd-muted">{payProblem}</span>}
+          </div>
+          <p className="pbd-muted pbd-pay-note">เป็นแค่บันทึกว่าจ่ายแล้ว ระบบไม่ได้โอนเงินให้</p>
+        </>}
+      </section>}
       {bill.lines?.length > 0 && <details className="pbd-lines"><summary>รายการในบิล ({bill.lines.length})</summary>
         <table><tbody>{bill.lines.map(line => <tr key={line.line_no}><td>{line.bill_text || '—'}</td><td className="pbd-num">{baht(line.amount)}</td></tr>)}</tbody></table>
       </details>}
@@ -400,16 +449,17 @@ function BillPanel({ id, today, leave, cycles, onCycle, onClose, onChanged, onRe
               : <p className="pbd-muted">ยังไม่มีประวัติ (บิลที่ทำก่อน 15 ธ.ค. 2569 ไม่มีบันทึก)</p>}
         <p className="pbd-muted pbd-history-pin">ทุกคนที่เข้าด้วย PIN บัญชีขึ้นชื่อเดียวกัน "บัญชี (PIN)"</p>
       </details>
+      {/* แถบปุ่มล่าง (ติดล่างแผง): เหตุที่บันทึกไม่ได้อยู่ในแถบ เหนือปุ่ม · ลบบิลแยกไปขวาสุด ห่างจากปุ่มบันทึก */}
       {!gone && <div className="pbd-row pbd-panel-actions">
+        {/* uxfix1: เหตุที่บันทึก/เก็บร่างไม่ได้ เรียงตามที่ควรแก้ก่อน — ที่ลงของครึ่งๆ และยอดผิดรูปแบบ (รวมยอดแถวแบ่งหลายที่) กันทั้งบันทึกและเก็บร่าง */}
+        {!canSave(form) && <p className="pbd-muted pbd-save-reason" role="status">{pendingShop ? 'เลือกร้านก่อนบันทึก' : dropProblem(form) || amountProblem(form)
+          || (splitSaveReason(form) && validDay(form.doc_date) && form.total.trim() ? splitSaveReason(form) : 'ใส่วันที่และยอดรวมก่อนบันทึก')}</p>}
         <button type="button" className="pbd-btn pbd-primary" disabled={busy || !canSave(form)} onClick={() => save('saved')} title="บันทึก (Ctrl/⌘ + Enter)">{busy ? 'กำลังทำ…' : 'บันทึก'}</button>
         <button type="button" className="pbd-btn" disabled={busy || paid || !draftOk(form) || !dirty && bill.status !== 'saved'} onClick={() => save('draft')}
           title={paid ? 'จ่ายแล้ว ยกเลิกจ่ายก่อน' : 'เก็บที่แก้ไว้ แต่ยังไม่นับเข้ายอด'}>{bill.status === 'saved' ? 'ย้ายกลับเป็นร่าง' : 'เก็บร่าง'}</button>
         {['none', 'failed'].includes(bill.ocr_status) && bill.pages?.length > 0 && <button type="button" className="pbd-btn" disabled={busy} onClick={readAgain}>ให้ AI อ่านใหม่</button>}
-        <button type="button" className="pbd-btn pbd-danger" disabled={busy || paid} title={paid ? 'จ่ายแล้วลบไม่ได้ ยกเลิกจ่ายก่อน' : undefined} onClick={remove}>{confirmDelete ? 'กดอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
+        <button type="button" className="pbd-btn pbd-danger pbd-delete" disabled={busy || paid} title={paid ? 'จ่ายแล้วลบไม่ได้ ยกเลิกจ่ายก่อน' : undefined} onClick={remove}>{confirmDelete ? 'กดอีกครั้งเพื่อลบ' : 'ลบบิล'}</button>
       </div>}
-      {/* uxfix1: เหตุที่บันทึก/เก็บร่างไม่ได้ เรียงตามที่ควรแก้ก่อน — ที่ลงของครึ่งๆ และยอดผิดรูปแบบ (รวมยอดแถวแบ่งหลายที่) กันทั้งบันทึกและเก็บร่าง */}
-      {!gone && !canSave(form) && <p className="pbd-muted pbd-save-reason" role="status">{pendingShop ? 'เลือกร้านก่อนบันทึก' : dropProblem(form) || amountProblem(form)
-        || (splitSaveReason(form) && validDay(form.doc_date) && form.total.trim() ? splitSaveReason(form) : 'ใส่วันที่และยอดรวมก่อนบันทึก')}</p>}
     </div>}
   </aside>;
 }
@@ -475,7 +525,7 @@ function DeletedView({ today, onFail, onDone, onRestored }) {
           <td className="pbd-check"><input type="checkbox" aria-label={`เลือกบิลที่ลบ ${row.supplier_name} ${thaiDay(row.doc_date)}`} checked={picked.has(row.id)} disabled={busy} onChange={() => toggle(row.id)} /></td>
           <td className="pbd-date">{thaiDay(row.doc_date)}</td>
           <td>{row.supplier_name}{row.source === 'line' && <span className="pbd-src">LINE</span>}{row.is_test === true && <span className="pbd-src pbd-test">ทดสอบ</span>}</td>
-          <td className="pbd-ref">{row.doc_ref || <span className="pbd-muted">—</span>}</td>
+          <td className="pbd-ref">{row.doc_ref ? <span>{row.doc_ref}</span> : <span className="pbd-muted">—</span>}</td>
           <td className="pbd-num">{row.total == null ? <span className="pbd-muted">—</span> : baht(row.total)}</td>
           <td className="pbd-date" title={sentFull(row.voided_at)}>{deletedWhen(row, today)}</td>
           <td className="pbd-by">{deletedBy(row)}</td>
@@ -884,11 +934,24 @@ export function PayablesDesk() {
     return () => window.removeEventListener('keydown', handler);
   }, []);
 
+  // แผงบิลติดจอ (17 ธ.ค. 69 รอบ 2): วัดความสูงแถบบนจริง (ปุ่มตกบรรทัดเมื่อจอแคบ) ใส่ --pbd-top-h ให้แผงเริ่มใต้แถบพอดี
+  const pageRef = useRef(null);
+  const topRef = useRef(null);
+  useEffect(() => {
+    const page = pageRef.current, top = topRef.current;
+    if (!page || !top || typeof ResizeObserver === 'undefined') return undefined;
+    const write = () => page.style.setProperty('--pbd-top-h', `${Math.ceil(top.getBoundingClientRect().height)}px`);
+    write();
+    const observer = new ResizeObserver(write);
+    observer.observe(top);
+    return () => observer.disconnect();
+  }, [authed]);
+
   if (!authed) return <div className="solao pbd" data-theme={themeValue} lang="th"><div className="pbd-pin-theme"><ThemeButton theme={theme} onChange={changeTheme} /></div><main className="pbd-main"><DeskPin onDone={() => { setAuthed(true); setError(''); }} onBack={() => navigate('/login')} /></main></div>;
 
   // print-document = กติกาพิมพ์กลางของแอป (index.css): เดิมหน้านี้ไม่มี จึงพิมพ์ออกมาเป็นหน้าว่าง (uxfix1 H11) · ส่วนที่ไม่ต้องพิมพ์ซ่อนใน payables-desk.css
-  return <div className="solao pbd print-document" lang="th" data-theme={themeValue} data-panel={activeId ? 'open' : undefined}>
-    <header className="pbd-top">
+  return <div className="solao pbd print-document" lang="th" data-theme={themeValue} data-panel={activeId ? 'open' : undefined} ref={pageRef}>
+    <header ref={topRef} className="pbd-top">
       <div className="pbd-title"><span className="rc-brand">SOLAO</span><h1>วางบิลเจ้าหนี้ <small>แบบคอม</small></h1>
         {agent && <span className="pbd-agent" role="status">โหมดทดสอบ · Claude</span>}
         {agent && <label className="pbd-agent-reason">เหตุผลที่แก้บิลจริง
@@ -1007,7 +1070,7 @@ export function PayablesDesk() {
               <td><button type="button" className="pbd-open" onClick={event => { event.stopPropagation(); openBill(row.id); }}>{row.supplier_name}</button>{row.source === 'line' && <span className="pbd-src">LINE</span>}{row.is_test === true && <span className="pbd-src pbd-test">ทดสอบ</span>}
                 {cycles[row.supplier_key] === 'month' && <span className="pbd-src pbd-cycle-tag" title="ร้านนี้วางบิลเดือนละครั้ง (นับทั้งเดือนในรอบ 16–สิ้นเดือน)">เดือนละครั้ง</span>}
                 {deskDrop(row) && <span className="pbd-src pbd-drop-tag" title={splitText(row.drop_split) || undefined}>{deskDrop(row)}</span>}<WarnMark row={row} /></td>
-              <td className="pbd-ref">{row.doc_ref || <span className="pbd-muted">—</span>}</td>
+              <td className="pbd-ref">{row.doc_ref ? <span>{row.doc_ref}</span> : <span className="pbd-muted">—</span>}</td>
               <td className="pbd-num">{portionText(row) ? <>{row.drop_amount == null ? <span className="pbd-muted">—</span> : baht(row.drop_amount)}{row.total != null && <small className="pbd-portion">จากบิล {baht(row.total)}</small>}</>
                 : row.total == null ? <span className="pbd-muted">—</span> : baht(row.total)}</td>
               <td><StatusTag row={row} /></td>

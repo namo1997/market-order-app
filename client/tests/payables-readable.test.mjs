@@ -49,7 +49,8 @@ test('readable desk table: shop column takes the room, date/ref/amount/status/pa
   assert.doesNotMatch(screen, /\.pbd-note \{[^}]*text-overflow: ellipsis/, 'หมายเหตุไม่ถูกตัดเป็น …');
   const jsx = await read(DESK);
   assert.match(jsx, /<td className="pbd-note">\{row\.note \? <span>\{row\.note\}<\/span> : ''\}<\/td>/);
-  assert.equal(jsx.match(/<td className="pbd-ref">\{row\.doc_ref \|\|/g)?.length, 2, 'เลขที่บิลทั้งรายการบิลและที่ลบ');
+  // 17 ธ.ค. 69 รอบ 3: เลขที่บิลอยู่ในกล่องย่อยกว้างไม่เกิน 12em (เหมือนหมายเหตุ) เลขยาวใบเดียวไม่ดันทั้งคอลัมน์ให้กว้าง
+  assert.equal(jsx.match(/<td className="pbd-ref">\{row\.doc_ref \? <span>\{row\.doc_ref\}<\/span> : <span className="pbd-muted">—<\/span>\}<\/td>/g)?.length, 2, 'เลขที่บิลทั้งรายการบิลและที่ลบ');
 });
 
 test('readable phone: type tokens are raised only inside the payables root; shared tokens.css is untouched', async () => {
