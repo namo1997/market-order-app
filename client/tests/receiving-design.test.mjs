@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { shellRootClasses } from './receiving-admin-shell-classes.mjs';
+import { shellRootClasses, shellRootAttributes } from './receiving-admin-shell-classes.mjs';
 
 const luminance = (hex) => {
   const text = hex.length === 4 ? '#' + hex.slice(1).split('').map((c) => c + c).join('') : hex;
@@ -50,4 +50,10 @@ test('UI3 shared tokens are opt-in, use licensed local Sarabun and admin bridges
   assert.match(tokens, /\.solao\[data-theme='dark'\]/);
   assert.match(tokens, /\.solao\[data-theme='auto'\]/);
   assert.doesNotMatch(tokens, /(?:^|\n)(?:body|html|:root)\s*\{/);
+});
+
+test('receiving admin matches the light admin layout regardless of system theme', async () => {
+  for (const props of [{}, { issues: true }, { suppliers: true }]) {
+    assert.equal((await shellRootAttributes(props))['data-theme'], 'light');
+  }
 });

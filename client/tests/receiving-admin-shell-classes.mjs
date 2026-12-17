@@ -25,9 +25,14 @@ async function load() {
   return module.exports.render;
 }
 
-export async function shellRootClasses(props = {}) {
+export async function shellRootAttributes(props = {}) {
   renderer ||= await load();
-  const match = /<div data-layout="true"><div class="([^"]*)"/.exec(renderer(props));
+  const match = /<div data-layout="true"><div ([^>]+)>/.exec(renderer(props));
   if (!match) throw new Error('ReceivingAdminShell root element not found');
-  return match[1].split(/\s+/).filter(Boolean);
+  return Object.fromEntries([...match[1].matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value]));
+}
+
+export async function shellRootClasses(props = {}) {
+  const attrs = await shellRootAttributes(props);
+  return attrs.class.split(/\s+/).filter(Boolean);
 }
