@@ -1,3 +1,4 @@
+import { BackToSettings } from '../../../components/common/BackToSettings';
 import { useEffect, useMemo, useState } from 'react';
 import { Layout } from '../../../components/layout/Layout';
 import { Card } from '../../../components/common/Card';
@@ -422,6 +423,7 @@ export const PriceReport = () => {
   return (
     <Layout>
       <div className="max-w-6xl mx-auto">
+        <BackToSettings className="mb-4" />
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">รายงานราคาสินค้า</h1>

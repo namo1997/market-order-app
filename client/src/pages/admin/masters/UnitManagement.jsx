@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Layout } from '../../../components/layout/Layout';
-import { DataTable } from '../../../components/common/DataTable';
+import { SettingsTable } from './SettingsTable';
 import { Modal } from '../../../components/common/Modal';
 import { Input } from '../../../components/common/Input';
 import { BackToSettings } from '../../../components/common/BackToSettings';
@@ -232,7 +232,7 @@ export const UnitManagement = () => {
                     </details>}
                 </div>}
                 <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleImportFile} />
-                <DataTable columns={columns} data={visibleUnits} renderActions={(row) => {
+                <SettingsTable columns={columns} data={visibleUnits} renderActions={(row) => {
                     const reason = unitDeleteReason(row);
                     const deleteDisabled = Boolean(reason) || busy || listLoading;
                     return isUnitInactive(row)

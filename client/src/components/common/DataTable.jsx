@@ -121,6 +121,7 @@ export const DataTable = ({
                                 {columns.map((col, index) => (
                                     <td
                                         key={index}
+                                        data-label={typeof col.header === 'string' ? col.header : undefined}
                                         className={`${tdPaddingClass} text-sm text-gray-900 ${
                                             fitColumns || col.wrap
                                                 ? 'whitespace-normal break-words'

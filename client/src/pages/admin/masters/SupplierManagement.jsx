@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Layout } from '../../../components/layout/Layout';
-import { DataTable } from '../../../components/common/DataTable';
+import { SettingsTable } from './SettingsTable';
 import { Modal } from '../../../components/common/Modal';
 import { Input } from '../../../components/common/Input';
 import { Select } from '../../../components/common/Select';
@@ -713,7 +713,9 @@ export const SupplierManagement = () => {
                 />
 
                 <div className="w-full">
-                    <DataTable
+                    <SettingsTable
+                        placeholder="ค้นหารหัส กลุ่มสินค้า ผู้ติดต่อ หรือแผนก"
+                        searchValues={row => [row.code, row.name, row.contact_person, row.phone, row.linked_department_name, row.withdraw_source_department_name]}
                         columns={columns}
                         data={suppliers}
                         renderActions={(row) => (

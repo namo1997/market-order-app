@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Layout } from '../../../components/layout/Layout';
-import { DataTable } from '../../../components/common/DataTable';
+import { SettingsTable } from './SettingsTable';
 import { Modal } from '../../../components/common/Modal';
 import { Input } from '../../../components/common/Input';
 import { Select } from '../../../components/common/Select';
@@ -389,7 +389,7 @@ export const DepartmentManagement = () => {
                             disabled={bulkLoading}
                             className="px-4 py-2 border border-amber-200 text-amber-700 rounded-lg hover:bg-amber-50 disabled:opacity-60"
                         >
-                            {bulkLoading ? 'กำลังซ่อน...' : 'ซ่อนทั้งหมด'}
+                            {bulkLoading ? 'กำลังซ่อน...' : 'ซ่อนทุกแผนก (รวมที่กรองออก)'}
                         </button>
                         <button
                             onClick={handleDownloadData}
@@ -420,7 +420,9 @@ export const DepartmentManagement = () => {
                     onChange={handleImportFile}
                 />
 
-                <DataTable
+                <SettingsTable
+                    placeholder="ค้นหารหัส ชื่อแผนก หรือสาขา"
+                    searchValues={row => [row.code, row.name, row.branch_name]}
                     columns={columns}
                     data={sortedDepartments}
                     sortBy={sortBy}

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Layout } from '../../../components/layout/Layout';
-import { DataTable } from '../../../components/common/DataTable';
+import { SettingsTable } from './SettingsTable';
 import { Modal } from '../../../components/common/Modal';
 import { Input } from '../../../components/common/Input';
 import { BackToSettings } from '../../../components/common/BackToSettings';
@@ -167,7 +167,7 @@ export const BranchManagement = () => {
                 </div>
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
                     <h1 className="text-2xl font-bold text-gray-900">จัดการสาขา</h1>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         <button
                             onClick={handleSyncClickhouseIds}
                             className="px-4 py-2 border rounded-lg hover:bg-gray-50"
@@ -204,7 +204,9 @@ export const BranchManagement = () => {
                     onChange={handleImportFile}
                 />
 
-                <DataTable
+                <SettingsTable
+                    placeholder="ค้นหารหัส ชื่อสาขา หรือ Branch ID"
+                    searchValues={row => [row.code, row.name, row.clickhouse_branch_id]}
                     columns={columns}
                     data={branches}
                     onEdit={openEdit}

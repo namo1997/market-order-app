@@ -1,10 +1,12 @@
-import { useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { Layout } from '../../components/layout/Layout';
-import { Card } from '../../components/common/Card';
 import { useAuth } from '../../contexts/AuthContext';
 
 export const AdminSettings = () => {
-    const navigate = useNavigate();
+    const { state } = useLocation();
+    const [query, setQuery] = useState(state?.settings?.query || '');
+    const [category, setCategory] = useState(state?.settings?.category || '');
     const { isSuperAdmin } = useAuth();
 
 
@@ -84,6 +86,8 @@ export const AdminSettings = () => {
         {
             title: 'จัดการผู้ใช้งาน',
             icon: 'users',
+            category: 'ทีมและสาขา',
+            description: 'บัญชีผู้ใช้ ตำแหน่ง และสังกัด',
             path: '/admin/settings/users',
             color: 'bg-blue-100 text-blue-600',
             templateId: 'users'
@@ -91,6 +95,8 @@ export const AdminSettings = () => {
         {
             title: 'จัดการสินค้า',
             icon: 'box',
+            category: 'สินค้าและหน่วย',
+            description: 'ข้อมูลสินค้า รหัส และหน่วยนับ',
             path: '/admin/settings/products',
             color: 'bg-green-100 text-green-600',
             templateId: 'products'
@@ -98,6 +104,8 @@ export const AdminSettings = () => {
         {
             title: 'จัดการกลุ่มสินค้า',
             icon: 'truck',
+            category: 'สินค้าและหน่วย',
+            description: 'กลุ่มที่ใช้สั่งซื้อและสิทธิ์รับสินค้า',
             path: '/admin/settings/product-groups',
             color: 'bg-purple-100 text-purple-600',
             templateId: 'suppliers'
@@ -105,12 +113,15 @@ export const AdminSettings = () => {
         {
             title: 'จัดการซัพพลายเออร์',
             icon: 'truck',
+            category: 'จัดซื้อและผู้ขาย',
+            description: 'รายชื่อผู้ขาย บัญชี และสินค้าที่จัดส่ง',
             path: '/admin/settings/suppliers',
             color: 'bg-indigo-100 text-indigo-600'
         },
         {
             title: 'ตั้งค่าสั่งตรงผู้ขาย (หลังเวลา)',
             icon: 'bell',
+            category: 'จัดซื้อและผู้ขาย',
             path: '/admin/settings/direct-order-rules',
             color: 'bg-cyan-100 text-cyan-700',
             description: 'กำหนดสินค้า cutoff และ LINE Group ID สำหรับสั่งตรงอัตโนมัติ'
@@ -118,6 +129,7 @@ export const AdminSettings = () => {
         {
             title: 'ตั้งค่าหน่วยสินค้า',
             icon: 'scale',
+            category: 'สินค้าและหน่วย',
             path: '/admin/settings/product-units',
             color: 'bg-lime-100 text-lime-700',
             description: 'รวมหน่วยฐาน หน่วยซื้อจากซัพ และหน่วยนับสต๊อกในหน้าเดียว'
@@ -125,6 +137,7 @@ export const AdminSettings = () => {
         {
             title: 'จัดการหน่วยนับ',
             icon: 'scale',
+            category: 'สินค้าและหน่วย',
             path: '/admin/settings/units',
             color: 'bg-yellow-100 text-yellow-600',
             templateId: 'units'
@@ -132,6 +145,7 @@ export const AdminSettings = () => {
         {
             title: 'จัดการสาขา',
             icon: 'home',
+            category: 'ทีมและสาขา',
             path: '/admin/settings/branches',
             color: 'bg-orange-100 text-orange-600',
             templateId: 'branches'
@@ -139,6 +153,7 @@ export const AdminSettings = () => {
         {
             title: 'จัดการแผนก',
             icon: 'briefcase',
+            category: 'ทีมและสาขา',
             path: '/admin/settings/departments',
             color: 'bg-pink-100 text-pink-600',
             templateId: 'departments'
@@ -146,6 +161,7 @@ export const AdminSettings = () => {
         {
             title: 'ผูกสาขากับพื้นที่เก็บ',
             icon: 'layers',
+            category: 'สต๊อกและการผลิต',
             path: '/admin/settings/withdraw-source-mappings',
             color: 'bg-amber-100 text-amber-700',
             description: 'ล็อกว่าสาขาไหนเบิกได้จากพื้นที่เก็บไหน'
@@ -153,12 +169,14 @@ export const AdminSettings = () => {
         {
             title: 'ตั้งค่าหมวดสินค้า',
             icon: 'layers',
+            category: 'สต๊อกและการผลิต',
             path: '/admin/settings/stock-categories',
             color: 'bg-sky-100 text-sky-600'
         },
         {
             title: 'ระบบสต๊อกสินค้า',
             icon: 'box',
+            category: 'สต๊อกและการผลิต',
             path: '/inventory',
             color: 'bg-violet-100 text-violet-600',
             description: 'การเคลื่อนไหว • บัตรคุมสต๊อก • ยอดคงเหลือ • Stock Variance'
@@ -166,6 +184,7 @@ export const AdminSettings = () => {
         {
             title: 'จุดสั่งผลิต (ROP)',
             icon: 'chart',
+            category: 'สต๊อกและการผลิต',
             path: '/inventory/rop',
             color: 'bg-indigo-100 text-indigo-600',
             description: 'กำหนดจุดเตือนเมื่อคงเหลือต่ำกว่าค่าที่ตั้งไว้'
@@ -173,30 +192,35 @@ export const AdminSettings = () => {
         {
             title: 'ตั้งค่าการเดินซื้อของ',
             icon: 'shopping-cart',
+            category: 'จัดซื้อและผู้ขาย',
             path: '/admin/settings/purchase-walk',
             color: 'bg-emerald-100 text-emerald-600'
         },
         {
             title: 'ตั้งค่าสูตรเมนู(เมนูขายหน้าร้าน)',
             icon: 'clipboard',
+            category: 'สต๊อกและการผลิต',
             path: '/admin/settings/recipes',
             color: 'bg-cyan-100 text-cyan-600'
         },
         {
             title: 'ตั้งค่าสูตรเมนู(สำหรับแปรรูปสินค้า)',
             icon: 'clipboard',
+            category: 'สต๊อกและการผลิต',
             path: '/admin/settings/production-transform-recipes',
             color: 'bg-sky-100 text-sky-700'
         },
         {
             title: 'ตั้งค่าแปลงหน่วย',
             icon: 'calculator',
+            category: 'สินค้าและหน่วย',
             path: '/admin/settings/unit-conversions',
             color: 'bg-rose-100 text-rose-600'
         },
         {
             title: 'ขนาดลังตอนรับของ',
             icon: 'calculator',
+            category: 'จัดซื้อและผู้ขาย',
             path: '/admin/settings/purchase-packs',
             color: 'bg-orange-100 text-orange-600',
             description: 'สโตร์นับรับของเป็นลัง/แพ็คได้ สต็อกยังเป็นหน่วยเดิม'
@@ -204,6 +228,7 @@ export const AdminSettings = () => {
         {
             title: 'ส่วนต่างนับปิดร้าน',
             icon: 'chart',
+            category: 'สต๊อกและการผลิต',
             path: '/inventory/close-variance',
             color: 'bg-red-100 text-red-600',
             description: 'ยอดนับจริงเทียบยอดระบบหลังตัดขาย ติดลบ = ของหาย'
@@ -211,30 +236,35 @@ export const AdminSettings = () => {
         {
             title: 'รายงานใช้วัตถุดิบ',
             icon: 'chart',
+            category: 'รายงาน',
             path: '/admin/settings/usage-report',
             color: 'bg-teal-100 text-teal-600'
         },
         {
             title: 'รายงานยอดขาย',
             icon: 'chart',
+            category: 'รายงาน',
             path: '/admin/settings/sales-report',
             color: 'bg-amber-100 text-amber-600'
         },
         {
             title: 'รายงานราคาสินค้า',
             icon: 'chart',
+            category: 'รายงาน',
             path: '/admin/settings/price-report',
             color: 'bg-lime-100 text-lime-600'
         },
         {
             title: 'รายงานการซื้อของ',
             icon: 'chart',
+            category: 'รายงาน',
             path: '/admin/settings/purchase-report',
             color: 'bg-blue-100 text-blue-600'
         },
         {
             title: 'สถานะกลางคำสั่งซื้อ',
             icon: 'clipboard',
+            category: 'จัดซื้อและผู้ขาย',
             path: '/admin/settings/purchase-order-status',
             color: 'bg-slate-100 text-slate-700',
             description: 'ตรวจสั่งซื้อ เดินซื้อ ใส่ราคา และรับสินค้าในรายการเดียว'
@@ -242,12 +272,14 @@ export const AdminSettings = () => {
         {
             title: 'แจ้งเตือน (LINE/Discord)',
             icon: 'bell',
+            category: 'การแจ้งเตือน',
             path: '/admin/settings/line-notifications',
             color: 'bg-red-100 text-red-600'
         },
         {
             title: 'สินค้าแผนกสำหรับสั่งของ',
             icon: 'layers',
+            category: 'จัดซื้อและผู้ขาย',
             path: '/admin/settings/department-products',
             color: 'bg-violet-100 text-violet-600'
         }
@@ -257,124 +289,80 @@ export const AdminSettings = () => {
         menus.push({
             title: 'รายงานเฉพาะ',
             icon: 'chart',
+            category: 'รายงาน',
             path: '/admin/reports',
             color: 'bg-fuchsia-100 text-fuchsia-600',
             description: 'รายงานเคลื่อนไหว เช็คสต็อก รับสินค้า และแปรรูปสินค้า'
         });
     }
 
-    const menuGroups = [
-        {
-            title: 'ข้อมูลพื้นฐาน',
-            items: [
-                'จัดการผู้ใช้งาน',
-                'จัดการสาขา',
-                'จัดการแผนก',
-                'จัดการหน่วยนับ',
-                'จัดการสินค้า',
-                'จัดการกลุ่มสินค้า',
-                'จัดการซัพพลายเออร์',
-                'ตั้งค่าสั่งตรงผู้ขาย (หลังเวลา)',
-                'ผูกสาขากับพื้นที่เก็บ'
-            ]
-        },
-        {
-            title: 'การสั่งซื้อ',
-            items: [
-                'สินค้าแผนกสำหรับสั่งของ',
-            ]
-        },
-        {
-            title: 'ระบบสต๊อกสินค้า',
-            items: [
-                'ตั้งค่าหมวดสินค้า',
-                'ระบบสต๊อกสินค้า',
-                'จุดสั่งผลิต (ROP)',
-                'ขนาดลังตอนรับของ',
-                'ส่วนต่างนับปิดร้าน'
-            ]
-        },
-        {
-            title: 'การเดินซื้อของ',
-            items: ['ตั้งค่าการเดินซื้อของ']
-        },
-        {
-            title: 'สูตรและวัตถุดิบ',
-            items: [
-                'ตั้งค่าสูตรเมนู(เมนูขายหน้าร้าน)',
-                'ตั้งค่าสูตรเมนู(สำหรับแปรรูปสินค้า)',
-                'ตั้งค่าแปลงหน่วย'
-            ]
-        },
-        {
-            title: 'รายงาน',
-            items: [
-                'รายงานใช้วัตถุดิบ',
-                'รายงานยอดขาย',
-                'รายงานราคาสินค้า',
-                'รายงานการซื้อของ',
-                'สถานะกลางคำสั่งซื้อ',
-                ...(isSuperAdmin ? ['รายงานเฉพาะ'] : [])
-            ]
-        },
-        {
-            title: 'การแจ้งเตือน',
-            items: ['แจ้งเตือน (LINE/Discord)']
-        }
-    ].map((group) => ({
-        ...group,
-        items: menus.filter((menu) => group.items.includes(menu.title))
-    })).filter((group) => group.items.length > 0);
+    const terms = query.trim().toLowerCase().split(/\s+/);
+    const matches = menus.filter(menu => {
+        const text = [menu.category, menu.title, menu.description, menu.path].join(' ').toLowerCase();
+        return terms.every(term => text.includes(term));
+    });
+    const categories = [...new Set(menus.map(menu => menu.category))];
+    const visible = matches.filter(menu => !category || menu.category === category);
+    const reset = () => {
+        setCategory('');
+        setQuery('');
+    };
 
     return (
         <Layout>
-            <div className="max-w-6xl mx-auto">
-                <h1 className="text-2xl font-bold text-gray-900 mb-6">ตั้งค่าระบบ</h1>
-
-                <div className="space-y-10">
-                    {menuGroups.map((group) => (
-                        <section key={group.title} className="space-y-4">
-                            <div className="flex items-center justify-between">
-                                <h2 className="text-lg font-semibold text-gray-900">{group.title}</h2>
-                            </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                                {group.items.map((menu) => (
-                                    <Card
-                                        key={menu.path}
-                                        onClick={() => navigate(menu.path)}
-                                        className="cursor-pointer hover:shadow-lg transition-all duration-200 transform hover:-translate-y-1"
-                                    >
-                                        <div className="flex items-start space-x-4">
-                                            <div className={`p-3 rounded-lg ${menu.color}`}>
-                                                <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                    {(iconPaths[menu.icon] || iconPaths.chart).map((path, index) => (
-                                                        <path
-                                                            key={`${menu.icon}-${index}`}
-                                                            strokeLinecap="round"
-                                                            strokeLinejoin="round"
-                                                            strokeWidth={2}
-                                                            d={path}
-                                                        />
-                                                    ))}
-                                                </svg>
-                                            </div>
-                                            <div>
-                                                <h3 className="font-semibold text-gray-900 text-base">
-                                                    {menu.title}
-                                                </h3>
-                                                {menu.description && (
-                                                    <p className="mt-1 text-xs leading-5 text-gray-500">
-                                                        {menu.description}
-                                                    </p>
-                                                )}
-                                            </div>
+            <div className="max-w-6xl mx-auto space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h1 className="text-2xl font-bold text-gray-900">ตั้งค่าระบบ</h1>
+                    <div className="relative w-full sm:max-w-sm">
+                        <input type="search" value={query} onChange={event => setQuery(event.target.value)}
+                            aria-label="ค้นหาเมนูตั้งค่า" placeholder="ค้นหาเมนู เช่น หน่วยสินค้า ผู้ขาย"
+                            className="min-h-11 w-full rounded-xl border border-gray-300 bg-white px-4 focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                </div>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="หมวดการตั้งค่า">
+                    {['', ...categories].map(name => (
+                        <button key={name} type="button" aria-pressed={category === name}
+                            onClick={() => setCategory(name)}
+                            className={`min-h-11 rounded-full px-3 text-sm font-medium border ${category === name
+                                ? 'bg-blue-700 border-blue-700 text-white'
+                                : 'bg-white border-gray-200 text-gray-700 hover:border-blue-400'}`}>
+                            {name || 'ทั้งหมด'} <span className="ml-1 text-xs">{matches.filter(item => !name || name === item.category).length}</span>
+                        </button>
+                    ))}
+                </div>
+                <div className="flex items-center justify-between text-sm text-gray-600">
+                    <span role="status">แสดง {visible.length} จาก {menus.length} เมนู</span>
+                    {(query || category) && <button type="button" className="font-medium text-blue-700 underline" onClick={reset}>ล้างตัวกรอง</button>}
+                </div>
+                {!visible.length && <p className="rounded-xl bg-white p-8 text-center">ไม่พบเมนู ลองเปลี่ยนคำค้นหรือเลือกทุกหมวด</p>}
+                {categories.map(name => {
+                    const items = visible.filter(menu => menu.category === name);
+                    if (!items.length) return null;
+                    return (
+                        <section key={name}>
+                            <h2 className="mb-3 text-lg font-semibold text-gray-900">{name}</h2>
+                            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                                {items.map(menu => (
+                                    <Link key={menu.path} to={menu.path} state={{ settings: { query, category } }}
+                                        className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-4 hover:border-blue-400 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-blue-500">
+                                        <span className={`shrink-0 rounded-xl p-3 ${menu.color}`}>
+                                            <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                {(iconPaths[menu.icon] || iconPaths.chart).map((path, index) => (
+                                                    <path key={index} strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={path} />
+                                                ))}
+                                            </svg>
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                            <h3 className="font-semibold text-gray-900">{menu.title}</h3>
+                                            {menu.description && <p className="mt-1 text-sm text-gray-600">{menu.description}</p>}
                                         </div>
-                                    </Card>
+                                        <span aria-hidden="true" className="text-xl text-gray-400">›</span>
+                                    </Link>
                                 ))}
                             </div>
                         </section>
-                    ))}
-                </div>
+                    );
+                })}
             </div>
         </Layout>
     );

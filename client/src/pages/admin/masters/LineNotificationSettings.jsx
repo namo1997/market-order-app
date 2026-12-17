@@ -1,3 +1,4 @@
+import { BackToSettings } from '../../../components/common/BackToSettings';
 import { useEffect, useState } from 'react';
 import { Layout } from '../../../components/layout/Layout';
 import { Card } from '../../../components/common/Card';
@@ -295,6 +296,7 @@ export const LineNotificationSettings = () => {
   return (
     <Layout>
       <div className="max-w-4xl mx-auto">
+        <BackToSettings className="mb-4" />
         <h1 className="text-2xl font-bold text-gray-900 mb-6">
           ตั้งค่าการแจ้งเตือน
         </h1>

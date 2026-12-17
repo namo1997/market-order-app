@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Layout } from '../../../components/layout/Layout';
-import { DataTable } from '../../../components/common/DataTable';
+import { SettingsTable } from './SettingsTable';
 import { Modal } from '../../../components/common/Modal';
 import { Input } from '../../../components/common/Input';
 import { Select } from '../../../components/common/Select';
@@ -181,7 +181,9 @@ export const UnitConversionManagement = () => {
           </button>
         </div>
 
-        <DataTable
+        <SettingsTable
+            placeholder="ค้นหาหน่วยต้นทาง ปลายทาง หรือตัวคูณ"
+            searchValues={row => [row.from_unit_name, row.to_unit_name, row.multiplier]}
           columns={columns}
           data={conversions}
           onEdit={openEdit}

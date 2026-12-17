@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Layout } from '../../../components/layout/Layout';
-import { DataTable } from '../../../components/common/DataTable';
+import { SettingsTable } from './SettingsTable';
 import { Modal } from '../../../components/common/Modal';
 import { Input } from '../../../components/common/Input';
 import { Select } from '../../../components/common/Select';
@@ -239,7 +239,9 @@ export const UserManagement = () => {
                     onChange={handleImportFile}
                 />
 
-                <DataTable
+                <SettingsTable
+                    placeholder="ค้นหาผู้ใช้ ตำแหน่ง แผนก หรือสาขา"
+                    searchValues={row => [row.username, row.name, row.branch_name, row.department_name, row.role, roleLabelMap[row.role]]}
                     columns={columns}
                     data={sortedUsers}
                     sortBy={sortBy}
