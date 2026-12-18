@@ -15,10 +15,26 @@ const CLAUDE_CALLBACKS = new Set(['https://claude.ai/api/mcp/auth_callback', 'ht
 const OPENBOT_CALLBACKS = new Set(['http://127.0.0.1:28417/mcp-auth']);
 // Pin the exact callback shown by the owner's Gemini connector without publishing its identifier.
 const GEMINI_CALLBACK_SHA256 = '66a5707f67649e7938d8ef7103a04653936b23b60ee1b7f285a0ff5a63c28b3c';
-const isGeminiCallback = uri => typeof uri === 'string' && digest(uri).toString('hex') === GEMINI_CALLBACK_SHA256;
+const geminiMatcher = sha256 => uri => typeof uri === 'string' && digest(uri).toString('hex') === sha256;
+// Reason codes only: never log the redirect path (it carries the owner's Gemini identifier), bodies or secrets.
+const registrationRejectReason = (input, redirectAllowed) => {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {reason: 'body_not_object'};
+  const uris = input.redirect_uris;
+  const count = Array.isArray(uris) ? uris.length : null;
+  const hosts = Array.isArray(uris) ? uris.slice(0, 5).map(uri => {try {return new URL(uri).host;} catch {return 'invalid';}}) : [];
+  const authMethod = typeof input.token_endpoint_auth_method === 'string' && /^[a-z_]{1,40}$/.test(input.token_endpoint_auth_method) ? input.token_endpoint_auth_method : input.token_endpoint_auth_method === undefined ? null : 'other';
+  const grants = Array.isArray(input.grant_types) ? input.grant_types.slice(0, 5).map(g => typeof g === 'string' && /^[a-z_:.-]{1,60}$/i.test(g) ? g : 'other') : null;
+  const base = {redirect_count: count, redirect_hosts: hosts, any_redirect_allowed: Array.isArray(uris) && uris.some(redirectAllowed), auth_method: authMethod, grant_types: grants};
+  if (count !== 1) return {reason: 'redirect_uri_count', ...base};
+  if (!redirectAllowed(uris[0])) return {reason: 'redirect_uri_not_allowed', ...base};
+  if (!['none', 'client_secret_post', 'client_secret_basic'].includes(input.token_endpoint_auth_method || 'none')) return {reason: 'auth_method', ...base};
+  return {reason: 'grant_types', ...base};
+};
 const clientLabel = uri => CLAUDE_CALLBACKS.has(uri) ? 'Claude' : OPENBOT_CALLBACKS.has(uri) ? 'OpenBot' : 'ChatGPT';
 
-export function createOAuth(config, env = process.env) {
+export function createOAuth(config, env = process.env, options = {}) {
+  // options.geminiCallbackSha256 exists only so tests can exercise the Gemini flow without the owner's real callback.
+  const isGeminiCallback = geminiMatcher(options.geminiCallbackSha256 || GEMINI_CALLBACK_SHA256);
   const publicUrl = String(env.BUSINESS_PUBLIC_URL || '').replace(/\/$/, '');
   const secretText = String(env.BUSINESS_OAUTH_SIGNING_KEY || '');
   const passwordHash = String(env.BUSINESS_OAUTH_PASSWORD_SHA256 || '');
@@ -93,14 +109,18 @@ export function createOAuth(config, env = process.env) {
     if (req.method === 'GET' && parsed.pathname === '/.well-known/oauth-protected-resource') {sendJson(res, 200, metadata); return true;}
     if (req.method === 'GET' && parsed.pathname === '/.well-known/oauth-authorization-server') {sendJson(res, 200, authorizationMetadata); return true;}
     if (req.method === 'POST' && parsed.pathname === '/oauth/register') {
+      let input = null;
       try {
-        const input = JSON.parse(await readBody(req));
+        input = JSON.parse(await readBody(req));
         const redirectUri = input.redirect_uris?.length === 1 ? input.redirect_uris[0] : null;
         const authMethod = input.token_endpoint_auth_method || 'none';
         if (!redirectAllowed(redirectUri) || !['none', 'client_secret_post', 'client_secret_basic'].includes(authMethod) || input.grant_types?.some(g => !['authorization_code', 'refresh_token'].includes(g))) throw new Error('Invalid client');
         const clientId = compact({typ: 'dcr', redirect_uri: redirectUri, auth_method: authMethod});
         sendJson(res, 201, {client_id: clientId, client_id_issued_at: Math.floor(Date.now() / 1000), redirect_uris: [redirectUri], token_endpoint_auth_method: authMethod, ...(authMethod === 'none' ? {} : {client_secret: sign(`secret:${clientId}`), client_secret_expires_at: 0}), grant_types: ['authorization_code', 'refresh_token'], response_types: ['code']});
-      } catch {sendJson(res, 400, {error: 'invalid_client_metadata'});}
+      } catch {
+        console.warn(JSON.stringify({event: 'oauth_registration_rejected', ...registrationRejectReason(input, redirectAllowed)}));
+        sendJson(res, 400, {error: 'invalid_client_metadata'});
+      }
       return true;
     }
     if (req.method === 'GET' && parsed.pathname === '/oauth/authorize') {
@@ -116,9 +136,8 @@ export function createOAuth(config, env = process.env) {
       transactions.set(tx, {clientId: q.get('client_id'), redirectUri: client.redirect_uri, state, challenge: challengeValue, expires: Date.now() + 600000});
       const isGemini = isGeminiCallback(client.redirect_uri);
       const label = isGemini ? 'Gemini' : clientLabel(client.redirect_uri);
-      const extraFormAction = isGemini ? ` ${client.redirect_uri}` : '';
       const html = `<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SOLAO Business MCP</title><body><main style="font:16px system-ui;max-width:32rem;margin:3rem auto;padding:1rem"><h1>อนุญาตการอ่านข้อมูล SOLAO</h1><p>${esc(label)} (<strong>${esc(new URL(client.redirect_uri).hostname)}</strong>) ขอสิทธิ์ <strong>business.read</strong> สำหรับสาขาที่กำหนดไว้ใน Gateway ไม่มีสิทธิ์แก้ข้อมูล</p><form action="/oauth/authorize" method="post"><input type="hidden" name="tx" value="${esc(tx)}"><label>รหัสผ่านเจ้าของ <input type="password" name="password" required autocomplete="current-password"></label><p><label><input type="checkbox" name="consent" value="yes" required> ยืนยันการเชื่อมต่อแบบอ่านอย่างเดียว</label></p><button type="submit">อนุญาต</button></form></main></body></html>`;
-      res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com/connector_platform_oauth_redirect https://chatgpt.com/connector/oauth/ ${[...CLAUDE_CALLBACKS, ...OPENBOT_CALLBACKS].join(' ')}${extraFormAction}; base-uri 'none'; frame-ancestors 'none'`, 'X-Frame-Options': 'DENY'});
+      res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com/connector_platform_oauth_redirect https://chatgpt.com/connector/oauth/ ${[...CLAUDE_CALLBACKS, ...OPENBOT_CALLBACKS].join(' ')}; base-uri 'none'; frame-ancestors 'none'`, 'X-Frame-Options': 'DENY'});
       res.end(html);
       return true;
     }
@@ -140,6 +159,14 @@ export function createOAuth(config, env = process.env) {
         redirect.searchParams.set('code', code);
         redirect.searchParams.set('state', tx.state);
         redirect.searchParams.set('iss', publicUrl);
+        if (isGeminiCallback(tx.redirectUri)) {
+          // Google's callback redirects again to Google hosts we do not control; a 302 here would put that whole chain
+          // under this page's form-action CSP and Chrome blocks it. Finish the form on our own origin, then navigate.
+          const target = esc(redirect.toString());
+          res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'X-Frame-Options': 'DENY'});
+          res.end(`<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=${target}"><meta name="referrer" content="no-referrer"><title>SOLAO Business MCP</title><body><main style="font:16px system-ui;max-width:32rem;margin:3rem auto;padding:1rem"><p>อนุญาตแล้ว กำลังกลับไปที่ Gemini…</p><p><a href="${target}" rel="noreferrer">กดที่นี่ถ้าหน้าไม่เปลี่ยนเอง</a></p></main></body></html>`);
+          return true;
+        }
         res.writeHead(302, {Location: redirect.toString(), 'Cache-Control': 'no-store'}); res.end();
       } catch {sendJson(res, 401, {error: 'access_denied'});}
       return true;

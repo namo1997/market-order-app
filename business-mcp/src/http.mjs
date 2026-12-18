@@ -5,9 +5,9 @@ import {loadConfig, clientForBearer} from './config.mjs';
 import {createBusinessServer} from './server.mjs';
 import {createOAuth} from './oauth.mjs';
 
-export function createHttpServer(config, env = process.env) {
+export function createHttpServer(config, env = process.env, options = {}) {
   if (!config.clients.length || !config.branches.length) throw new Error('MCP client and branch policies are required');
-  const oauth = createOAuth(config, env);
+  const oauth = createOAuth(config, env, options.oauth);
   if (!oauth && !config.clients.some(client => client.token_sha256)) throw new Error('No MCP authentication configured');
   const handlers = new Map(config.clients.map(client => [client.name, createMcpHandler(() => createBusinessServer(config, client), {responseMode: 'json'})]));
   return http.createServer(async (req, res) => {
