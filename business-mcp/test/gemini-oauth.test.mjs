@@ -100,7 +100,7 @@ test('rejected registrations log a reason code but never the callback path', asy
       assert.equal((await register(base, {redirect_uris: ['https://evil.example/cb']})).status, 400);
     });
   } finally {console.warn = original;}
-  const events = lines.map(line => JSON.parse(line)).filter(event => event.event === 'oauth_registration_rejected');
+  const events = lines.filter(line => line.startsWith('{')).map(line => JSON.parse(line)).filter(event => event.event === 'oauth_registration_rejected');
   assert.deepEqual(events.map(event => event.reason), ['redirect_uri_count', 'auth_method', 'grant_types', 'redirect_uri_not_allowed']);
   assert.deepEqual(events[0].redirect_hosts, ['oauth-redirect.googleusercontent.com', 'claude.ai']);
   assert.equal(events[0].any_redirect_allowed, true);
