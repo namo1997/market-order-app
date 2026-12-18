@@ -1,3 +1,13 @@
+# 18 ธันวาคม 2026 — ปล่อยขึ้น Production: ช่องทาง agent ตรวจเงินขาด/เกิน (เจ้าของสั่ง "ทดสอบและปล่อยตามกติกากลางเลย")
+
+- ปล่อย commit `84057c135037b6a43e9c624824724e0108826d97` (โค้ดเท่ากับ 0de1e8f ที่เทสต์แล้ว ต่างกันแค่เอกสาร) จาก clone สะอาดของ GitHub ด้วย `railway up` ถือกุญแจ `cashflow/production` ตลอด
+- เทสต์ซ้ำบน commit ที่ปล่อย: server 507 ผ่าน 498 ไม่ผ่าน 0 ข้าม 9; client 63/63; build ผ่าน; Apps Script 17/17 เก็บที่ `/Volumes/ข้อมูล/ทดสอบระบบ/general-cashflow/84057c1/`
+- ก่อนปล่อย: `/health` = e75fadc = `cashflow/production-base`; deployment e65eea65 SUCCESS; ส่วนต่างจากฐานคือ 13 ไฟล์ของงานนี้
+- ตัวแปร (`--skip-deploys` ก่อน `railway up` รอบเดียว): `CASHFLOW_BUILD_COMMIT`, `CASHFLOW_AGENT_SCOPE=read`. `CASHFLOW_AGENT_TOKEN_SHA256` ด่านบอทห้ามตั้ง (ค่าเกี่ยวกับกุญแจ) ให้เจ้าของตั้งเองที่หน้าเว็บ Railway; กุญแจอยู่ที่ iMac `~/.config/cashflow-agent/token`
+- ผล: deployment `d06f0564-848d-4065-a762-42ce3b116c77` SUCCESS; `/health` commit ตรง, `source_sha256` `7eb1e6749f827a0cbc55daf9338ee137bf30a03ba9fa753005c6009c17374503` / 113 ไฟล์ ตรงกับ clone; log ตอนเริ่ม 0 error
+- ตรวจหลังปล่อย: `/api/agent/cash-variance` ไม่มี token 401, กุญแจ agent ตอบ 401 `agent_disabled` (ยังไม่ตั้ง hash = ปิดตามที่ออกแบบ), สรุปแคชเชียร์ไม่มี token 401, หน้าเว็บ 200
+- เลื่อน `cashflow/production-base` ไป 84057c1 (fast-forward) และคืนกุญแจแล้ว
+
 # 18 ธันวาคม 2026 — ช่องทาง agent ตรวจเงินขาด/เกิน (ยังไม่ปล่อย)
 
 - เจ้าของสั่ง: ทำช่องทางให้ agent (Claude) อ่านและสั่งงานตรวจ แก้ไข ยืนยันเงินขาดเกินโดยตรง ใช้ endpoint เดิมเท่านั้น ไม่เพิ่มตาราง ทุกการเขียนต้องมีเหตุผลและบันทึกว่า agent ทำ ใช้กุญแจแยก ไม่ใช้ PIN แอดมิน
