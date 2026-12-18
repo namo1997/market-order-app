@@ -1,6 +1,6 @@
 # ประวัติ Business MCP Gateway
 
-## 18 ธันวาคม 2026 — ภาพรวมอ่านเฉพาะยอดขายรวม (ยังไม่ปล่อย)
+## 18 ธันวาคม 2026 — ภาพรวมอ่านเฉพาะยอดขายรวม (ปล่อยแล้ว)
 
 - เจ้าของสั่ง "ร่างการแก้ข้อ 1" หลังวัดความเร็ว: `business_get_overview` ใช้เวลา 4.2–4.8 วินาที (log http ของ Railway) เพราะดึงรายงานยอดขายเต็มของ KK และ SK พร้อมกัน (สาขาละราว 110 KB, 12 คำสั่ง ClickHouse) แต่ใช้แค่จำนวนบิล ยอดขาย และจำนวนเมนู
 - แก้: ภาพรวมเรียก `readMarketSummary` ที่ขอ `GET /api/public/reports/sales?view=summary` (คำสั่ง summary เดียว) ส่วน `business_read_sales` ยังอ่านรายงานเต็มเหมือนเดิม ตรวจสาขาและช่วงวันที่ที่ต้นทางตอบกลับ ค่า null ยังเป็น null ถ้า Market Order ยังเป็นรุ่นเก่าที่ไม่รู้จัก `view` จะได้รายงานเต็มและยังใช้ยอดรวมได้ (ช้าเท่าเดิม ไม่พัง)
@@ -8,7 +8,12 @@
 - ต้องปล่อยคู่กับ branch `market/sales-summary-view-20261218` ของ market-order-app จึงจะเร็วขึ้น
 - เทสต์ในเครื่อง Cloud (ไม่ได้ `npm ci`): เทสต์ใหม่ `test/overview-summary.test.mjs` 4 ข้อผ่าน รวมไฟล์ที่ไม่ต้องใช้ SDK 28/28 ผ่าน ไฟล์ที่ import `@modelcontextprotocol/server` ล้มเท่าฐานเดิม 8 ข้อเพราะไม่มี node_modules ต้องรันชุดเต็มบนสำเนาทดสอบก่อนปล่อย
 - 18 ธ.ค. หลังเจ้าของสั่ง "ลงแพ็กเกจและรันเทสต์": clone สะอาดของ commit ca090dd ในโฟลเดอร์ชั่วคราวบน Cloud, `npm ci --ignore-scripts` แล้ว `npm test` ผ่าน 52/52 (ฐาน 48 + ใหม่ 4)
-- สถานะ: Local branch `business/overview-summary-20261218` ยังไม่ deploy
+- ปล่อย Production 18 ธ.ค. 21:27 น. (เวลาไทย) หลังเจ้าของสั่ง "ปล่อย" และ "ผูก GitHub ตรงนี้ให้หน่อย": ปล่อยจาก Cloud ไม่มี `railway up` จึงผูก service กับ repo แบบล็อก commit `c23c0d8616dd1bc5dd3c18ddda4cbcb21258045b` (push branch ไม่ deploy) deployment `02c132d6-eb39-45eb-afc0-b28479db1b64` SUCCESS ผ่าน healthcheck ก่อนหน้าคือ `59149a08-0b6e-43ce-8b53-f2ac3cd13182` บน `business/production-base` ff29cea
+- ไม่พบบรรทัด `business_mcp_runtime_manifest` ใน log ของ deployment นี้ (deployment 03:59Z ก็ไม่มี) จึงตรวจ hash ไม่ได้ ใช้ commit hash ที่ Railway บันทึกจากการ build ผ่าน GitHub แทน
+- patch เก่า `030a6027-1e77-46c1-b272-393faacc0b86` ยัง STAGED ครบ 12 รายการ ไม่ได้ commit (ตอนนี้ diff source ของ business-mcp แสดงจาก c23c0d8 ไปเป็น dd5c6a0)
+- วัดจริงจาก log http ของ Railway (POST ของ Claude): ก่อนปล่อย market 4.35 วินาที หลังปล่อยคู่ 1.45–2.05 วินาที (2.8 วินาทีเมื่อเรียกสองครั้งพร้อมกัน) คำตอบยอดขายจาก market ลดจาก 58–139 KB เหลือราว 200 ไบต์ ยอด 17 ธ.ค. ตรงกับก่อนปล่อย ไม่มี error/warn ใน log ตอนนี้คำสั่ง summary ของ ClickHouse ราว 1.4 วินาทีเป็นส่วนที่ช้าที่สุด
+- ค้าง: เจ้าของต้องถอดการผูก GitHub ของ service ใน Railway ก่อนปล่อยด้วย `railway up` ครั้งถัดไป (ระหว่างที่ผูก การแก้ตัวแปรจะ build commit ที่ล็อกไว้)
+- เลื่อน `business/production-base` จาก ff29cea มาที่ commit บันทึกนี้ ซึ่ง source runtime เท่ากับ c23c0d8
 
 ## 18 ธันวาคม 2026 — แก้ขั้นส่งผลกลับ Gemini (ยังไม่ปล่อย)
 
