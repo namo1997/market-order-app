@@ -7,6 +7,7 @@
 - อ่าน Cash Flow หนึ่งครั้งไปพร้อมกับแหล่งอื่นแทนการรอให้เสร็จก่อน ยังอ่าน DOT ครั้งเดียวต่อภาพรวมตามกติกา
 - ต้องปล่อยคู่กับ branch `market/sales-summary-view-20261218` ของ market-order-app จึงจะเร็วขึ้น
 - เทสต์ในเครื่อง Cloud (ไม่ได้ `npm ci`): เทสต์ใหม่ `test/overview-summary.test.mjs` 4 ข้อผ่าน รวมไฟล์ที่ไม่ต้องใช้ SDK 28/28 ผ่าน ไฟล์ที่ import `@modelcontextprotocol/server` ล้มเท่าฐานเดิม 8 ข้อเพราะไม่มี node_modules ต้องรันชุดเต็มบนสำเนาทดสอบก่อนปล่อย
+- 18 ธ.ค. หลังเจ้าของสั่ง "ลงแพ็กเกจและรันเทสต์": clone สะอาดของ commit ca090dd ในโฟลเดอร์ชั่วคราวบน Cloud, `npm ci --ignore-scripts` แล้ว `npm test` ผ่าน 52/52 (ฐาน 48 + ใหม่ 4)
 - สถานะ: Local branch `business/overview-summary-20261218` ยังไม่ deploy
 
 ## 18 ธันวาคม 2026 — แก้ขั้นส่งผลกลับ Gemini (ยังไม่ปล่อย)
