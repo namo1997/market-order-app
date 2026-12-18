@@ -4,13 +4,17 @@
 
 ## 2026-12-18 — รายงานยอดขายแบบยอดรวมอย่างเดียว (`view=summary`)
 
-สถานะ Local ยังไม่ปล่อย branch `market/sales-summary-view-20261218` แตกจาก `market/production-base` 8f9b22d
+สถานะ ปล่อย Production แล้ว 18 ธ.ค. 2026 branch `market/sales-summary-view-20261218` แตกจาก `market/production-base` 8f9b22d
 
 - เจ้าของสั่ง "ร่างการแก้ข้อ 1" หลังวัดความเร็ว business-mcp: หน้าภาพรวมดึง `GET /api/public/reports/sales` เต็มรูปแบบของสองสาขาพร้อมกัน ใช้ 4.2–4.8 วินาที ทั้งที่ใช้แค่ยอดรวม
 - เพิ่มพารามิเตอร์ `view=summary` ใน route เดิม (ทั้ง `/api/reports/sales` และ `/api/public/reports/sales`): ตรวจวันที่ สาขา และคำค้นเหมือนเดิม แล้วรันเฉพาะ SQL `summary` ตัวเดิม (บิล ยอดขาย จำนวนเมนู) คืน `{view, start, end, branch_id, time_zone, summary}` ไม่อ่านกลุ่มสินค้า รายวัน รายชั่วโมง ช่วงก่อนหน้า ปีก่อน หรือรายการเมนู ค่า `view` อื่นตอบ 400 ไม่ส่ง `view` = รายงานเต็มเหมือนเดิมทุกอย่าง ไม่มี cache ยอดขาย
 - เทสต์ใน Cloud (ไม่ได้ `npm ci`): `server/tests/sales-report-work.test.mjs` เพิ่ม 2 ข้อ ผ่าน 14/14 ชุด preDeploy 48/48 ผ่าน ชุด server ทั้งหมด 716/738 ผ่าน ส่วน 22 ข้อที่ล้มเท่าฐานเดิมเพราะไม่มี `express` ใน node_modules ต้องรันชุดเต็มบนสำเนาทดสอบก่อนปล่อย
 - 18 ธ.ค. 18:3x น. หลังเจ้าของสั่ง "ลงแพ็กเกจและรันเทสต์": clone สะอาดของ commit 4760680 ในโฟลเดอร์ชั่วคราวบน Cloud, `npm ci --ignore-scripts` ใน server แล้ว `npm test` ผ่าน 963/963 (เท่าฐาน 961 + ใหม่ 2) ไม่ได้รันฝั่ง client เพราะไม่ได้แก้ไฟล์ client
-- ค้าง: ปล่อยคู่กับ business-mcp branch `business/overview-summary-20261218` แล้ววัดเวลาภาพรวมจริงจาก log http ของ Railway
+- ปล่อย Production 18 ธ.ค. 21:29 น. (เวลาไทย) หลังเจ้าของสั่ง "ปล่อย" และ "ผูก GitHub ตรงนี้ให้หน่อย": ปล่อยจาก Cloud ไม่มี `railway up` จึงผูก service กับ repo แบบล็อก commit `74b0360c1869dffb4f58a7935a2fdba2aee97c57` (push branch ไม่ deploy) deployment `ba155cc6-2aa6-4c21-948a-6137313be4b4` SUCCESS preDeploy `# pass 48` `# fail 0` ผ่าน healthcheck `/health/db` ก่อนหน้าคือ `859f662a` (= 8f9b22d) ปล่อยหลัง business-mcp
+- ไม่ได้ใช้ patch เก่า `030a6027` (ยัง STAGED ครบ 12 รายการ และไม่มีรายการของ market-order-app)
+- วัดจริงจาก log http ของ Railway: `GET /api/public/reports/sales?view=summary` 1.40–1.84 วินาที คำตอบราว 200 ไบต์ (รายงานเต็มก่อนปล่อย 2.2–4.3 วินาที 58–139 KB) ภาพรวมของ business-mcp เหลือ 1.45–2.05 วินาทีจาก 4.35 วินาที ไม่มี error/warn ใน log
+- ค้าง: เจ้าของต้องถอดการผูก GitHub ของ service ใน Railway ก่อนปล่อยด้วย `railway up` ครั้งถัดไป (ระหว่างที่ผูก การแก้ตัวแปรจะ build commit ที่ล็อกไว้)
+- เลื่อน `market/production-base` จาก 8f9b22d มาที่ commit บันทึกนี้ ซึ่ง source runtime เท่ากับ 74b0360
 
 ## 2026-12-17 — แก้พื้นมืดเฉพาะส่วนจัดการใบรับสินค้า
 
