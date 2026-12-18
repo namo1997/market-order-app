@@ -1,5 +1,5 @@
 import {requireScope} from './config.mjs';
-import {readMarket, readCashflow, callHrms, readLineRounds, readLineSnapshot} from './readers.mjs';
+import {readMarket, readMarketSummary, readCashflow, callHrms, readLineRounds, readLineSnapshot} from './readers.mjs';
 import {createHrOperations} from './hr-operations.mjs';
 import {createSalesItems, readMarketItems} from './sales-items.mjs';
 import {createCashVariance} from './cash-variance.mjs';
@@ -23,7 +23,7 @@ const settle = async task => {try {return success(await task());} catch (error) 
 const maskNumbers = value => value == null ? null : String(value).replace(/\b\d{8,16}\b/g, digits => `••••${digits.slice(-4)}`);
 const LINE_SUMMARY_FIELDS = ['snapshot_version', 'snapshot_created_at', 'bill_count', 'slip_count', 'pending_count', 'unmatched_count', 'needs_amount_count', 'orphan_page_count', 'processing_count', 'reimbursement_pending_count', 'unresolved_count', 'confirmed_count', 'confirmed_transfer_count', 'confirmed_cash_count', 'confirmed_bill_amount', 'confirmed_transfer_bill_amount', 'confirmed_slip_amount', 'confirmed_cash_amount', 'confirmed_payment_amount', 'incoming_transfer_count', 'incoming_transfer_amount'];
 
-export function createService(config, client, readers = {readMarket, readMarketItems, readCashflow, callHrms, readLineRounds, readLineSnapshot}) {
+export function createService(config, client, readers = {readMarket, readMarketSummary, readMarketItems, readCashflow, callHrms, readLineRounds, readLineSnapshot}) {
   const scoped = codes => requireScope(config, client, codes);
   const scopedRange = (from, to) => {
     const period = range(from, to);
@@ -49,12 +49,13 @@ export function createService(config, client, readers = {readMarket, readMarketI
     const period = scopedRange(input.from, input.to);
     const day = period.to > previousDay() ? previousDay() : period.to;
     const tasks = branches.flatMap(branch => [
-      {source: 'MARKET_ORDER_CLICKHOUSE', branch, run: () => readers.readMarket(config, branch, period.from, period.to)},
+      {source: 'MARKET_ORDER_CLICKHOUSE', branch, run: () => (readers.readMarketSummary || readers.readMarket)(config, branch, period.from, period.to)},
       {source: 'HRMS', branch, run: () => readers.callHrms(config, branch, 'hrms_overview', {year: Number(period.to.slice(0, 4)), include_inactive: false})},
       {source: 'LINE_BILL', branch, run: () => readers.readLineRounds(config, branch, period.from, period.to)}
     ]);
-    const cashflow = day >= period.from ? await settle(() => readers.readCashflow(config, day, '0')) : failed(new Error('Cash Flow has no completed day in requested range'));
-    const results = await Promise.all(tasks.map(t => settle(t.run)));
+    // One Cash Flow read only, so it can run alongside the other sources without breaking the DOT one-in-flight rule.
+    const cashflowRead = day >= period.from ? settle(() => readers.readCashflow(config, day, '0')) : Promise.resolve(failed(new Error('Cash Flow has no completed day in requested range')));
+    const [cashflow, results] = await Promise.all([cashflowRead, Promise.all(tasks.map(t => settle(t.run)))]);
     const sources = [];
     const missing_coverage = [];
     for (let i = 0; i < tasks.length; i++) {

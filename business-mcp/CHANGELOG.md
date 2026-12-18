@@ -1,5 +1,14 @@
 # ประวัติ Business MCP Gateway
 
+## 18 ธันวาคม 2026 — ภาพรวมอ่านเฉพาะยอดขายรวม (ยังไม่ปล่อย)
+
+- เจ้าของสั่ง "ร่างการแก้ข้อ 1" หลังวัดความเร็ว: `business_get_overview` ใช้เวลา 4.2–4.8 วินาที (log http ของ Railway) เพราะดึงรายงานยอดขายเต็มของ KK และ SK พร้อมกัน (สาขาละราว 110 KB, 12 คำสั่ง ClickHouse) แต่ใช้แค่จำนวนบิล ยอดขาย และจำนวนเมนู
+- แก้: ภาพรวมเรียก `readMarketSummary` ที่ขอ `GET /api/public/reports/sales?view=summary` (คำสั่ง summary เดียว) ส่วน `business_read_sales` ยังอ่านรายงานเต็มเหมือนเดิม ตรวจสาขาและช่วงวันที่ที่ต้นทางตอบกลับ ค่า null ยังเป็น null ถ้า Market Order ยังเป็นรุ่นเก่าที่ไม่รู้จัก `view` จะได้รายงานเต็มและยังใช้ยอดรวมได้ (ช้าเท่าเดิม ไม่พัง)
+- อ่าน Cash Flow หนึ่งครั้งไปพร้อมกับแหล่งอื่นแทนการรอให้เสร็จก่อน ยังอ่าน DOT ครั้งเดียวต่อภาพรวมตามกติกา
+- ต้องปล่อยคู่กับ branch `market/sales-summary-view-20261218` ของ market-order-app จึงจะเร็วขึ้น
+- เทสต์ในเครื่อง Cloud (ไม่ได้ `npm ci`): เทสต์ใหม่ `test/overview-summary.test.mjs` 4 ข้อผ่าน รวมไฟล์ที่ไม่ต้องใช้ SDK 28/28 ผ่าน ไฟล์ที่ import `@modelcontextprotocol/server` ล้มเท่าฐานเดิม 8 ข้อเพราะไม่มี node_modules ต้องรันชุดเต็มบนสำเนาทดสอบก่อนปล่อย
+- สถานะ: Local branch `business/overview-summary-20261218` ยังไม่ deploy
+
 ## 18 ธันวาคม 2026 — แก้ขั้นส่งผลกลับ Gemini (ยังไม่ปล่อย)
 
 - เจ้าของสั่ง "หาสาเหตุและแก้" หลังเชื่อม Gemini ไม่สำเร็จ branch `business/gemini-callback-20261218` ต่อจาก `business/production-base` 22035ee (= Production deployment `5bf3bfcc-f451-4a05-bb0e-5f7a5d0ef978` ซึ่งเป็น redeploy ของ `ad7f3491` เพื่อใช้รหัสผ่านเจ้าของใหม่)

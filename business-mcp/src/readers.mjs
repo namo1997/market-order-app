@@ -49,6 +49,25 @@ export async function readMarket(config, branch, from, to, fetchImpl = fetch) {
   };
 }
 
+// Overview needs only bill/revenue/menu totals. view=summary asks Market Order for one summary query
+// instead of the full report (group check plus eleven ClickHouse queries and ~110 KB JSON).
+// An older Market Order server ignores view and returns the full report; its summary is used the same way.
+export async function readMarketSummary(config, branch, from, to, fetchImpl = fetch) {
+  if (!config.urls.market || !branch.market_order_id) throw new Error('Market Order binding missing');
+  const result = await readJson(url(config.urls.market, 'api/public/reports/sales', {start: from, end: to, branch_id: branch.market_order_id, view: 'summary'}), null, fetchImpl);
+  if (result.success !== true || !result.data?.summary) throw new Error('Unexpected Market Order response');
+  const data = result.data;
+  if (String(data.branch_id) !== String(branch.market_order_id)) throw new Error('Market Order branch mismatch');
+  if (data.start !== from || data.end !== to) throw new Error('Market Order period mismatch');
+  return {
+    source: 'MARKET_ORDER_CLICKHOUSE', status: 'OK', basis: 'AS_REPORTED',
+    period: {kind: 'SALE_DATE', from: data.start, to: data.end},
+    summary: {bill_count: data.summary.bill_count ?? null, revenue_thb: data.summary.total_revenue ?? null, menu_count: data.summary.menu_count ?? null},
+    freshness: null,
+    limitations: ['รายงานต้นทางอาจมีความล่าช้าและข้อจำกัดการนับซ้ำ', 'ยอดขายไม่ใช่ยอดรับเงินจริง']
+  };
+}
+
 export async function readCashflow(config, day, cursor, fetchImpl = fetch) {
   if (!config.urls.cashflow || !config.bearers.cashflow) throw new Error('Cash Flow binding missing');
   const result = await readJson(url(config.urls.cashflow, 'integrations/dot/reconciliation', {day, cursor}), config.bearers.cashflow, fetchImpl);
