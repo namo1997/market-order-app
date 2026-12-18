@@ -177,6 +177,37 @@ const realMoneyOf = (line, { saleDay }) => {
  * Lines of one day's section (yesterday, or the day before with late
  * evidence) for a submitted receipt. Returns { lines, attention }.
  */
+/**
+ * Real money against the POS for one submitted receipt, in cents: the
+ * cashier's total (as on the receipt screen) and the real-money total, with
+ * each line's real money and the per-group hints. null when it cannot be
+ * compared yet (no POS sync, or the overview has no cashier variance).
+ * Shared by the LINE note and the agent's cash-variance read.
+ */
+export const realMoneyTotals = ({ data, row, receipt, saleDay }) => {
+  if (!receipt) return null;
+  const rawLines = (data.lines || []).filter((l) => l.receipt_id === receipt.id);
+  const deposits = (data.deposits || []).filter((d) => d.receipt_id === receipt.id && d.status !== 'VOID');
+  const items = (row.lines || []).map((l) => realMoneyOf(l, { saleDay }));
+  const realAdjust = new Map();
+  for (const item of items) {
+    const delta = item.real - item.cashier;
+    if (delta === 0) continue;
+    // The overview line has no channel_kind; take it from the receipt line.
+    const rawLine = rawLines.find((l) => l.id !== undefined && l.id === item.line.id) || rawLines.find((l) => l.channel_code === item.line.channel_code);
+    const key = groupOf({ ...item.line, channel_kind: rawLine?.channel_kind });
+    realAdjust.set(key, (realAdjust.get(key) || 0) + delta);
+  }
+  const byGroup = cashierPosByGroup(receipt, rawLines, { deposits, realAdjust });
+  // The overview leaves store payouts out of its variance; the receipt
+  // screen (the number staff know) counts them.
+  const cashierTotal = present(row.cashier_variance_latest)
+    ? cents(row.cashier_variance_latest) + cents(storePayoutTotal(rawLines)) : null;
+  if (byGroup === null || cashierTotal === null) return null;
+  const realTotal = cashierTotal + items.reduce((sum, i) => sum + i.real - i.cashier, 0);
+  return { rawLines, deposits, items, byGroup, cashierTotal, realTotal };
+};
+
 const daySection = ({ data, row, receipt, saleDay }) => {
   if (!receipt) return { lines: ['• ยังเทียบ POS ไม่ได้'], attention: true, cashAsTyped: false };
   const rawLines = (data.lines || []).filter((l) => l.receipt_id === receipt.id);

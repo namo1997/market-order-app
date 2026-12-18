@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { parseAgentConfig } from './domain/agentPolicy.js';
 
 // Standalone app: only ever reads its own general-cashflow/server/.env.
 // Must never fall back to the market-order app's env vars or config.
@@ -68,6 +69,9 @@ export const config = {
   ktcEtaxPdfPassword: String(process.env.CASHFLOW_KTC_ETAX_PASSWORD || '').trim(),
   // Read-only token for the iMac that types the 10:30 cashier note into each branch's LINE group.
   cashierSummaryToken: String(process.env.CASHFLOW_CASHIER_SUMMARY_TOKEN || '').trim(),
+  // The AI agent that reviews cash over/short (agentAccess.js). Off unless
+  // CASHFLOW_AGENT_TOKEN_SHA256 holds the SHA-256 of its cfagent_ key.
+  agent: parseAgentConfig(process.env),
   seed: {
     adminUsername,
     adminPassword: process.env.CASHFLOW_ADMIN_PASSWORD || (isProduction ? '' : 'admin12345'),

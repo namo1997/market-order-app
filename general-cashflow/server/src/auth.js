@@ -14,6 +14,12 @@ import {
 } from './domain/cashierAccess.js';
 import { allowedGoogleEmail } from './domain/googleLogin.js';
 import { assertPermission } from './domain/permissions.js';
+import { createAgentAuthenticator, createAgentUserLoader, isAgentToken } from './agentAccess.js';
+
+// The AI agent's own key (cfagent_…), see agentAccess.js. Off unless
+// CASHFLOW_AGENT_TOKEN_SHA256 is set.
+export const loadAgentUser = createAgentUserLoader({ getPool, settings: config.agent });
+const authenticateAgent = createAgentAuthenticator({ settings: config.agent, loadAgentUser });
 
 export const signToken = (user) =>
   jwt.sign(
@@ -264,7 +270,13 @@ export const authenticate = (req, res, next) => {
     if (!token) {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
-    req.user = jwt.verify(token, config.jwt.secret);
+    if (header.startsWith('Bearer ') && isAgentToken(token.trim())) return authenticateAgent(req, res, next);
+    const user = jwt.verify(token, config.jwt.secret);
+    // Only the agent key above can act as the agent.
+    if (user?.role === 'agent' || user?.agent) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+    }
+    req.user = user;
     return next();
   } catch (error) {
     return res.status(401).json({ success: false, message: 'Invalid or expired token' });

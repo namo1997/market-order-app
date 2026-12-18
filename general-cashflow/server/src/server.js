@@ -9,6 +9,8 @@ import { createOverviewHandler, loadOverviewData } from './receiptsOverview.js';
 import { checkPosDrift } from './posDrift.js';
 import { validateIssue } from './domain/receiptIssues.js';
 import { hasPermission } from './domain/permissions.js';
+import { createAgentWriteGuard, isAgentRequest } from './agentAccess.js';
+import { createAgentCashVarianceHandler } from './agentCashVariance.js';
 import { createDotHandler, DOT_PATH } from './dotReconciliation.js';
 import { buildInfo } from './buildInfo.js';
 import { createGrabInboxImportHandler, grabReportFinancialPayload } from './grabInboxRoute.js';
@@ -1916,9 +1918,13 @@ const decisionActionKey = (req) => {
 
 app.use('/api/pnl', createPnlRouter({ getPool, config: config.pnl, authenticate, requirePermission, logAudit, requireHumanDecision, decisionReasonRequired: config.decisionReasonRequired }));
 
+// The AI agent's writes always carry a reason and a decision record (agentAccess.js),
+// whatever CASHFLOW_DECISION_REASON_REQUIRED says.
+const agentWriteGuard = createAgentWriteGuard({ getPool, settings: config.agent });
 app.use('/api', (req, res, next) => {
-  if (!config.decisionReasonRequired) return next();
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  if (isAgentRequest(req)) return authenticate(req, res, () => agentWriteGuard(decisionActionKey(req))(req, res, next));
+  if (!config.decisionReasonRequired) return next();
   if (req.path.startsWith('/inbox-imports/') || req.path === '/reconciliations/statement-preview' || req.path === '/reports/receipts-overview/statement-preview') return next();
   return authenticate(req, res, () => requireHumanDecision(decisionActionKey(req))(req, res, next));
 });
@@ -6767,6 +6773,16 @@ app.get('/api/reports/morning-brief/history', authenticate, requirePermission('i
 
 app.get('/api/reports/receipts-overview', authenticate, requirePermission('report:overview'), createOverviewHandler(getPool()));
 app.get('/api/reports/cashier-daily-summary', createCashierDailySummaryHandler({ pool: getPool(), token: config.cashierSummaryToken }));
+
+// Read-only list of unclosed days with an over/short, for the AI agent (its
+// own cfagent_ key, see agentAccess.js) and for people who can open the overview.
+const allowAgentOrOverview = (req, res, next) => (req.user?.agent ? next() : requirePermission('report:overview')(req, res, next));
+app.get('/api/agent/cash-variance', authenticate, allowAgentOrOverview, createAgentCashVarianceHandler({ pool: getPool() }));
+app.get('/api/agent/whoami', authenticate, (req, res) => {
+  if (!req.user?.agent) return res.status(403).json({ success: false, message: 'ใช้ได้เฉพาะ agent' });
+  const { scope, branches, maxAgeDays } = config.agent;
+  res.json({ success: true, data: { username: req.user.username, full_name: req.user.full_name, scope, branches, max_age_days: maxAgeDays } });
+});
 
 app.get('/api/monthly-sales-closes/preview', authenticate, requirePermission('report:overview'), asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');
