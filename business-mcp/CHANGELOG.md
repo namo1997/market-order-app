@@ -1,5 +1,16 @@
 # ประวัติ Business MCP Gateway
 
+## 18 ธันวาคม 2026 — แก้ขั้นส่งผลกลับ Gemini (ยังไม่ปล่อย)
+
+- เจ้าของสั่ง "หาสาเหตุและแก้" หลังเชื่อม Gemini ไม่สำเร็จ branch `business/gemini-callback-20261218` ต่อจาก `business/production-base` 22035ee (= Production deployment `5bf3bfcc-f451-4a05-bb0e-5f7a5d0ef978` ซึ่งเป็น redeploy ของ `ad7f3491` เพื่อใช้รหัสผ่านเจ้าของใหม่)
+- อาการ: กดอนุญาตแล้ว Gateway ตอบ 302 ไป callback ของ Google ถูกต้อง (log 302 สองครั้ง) แต่ Gemini ไม่เคยเรียก `/oauth/token` Chrome ของเจ้าของแจ้ง "Sending form data to .../oauth/authorize violates ... form-action" เพราะ Chrome ใช้ form-action ตรวจทั้งสาย redirect และ callback ของ Google redirect ต่อไปโดเมน Google อื่นที่ไม่อยู่ในรายการ
+- แก้: หน้า consent ของ Gemini ใช้ `form-action 'self'` อย่างเดียว เมื่อรหัสผ่านถูกต้องตอบ 200 หน้า HTML (meta refresh + ลิงก์, `Referrer-Policy: no-referrer`, CSP `default-src 'none'; form-action 'none'`) ส่ง code/state/iss กลับ callback แทน 302 ส่วน ChatGPT/Claude/OpenBot ยัง 302 เหมือนเดิม
+- `/oauth/register` ที่ปฏิเสธจะ log `oauth_registration_rejected` พร้อมเหตุผล (`redirect_uri_count`, `redirect_uri_not_allowed`, `auth_method`, `grant_types`, `body_not_object`) จำนวนและ host ของ redirect, auth method, grant types ไม่ log path ของ callback/body/ความลับ เพื่อหาว่าทำไม DCR ของ Gemini ได้ 400 (ทดสอบยิงเองด้วย callback เดียวกันได้ 201) ระหว่างนี้ใช้ client_id แบบ public ที่ลงทะเบียนเองใส่ในช่องรหัสไคลเอ็นต์ OAuth ของ Gemini
+- `createOAuth`/`createHttpServer` รับ `options` สำหรับเทสต์เท่านั้น (`geminiCallbackSha256`) Production ไม่ส่งค่านี้ pin เดิมไม่เปลี่ยน
+- รหัสผ่านเจ้าของ: รหัสเดิมหาไม่เจอ เจ้าของสั่งตั้งใหม่ 18 ธ.ค. เก็บใน Keychain iMac `SOLAO Business MCP owner password` ตั้ง `BUSINESS_OAUTH_PASSWORD_SHA256` (`--skip-deploys`) แล้ว redeploy โค้ดเดิมขณะถือกุญแจ market-order-system ทั้ง 7 ชื่อ ตรวจ health/metadata/401 และ Claude connector อ่านได้ แล้วคืนกุญแจ
+- เทสต์: สำเนาแยกในเครื่องจาก ce7db3b `npm ci` ผ่าน `npm test` 48/48 ผ่าน (เทสต์ใหม่ 4 ข้อใน `test/gemini-oauth.test.mjs`: flow ครบถึง token+tools/list, รหัสผิดได้ 401, pin ตรงตัวเท่านั้น, log ไม่มี path) รอบแรก f493a80 ได้ 47/48 เพราะเทสต์ log อ่านคำเตือนที่ไม่ใช่ JSON ของ SDK แก้เฉพาะเทสต์ ทดลองในเบราว์เซอร์ Chromium ด้วยโค้ดจริง: callback ทดสอบที่ redirect ต่ออีก origin ไปถึงปลายทางได้ หลักฐาน `/Volumes/ข้อมูล/ทดสอบระบบ/business-mcp/ce7db3b/logs/` (`test.log`, `browser-hop.log`) และ `f493a80/logs/`
+- สถานะ: ยังไม่ deploy รอเจ้าของอนุมัติ หลังปล่อยต้องตรวจ runtime manifest, ให้เจ้าของเชื่อม Gemini จริงและเห็น `POST /oauth/token` 200
+
 ## 17 ธันวาคม 2026 — เตรียมเชื่อม Gemini แบบอ่านอย่างเดียว
 
 - Production ตอบ HTTP 400 ที่ OAuth Dynamic Client Registration สำหรับ Gemini เพราะ callback ของตัวเชื่อมต่ออยู่นอกรายการที่ Gateway อนุญาต
