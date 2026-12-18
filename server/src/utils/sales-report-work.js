@@ -22,7 +22,10 @@ export function parseSalesReportFilters(query, now = new Date()) {
   if (query.search !== undefined && typeof query.search !== 'string') invalid('คำค้นไม่ถูกต้อง');
   const search = (query.search || '').trim();
   if (search.length > 200) invalid('คำค้นยาวเกิน 200 ตัวอักษร');
-  return { start, end, startMs, endMs, branchId, search, limit: Math.min(rawLimit, 1000) };
+  // view=summary คืนเฉพาะยอดรวม (บิล ยอดขาย จำนวนเมนู) ด้วยคำสั่งเดียว สำหรับหน้าภาพรวมของ business-mcp
+  if (query.view !== undefined && query.view !== 'summary') invalid('view ไม่ถูกต้อง');
+  const view = query.view === 'summary' ? 'summary' : 'full';
+  return { start, end, startMs, endMs, branchId, search, limit: Math.min(rawLimit, 1000), view };
 }
 
 // Only identical in-flight reads share work. Financial results are never cached

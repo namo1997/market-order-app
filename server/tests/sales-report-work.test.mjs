@@ -143,3 +143,36 @@ test('menu lines are de-duplicated, ungrouped menus stay visible, search stays e
   assert.doesNotMatch(sql.group, /length\(pb\.groupnames\) > 0/);
   assert.match(sql.prevItems, /LIMIT 2000/);
 });
+
+test('view=summary runs only the summary query and returns totals for the same branch/date scope (18 Dec 2026)', async () => {
+  const queries = [];
+  const handler = await controller(async (sql) => {
+    queries.push(sql);
+    return [{ bill_count: 7, total_revenue: 1234.5, menu_count: 9 }];
+  });
+  const res = response();
+  await handler({ query: { start: '2026-12-01', end: '2026-12-17', branch_id: '3', view: 'summary' } }, res, (e) => { throw e; });
+  assert.equal(queries.length, 1, 'no group metadata, menu, daily, hourly, previous-period or last-year reads');
+  assert.match(queries[0], /SELECT count\(\) FROM doc AS d FINAL/);
+  assert.match(queries[0], /uniqExact\(dd\.barcode\)/);
+  assert.match(queries[0], /toDate\(toTimeZone\(d\.docdatetime, 'Asia\/Bangkok'\)\) BETWEEN toDate\('2026-12-01'\) AND toDate\('2026-12-17'\)/);
+  assert.ok(queries[0].includes("coalesce(nullIf(d.guidbranch, ''), nullIf(d.branchid, ''), '') = 'branch-3'"));
+  assert.equal(res.body.success, true);
+  assert.equal(res.body.data.view, 'summary');
+  assert.equal(res.body.data.branch_id, 3);
+  assert.deepEqual(res.body.data.summary, { bill_count: 7, total_revenue: 1234.5, menu_count: 9 });
+  for (const key of ['items', 'pareto_items', 'daily', 'prev_summary', 'last_year_summary', 'prev_items']) assert.equal(res.body.data[key], undefined, key);
+});
+
+test('summary view keeps request validation and failure behaviour; unknown views are rejected', async () => {
+  assert.equal(work.parseSalesReportFilters({ start: '2026-12-01' }).view, 'full');
+  assert.equal(work.parseSalesReportFilters({ start: '2026-12-01', view: 'summary' }).view, 'summary');
+  for (const view of ['full', 'SUMMARY', '', ['summary']]) assert.throws(() => work.parseSalesReportFilters({ start: '2026-12-01', view }), { statusCode: 400 });
+  let reads = 0, failure;
+  const handler = await controller(async () => { reads++; throw new Error('fixture unavailable'); });
+  await handler({ query: { start: '2026-12-01', end: '2028-01-01', view: 'summary' } }, response(), (e) => { failure = e; });
+  assert.equal(failure.statusCode, 400); assert.equal(reads, 0);
+  const res = response();
+  await handler({ query: { start: '2026-12-01', view: 'summary' } }, res, (e) => { failure = e; });
+  assert.match(failure.message, /fixture unavailable/); assert.equal(res.body, undefined);
+});

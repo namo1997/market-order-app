@@ -177,7 +177,7 @@ export const buildSalesReportSql = ({
 
 export const getSalesReport = async (req, res, next) => {
   try {
-    const { start, end, startMs, endMs, branchId, search, limit } = parseSalesReportFilters(req.query);
+    const { start, end, startMs, endMs, branchId, search, limit, view } = parseSalesReportFilters(req.query);
 
     let clickhouseBranchId = null;
     if (branchId) {
@@ -203,6 +203,22 @@ export const getSalesReport = async (req, res, next) => {
     const sql = buildSalesReportSql({
       shopId: SHOP_ID, start, end, prevStart, prevEnd, lastYearStart, lastYearEnd, clickhouseBranchId, search, limit
     });
+
+    if (view === 'summary') {
+      // ยอดรวมอย่างเดียว: ใช้ SQL summary ตัวเดียวกับรายงานเต็ม ไม่อ่านกลุ่ม รายวัน รายชั่วโมง ช่วงก่อนหน้า หรือเมนู
+      const summaryRows = await querySales(sql.summary);
+      return res.json({
+        success: true,
+        data: {
+          view: 'summary',
+          start,
+          end,
+          branch_id: branchId,
+          time_zone: POS_TIME_ZONE,
+          summary: summaryRows?.[0] || { bill_count: 0, total_revenue: 0, menu_count: 0 }
+        }
+      });
+    }
 
     const [{ cnt: groupCountRaw } = { cnt: '0' }] = await querySales(sql.groupCheck, { groupMetadata: true });
     const hasGroups = Number(groupCountRaw || 0) > 0;

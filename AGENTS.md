@@ -30,6 +30,7 @@
 - PR/PO list `summary=true` คืน summary + pagination + global status counts ภายใต้ scope เดิม; default list/detail API ยังครบ ห้ามแสดงยอดรวมจากหน้าเดียวหรือใช้ stored header totals แทน item sums เดิม
 - ClickHouse POS server timezone = Asia/Bangkok: วัน/ชั่วโมงขายใช้ `toTimeZone(col,'Asia/Bangkok')` ห้าม `addHours(col, CLICKHOUSE_TZ_OFFSET)` (ทำให้บิลหลัง 17:00 ไปวันถัดไป; แก้หน้ายอดขายแล้ว 10 พ.ย. 2026 จุดอื่นยังค้าง)
 - Sales report จำกัด366วัน ใช้วันไทย/UTC date math; metadata TTL60s เท่านั้น ไม่cacheยอดขายหลังคำขอจบ ห้ามเปลี่ยนยอดรายงานเป็นเงินรับจริง
+- Sales report `view=summary` (18 ธ.ค. 2569, ยังไม่ปล่อย) รันเฉพาะ SQL summary สำหรับภาพรวม business-mcp; ไม่ส่ง view = รายงานเต็มเดิม, view อื่น = 400
 - Worker flags optional: BACKGROUND_JOBS_ENABLED, BACKGROUND_JOBS_OWNER, BACKGROUND_JOBS_INSTANCE_ID, SALES_SYNC_JOB_ENABLED, RECEIVING_PUSH_JOB_ENABLED, RECEIVING_AUTO_JOB_ENABLED. ไม่ตั้ง=พฤติกรรมเดิม; ownerต้องตรงinstance id. ยังไม่ตั้งProduction และไม่ปิดfollowupเพียงเพราะFCMไม่พร้อม
 - คงlegacy receivingหลักและเส้นทางใหม่แยกชัดเจน; ลบเฉพาะcreate tabที่เข้าไม่ได้ ไม่ลบmanualitemหรือประวัติ/หลักฐาน
 - หลักฐานล่าสุดบน SSD `reports/simplification-fixes-20261104/`; ทุกcandidateต้องผ่านเทสต์จากsourceที่commitและexportใหม่ ไม่แก้ชุดexportเก่าที่ติดHOLDให้กลายเป็นreleaseเงียบ ๆ
