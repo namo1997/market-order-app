@@ -1,3 +1,10 @@
+# ช่องทาง agent ตรวจเงินขาด/เกิน — 18 ธันวาคม 2026 (เจ้าของสั่ง)
+
+- AI agent ใช้กุญแจของตัวเอง `cfagent_…` (Railway เก็บแค่ SHA-256 ใน `CASHFLOW_AGENT_TOKEN_SHA256`) ห้ามใช้ PIN แอดมินร่วม ไม่ตั้ง = ปิด
+- อ่าน `GET /api/agent/cash-variance`; เขียนผ่าน endpoint เดิม 6 ตัวเท่านั้น (issues, cashier-amounts, statement-amounts, check, request-correction, close) ห้ามเพิ่ม logic เขียนใหม่หรือตารางใหม่สำหรับ agent. เส้นทางที่ agent ใช้ได้อยู่ใน `AGENT_ROUTES` ของ `server/src/domain/agentPolicy.js` อย่างอื่น 403
+- ทุกการเขียนของ agent ต้องมี `X-Agent-Reason` และบันทึก decision_events (`reason_code = 'agent'`) ไม่ว่า `CASHFLOW_DECISION_REASON_REQUIRED` เป็นอะไร. ระดับ `read|report|review|close` (`CASHFLOW_AGENT_SCOPE`) เจ้าของเป็นคนเลือก ห้ามขยายเอง; จำกัดสาขา/อายุเอกสารด้วย `CASHFLOW_AGENT_BRANCHES`, `CASHFLOW_AGENT_MAX_AGE_DAYS`
+- รายละเอียด `docs/agent-cash-variance.md`
+
 # หลักตรวจขาด/เกิน: ยอดรวมเป็นตัวตัดสิน — 15 ธันวาคม 2026 (เจ้าของสั่ง)
 
 - เจ้าของสั่ง: "อย่าลืมว่าระบบใน pos อาจจะลงมั่วสำหรับช่องทางจ่ายเงิน หน้าที่เราคือการหาว่ายอดรวมจริงๆ เท่ากับ ยอดรวมเงินเข้าของ pos ไหม"

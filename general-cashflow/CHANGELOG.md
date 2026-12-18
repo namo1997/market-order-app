@@ -1,3 +1,15 @@
+# 18 ธันวาคม 2026 — ช่องทาง agent ตรวจเงินขาด/เกิน (ยังไม่ปล่อย)
+
+- เจ้าของสั่ง: ทำช่องทางให้ agent (Claude) อ่านและสั่งงานตรวจ แก้ไข ยืนยันเงินขาดเกินโดยตรง ใช้ endpoint เดิมเท่านั้น ไม่เพิ่มตาราง ทุกการเขียนต้องมีเหตุผลและบันทึกว่า agent ทำ ใช้กุญแจแยก ไม่ใช้ PIN แอดมิน
+- ก่อนเริ่ม: ฐาน `cashflow/production-base` = e75fadc = commit ที่ปล่อย 16 ธ.ค. (deployment e65eea65 SUCCESS ตาม `solao status`); branch งาน `cashflow/variance-review-20261218` แตกจาก e75fadc
+- เพิ่ม `server/src/agentAccess.js`, `server/src/domain/agentPolicy.js`, `server/src/agentCashVariance.js`; แก้เล็กน้อย `auth.js` (รับกุญแจ `cfagent_`, JWT อ้างเป็น agent ไม่ได้), `domain/permissions.js` (สิทธิ์ agent ตามระดับ), `config.js`, `server.js` (ด่านเขียนของ agent ก่อนสวิตช์ decision เดิม และ route อ่าน), `domain/cashierDailySummary.js` (export `realMoneyTotals` ให้หน้าอ่านใช้สูตรเดียวกับข้อความ LINE โดยไม่แตะ `daySection`)
+- ไม่มีตารางหรือคอลัมน์ใหม่: ผู้ใช้ `agent_claude` เก็บเป็น role `auditor` (คอลัมน์เป็น ENUM) แต่บันทึก `actor_role = 'agent'` ใน audit_logs/decision_events; ปิดอยู่จนกว่าจะตั้ง `CASHFLOW_AGENT_TOKEN_SHA256`; ระดับเริ่มต้น `read`
+- รายละเอียดและวิธีใช้: `docs/agent-cash-variance.md`
+- เทสต์ commit `0de1e8f` บนสำเนาในเครื่อง เก็บที่ `/Volumes/ข้อมูล/ทดสอบระบบ/general-cashflow/0de1e8f/` (`logs/summary.log`)
+  - server 507 เทสต์ ผ่าน 498 ไม่ผ่าน 0 ข้าม 9 (เพิ่ม 18 เทสต์); client 63/63; client build ผ่าน; Apps Script 17/17
+  - preview: server จริง + MariaDB 10.11 ในกล่อง agent-box (เครื่องนี้ห้ามเรียก docker ตรง จึงใช้แทน `npm run preview`) ข้อมูลสมมติเท่านั้น ไม่แตะ Production: ระดับ review 25/25, ระดับ close 3/3, ไม่ตั้งกุญแจ = ปิด 1/1, log server 0 error (`logs/preview/`). รอบ 1–4 ล้มเพราะสคริปต์เทสต์เอง (อ่านผล seed ผิด, ข้อมูลสมมติไม่สมจริง, ลำดับเรียง) เก็บ log ไว้
+- ยังไม่ได้ deploy และยังไม่ได้ตั้งตัวแปร รอเจ้าของเลือกระดับสิทธิ์และสั่งปล่อย
+
 # 16 ธันวาคม 2026 — สรุปขาด/เกินแคชเชียร์: แก้คำ 3 จุดให้อ่านแล้วบวกลงตัว (ยังไม่ปล่อย)
 
 - เจ้าของอ่านข้อความคันคลองที่ส่ง 16 ธ.ค. แล้วถามว่าตรรกะถูกไหม ตรวจกับข้อมูลจริงแล้วตัวเลขถูกทุกบรรทัด แต่มี 3 จุดที่ชวนสงสัย เจ้าของสั่ง "ปรับเลย"
