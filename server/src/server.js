@@ -54,6 +54,7 @@ import { initReceivingPushJob } from './cron/receiving-push-job.js';
 import { startBackgroundJob } from './cron/background-jobs.js';
 import receivingPushRoutes from './routes/receiving-push.routes.js';
 import payablesRoutes from './routes/payables.routes.js';
+import receivingRunnerRoutes from './routes/receiving-runner.routes.js';
 import { APP_LAUNCHER_PATHS, toAppLauncherShell } from './utils/app-launcher-shell.js';
 
 // สร้าง Express app
@@ -115,6 +116,8 @@ app.use('/api/receiving-documents', receivingDocumentsRoutes);
 app.use('/api/receiving-issues', receivingIssuesRoutes);
 app.use('/api/receiving-followups', receivingFollowupsRoutes);
 app.use('/api/receiving-push', receivingPushRoutes);
+// ตัวอ่านบิลหน้ารับของบน iMac (19 ธ.ค. 69, RECEIVING_OCR_PROVIDER=imac): token ของตัวอ่าน อ่าน body เอง
+app.use('/api/receiving-runner', receivingRunnerRoutes);
 // วางบิลเจ้าหนี้ (11 ธ.ค. 69): อ่าน body เอง (รูปบิล ≤ 6 MB) จึงต้องอยู่ก่อน express.json ตัวกลาง
 app.use('/api/payables', payablesRoutes);
 

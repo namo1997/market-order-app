@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import * as imacReader from '../src/services/receiving-imac-reader.js';
 import * as ocr from '../src/services/receiving-ocr.service.js';
 
 const images = [{ page_no: 1, image_data_url: 'data:image/jpeg;base64,/9j/2Q==' }];
@@ -49,6 +50,10 @@ test('F1 GPT-5+ and o-series requests omit temperature, keep strict structured o
 
 test('F1 original model env precedence is preserved using an isolated synthetic environment', async () => {
   const source = await readFile(new URL('../src/services/receiving-ocr-provider.js', import.meta.url), 'utf8');
+  const dependencies = {
+    './receiving-imac-reader.js': imacReader,
+    './receiving-ocr.service.js': ocr
+  };
   for (const [env, expected] of [
     [{}, 'gpt-6.1-sol'],
     [{ OPENAI_MODEL: 'gpt-5.6-luna' }, 'gpt-5.6-luna'],
@@ -57,9 +62,12 @@ test('F1 original model env precedence is preserved using an isolated synthetic 
   ]) {
     const context = vm.createContext({ process: { env }, Buffer, AbortController, setTimeout, clearTimeout });
     const module = new vm.SourceTextModule(source, { context });
-    await module.link(() => new vm.SyntheticModule(Object.keys(ocr), function () {
-      for (const [name, value] of Object.entries(ocr)) this.setExport(name, value);
-    }, { context }));
+    await module.link(specifier => {
+      const exports = dependencies[specifier];
+      return new vm.SyntheticModule(Object.keys(exports), function () {
+        for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
+      }, { context });
+    });
     await module.evaluate();
     await module.namespace.extractBillWithVision({
       images, apiKey: 'mock-only', fetchImpl: async (_url, options) => {

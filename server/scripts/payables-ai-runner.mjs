@@ -28,7 +28,7 @@ const LAUNCHD_LABEL = 'com.solao.payables-ai-runner';
 // launchd เขียน log บนไดรฟ์ภายนอก (exFAT) ไม่ได้ → log ของ launchd อยู่ในเครื่อง
 const LAUNCHD_LOG_DIR = path.join(os.homedir(), 'Library', 'Logs', 'payables-ai-runner');
 // ตัวแปรที่ทำให้ CLI หันไปใช้ API แบบเสียเงิน หรือผูกกับ session ที่เรียกสคริปต์นี้ ต้องตัดทิ้ง → ใช้บัญชีรายเดือนที่ล็อกอินไว้เท่านั้น
-const STRIPPED_ENV = /^(ANTHROPIC_|CLAUDE_CODE_|CLAUDECODE$|OPENAI_|CODEX_API_KEY$|AZURE_OPENAI_|AWS_BEARER_TOKEN_BEDROCK$|PAYABLES_RUNNER_TOKEN$)/;
+const STRIPPED_ENV = /^(ANTHROPIC_|CLAUDE_CODE_|CLAUDECODE$|OPENAI_|CODEX_API_KEY$|AZURE_OPENAI_|AWS_BEARER_TOKEN_BEDROCK$|PAYABLES_RUNNER_TOKEN$|RECEIVING_RUNNER_TOKEN$)/;
 // ข้อความที่แปลว่าตัวอ่านใช้ไม่ได้ทั้งรอบ (โควตา/ล็อกอิน) → คืนบิลเข้าคิวแล้วหยุด
 const AGENT_UNAVAILABLE = /usage limit|hit your limit|limit reached|rate.?limit|quota|not logged in|please log ?in|\/login|login required|authenticat|unauthori[sz]ed|invalid api key|credit balance|overloaded/i;
 
@@ -92,7 +92,7 @@ export const imageInstruction = files => `\n\nรูปบิล ${files.length}
 
 export class AgentUnavailableError extends Error {}
 const childEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !STRIPPED_ENV.test(key)));
-const runProcess = (bin, args, { cwd, input, timeoutMs }) => new Promise(resolve => {
+export const runProcess = (bin, args, { cwd, input, timeoutMs }) => new Promise(resolve => {
   const child = spawn(bin, args, { cwd, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = ''; let stderr = ''; let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 5000).unref(); }, timeoutMs);
@@ -103,14 +103,14 @@ const runProcess = (bin, args, { cwd, input, timeoutMs }) => new Promise(resolve
   child.stdin.on('error', () => {});
   child.stdin.end(input);
 });
-const agentFailure = (agent, result, timeoutMs) => {
+export const agentFailure = (agent, result, timeoutMs) => {
   const detail = `${result.stdout}\n${result.stderr}`.replace(/\s+/g, ' ').trim().slice(-400);
   if (result.timedOut) return new Error(`${agent} timeout หลัง ${timeoutMs / 1000} วินาที`);
   if (AGENT_UNAVAILABLE.test(detail)) return new AgentUnavailableError(`${agent} ใช้งานไม่ได้ตอนนี้: ${detail}`);
   return new Error(`${agent} exit ${result.code}: ${detail || 'no output'}`);
 };
 
-const runClaude = async ({ task, dir, files, settings }) => {
+export const runClaude = async ({ task, dir, files, settings }) => {
   const args = ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(toAnyOfSchema(task.schema)), '--tools', 'Read',
     // อ่านได้เฉพาะไฟล์ในโฟลเดอร์งานของบิลนี้ กันรูปที่มีข้อความหลอกให้อ่านไฟล์อื่น เช่น token
     '--allowedTools', 'Read(./**)', '--permission-mode', 'dontAsk', '--setting-sources', 'project', '--strict-mcp-config',
@@ -137,7 +137,7 @@ const runCodex = async ({ task, dir, files, settings }) => {
 };
 const AGENTS = { claude: runClaude, codex: runCodex };
 
-const api = (settings, token) => async (method, route, body, { raw = false } = {}) => {
+export const api = (settings, token) => async (method, route, body, { raw = false } = {}) => {
   const response = await fetch(`${settings.server}${route}`, {
     method, headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(120_000),

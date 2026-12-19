@@ -133,6 +133,7 @@
         "/api/receiving-issues",
         "/api/receiving-followups",
         "/api/receiving-push",
+        "/api/receiving-runner",
         "/api/receiving-admin",
         "/api/receiving-export/ap/v1/documents"
       ],
@@ -142,7 +143,8 @@
         "server/src/models/receiving-*.js",
         "server/src/services/receiving-*.js",
         "server/src/cron/receiving-*.js",
-        "server/scripts/migrate-receiving-*.js"
+        "server/scripts/migrate-receiving-*.js",
+        "server/scripts/receiving-ai-runner.mjs"
       ],
       "client": [
         "client/src/pages/receiving/",

@@ -143,6 +143,15 @@ ReceivingLine
 - `lines[].remember_alias` เป็น boolean optional ใน PUT/response ค่าเริ่มต้น true (คงพฤติกรรมเดิม) false ไม่เรียนรู้ alias จากบรรทัดนั้นตอน confirm; ไม่เปลี่ยน inventory/order transaction และกฎ admin/ผู้ยืนยันต่างคนเดิม
 - ใช้ migration `server/scripts/migrate-receiving-documents.js` เดิมในขั้น release ที่ได้รับอนุมัติ เพื่อเพิ่ม remember_alias BOOLEAN DEFAULT true และขยาย enum match_source โดยต่อท้าย ai แบบ idempotent; ไม่แตะตาราง order/inventory และไม่รัน migration ฐานจริงในงานนี้
 
+### ตัวอ่านบิลบน iMac
+
+- เมื่อเลือก `RECEIVING_OCR_PROVIDER=imac` คำขออ่านบิลเดิมจะรอผลจากตัวอ่าน ใช้การตรวจยอด จับคู่ และแคชเดิม หลังนับเสร็จ ผลส่งชื่อรุ่นใน `ocr.model` เช่น `imac:gpt-6.1-terra` ยอดเอกสารอยู่ใน `total` เป็นข้อความทศนิยมสองตำแหน่ง และยอดที่ AI อ่านอยู่ใน `ocr.raw_read.total` เป็นตัวเลขหรือ null ก่อนนับเสร็จ response ซ่อนยอดและรายละเอียด OCR ตามกฎ blind count เดิม
+- คิวอยู่ในหน่วยความจำและใช้กับเซิร์ฟเวอร์หนึ่ง replica ค่าเริ่มต้นรอหยิบงาน 20 วินาที (`RECEIVING_IMAC_PICKUP_MS`) และรอรวม 110 วินาที (`RECEIVING_IMAC_TIMEOUT_MS`) หาก iMac ไม่ตอบหรืออ่านไม่ทัน หน้าเดิมได้ `503 OCR_UNAVAILABLE` และกรอกเองได้
+- ทุกเส้นทางใต้ `/api/receiving-runner` ใช้ Bearer `RECEIVING_RUNNER_TOKEN` (ใช้ `PAYABLES_RUNNER_TOKEN` เมื่อไม่ได้ตั้งค่าเฉพาะ) ค่าไม่พร้อมตอบ 503 และ Bearer ผิดตอบ 401
+- `GET /status` ดูสถานะคิว, `POST /claim?wait=25` รอรับงานหนึ่งใบหรือคืน `task: null`, `GET /jobs/:id/pages/:page` ดาวน์โหลดรูปของงานที่รับแล้ว ตอบ 404 หากไม่มีหน้านั้น
+- `POST /jobs/:id/result` รับ `{claim, analysis, model}` คืน `{accepted: true}` เมื่อรับผล, `POST /jobs/:id/fail` รับ `{claim, unavailable}` เพื่อจบงานที่อ่านไม่สำเร็จ ผลที่ไม่ใช่ JSON object ตอบ 422 และงานที่ปิดแล้วหรือ claim ไม่ตรงตอบ 409
+- ตัวอ่านรันด้วย `node server/scripts/receiving-ai-runner.mjs watch` โดยวางคู่กับ `payables-ai-runner.mjs` ใช้ Codex จากแอป ChatGPT เป็นหลัก และ Claude เป็นสำรองเมื่อเวลาเหลือพอ ใช้ `once --server http://127.0.0.1:<port>` สำหรับทดสอบหนึ่งงานบนสำเนา
+
 
 ## คิวข้ามวันและตามของ (17 ต.ค. 2026)
 - `GET /expected` คง `supplier_key`, `supplier_name`, `items` และทุกฟิลด์เดิม; คัดเฉพาะ quantity_ordered > received_quantity โดยไม่ใช้ is_received ตัดของขาดออก (ในคิวจึงคืน is_received=false) รวม submitted/confirmed/completed เท่านั้น

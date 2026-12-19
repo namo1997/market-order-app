@@ -7,7 +7,7 @@
 
 ## Flow
 1. คิวรับของ (`/api/receiving-documents` ตามสาขา/ร้าน) -> เริ่มเอกสาร (idempotent ด้วย `client_uuid`)
-2. ถ่ายรูปบิล -> OCR (provider ผ่าน `OPENAI_API_KEY`, จำกัดอัตรา, แคชตาม sha256) -> จับคู่สินค้าด้วยชื่อ/ชื่อย่อ/รหัสในบิล
+2. ถ่ายรูปบิล -> OCR (ค่าเริ่มต้นใช้ `OPENAI_API_KEY` หรือเลือกตัวอ่านบน iMac ด้วย `RECEIVING_OCR_PROVIDER=imac`, จำกัดอัตราและแคชตามรูป) -> จับคู่สินค้าด้วยชื่อ/ชื่อย่อ/รหัสในบิล
 3. นับ blind-count -> เทียบบิล -> สรุป -> เซ็น -> confirm (เปลี่ยน `order_items`/inventory/alias ใน transaction เดียว; void ย้อนเฉพาะที่เอกสารนี้ทำ)
 4. ปัญหาที่พบ -> `/api/receiving-issues` + follow-up/push (`/api/receiving-followups`, `/api/receiving-push`)
 5. บัญชี: `/api/receiving-admin` (ใบรับของ, ร้านค้า, สินค้าของร้าน, CSV preview) และ `/api/receiving-export/ap/v1/documents` (token)
